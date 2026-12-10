@@ -1,0 +1,153 @@
+#include "darklor/profile_kv.h"
+#include "darklor/rpc_protocol.h"
+
+#include <cerrno>
+#include <csignal>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/un.h>
+#include <unistd.h>
+
+namespace {
+
+constexpr const char* kDefaultSocket = "/dev/socket/darklord";
+constexpr const char* kDefaultSecret = "/system/etc/darklor_auth.key";
+
+bool ReadExact(int fd, uint8_t* data, size_t size) {
+    size_t done = 0;
+    while (done < size) {
+        const ssize_t n = ::read(fd, data + done, size - done);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            return false;
+        }
+        if (n == 0) return false;
+        done += static_cast<size_t>(n);
+    }
+    return true;
+}
+
+bool WriteAll(int fd, const uint8_t* data, size_t size) {
+    size_t done = 0;
+    while (done < size) {
+        const ssize_t n = ::write(fd, data + done, size - done);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            return false;
+        }
+        done += static_cast<size_t>(n);
+    }
+    return true;
+}
+
+std::optional<std::vector<uint8_t>> ReadFrame(int fd) {
+    uint8_t header_len[4];
+    if (!ReadExact(fd, header_len, sizeof(header_len))) return std::nullopt;
+    const uint32_t len = (static_cast<uint32_t>(header_len[0]) << 24U) |
+                         (static_cast<uint32_t>(header_len[1]) << 16U) |
+                         (static_cast<uint32_t>(header_len[2]) << 8U) |
+                         static_cast<uint32_t>(header_len[3]);
+    if (len == 0 || len > darklor::kRpcMaxHeaderBytes) return std::nullopt;
+    std::vector<uint8_t> frame(4 + len);
+    std::memcpy(frame.data(), header_len, 4);
+    if (!ReadExact(fd, frame.data() + 4, len)) return std::nullopt;
+    const auto first = darklor::DecodeRequest(frame);
+    if (!first.has_value()) {
+        // DecodeRequest needs stream bytes too. Inspect stream_bytes by decoding after reading it.
+        const std::string_view header(reinterpret_cast<const char*>(frame.data() + 4), len);
+        const auto marker = header.find("\"stream_bytes\":");
+        if (marker == std::string_view::npos) return std::nullopt;
+        size_t pos = marker + 15;
+        size_t end = pos;
+        while (end < header.size() && header[end] >= '0' && header[end] <= '9') ++end;
+        const uint64_t stream_len = std::stoull(std::string(header.substr(pos, end - pos)));
+        if (stream_len > darklor::kRpcMaxStreamBytes) return std::nullopt;
+        frame.resize(4 + len + stream_len);
+        if (!ReadExact(fd, frame.data() + 4 + len, stream_len)) return std::nullopt;
+    }
+    return frame;
+}
+
+std::string LoadSecret(const std::string& path) {
+    std::ifstream in(path, std::ios::binary);
+    std::string secret((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    while (!secret.empty() && (secret.back() == '\n' || secret.back() == '\r' || secret.back() == ' ' || secret.back() == '\t')) {
+        secret.pop_back();
+    }
+    return secret;
+}
+
+int Serve(const std::string& socket_path, const std::string& secret) {
+    ::signal(SIGPIPE, SIG_IGN);
+    const int server = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (server < 0) return 1;
+    ::unlink(socket_path.c_str());
+
+    sockaddr_un addr{};
+    addr.sun_family = AF_UNIX;
+    if (socket_path.size() >= sizeof(addr.sun_path)) return 1;
+    std::strncpy(addr.sun_path, socket_path.c_str(), sizeof(addr.sun_path) - 1);
+    if (::bind(server, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0) return 1;
+    ::chmod(socket_path.c_str(), 0660);
+    if (::listen(server, 16) != 0) return 1;
+
+    for (;;) {
+        const int client = ::accept4(server, nullptr, nullptr, SOCK_CLOEXEC);
+        if (client < 0) {
+            if (errno == EINTR) continue;
+            return 1;
+        }
+
+        ucred cred{};
+        socklen_t cred_len = sizeof(cred);
+        if (::getsockopt(client, SOL_SOCKET, SO_PEERCRED, &cred, &cred_len) != 0) {
+            ::close(client);
+            continue;
+        }
+        darklor::RpcSession session(secret);
+        if (!session.VerifyPeerUid(cred.uid)) {
+            ::close(client);
+            continue;
+        }
+
+        for (;;) {
+            const auto frame = ReadFrame(client);
+            if (!frame.has_value()) break;
+            const auto request = darklor::DecodeRequest(*frame);
+            if (!request.has_value()) break;
+            const auto response = darklor::EncodeResponse(session.Dispatch(*request));
+            if (!WriteAll(client, response.data(), response.size())) break;
+        }
+        ::close(client);
+    }
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    std::string socket_path = kDefaultSocket;
+    std::string secret_path = kDefaultSecret;
+    for (int i = 1; i < argc; ++i) {
+        const std::string_view arg(argv[i]);
+        if (arg == "--socket" && i + 1 < argc) {
+            socket_path = argv[++i];
+        } else if (arg == "--secret-file" && i + 1 < argc) {
+            secret_path = argv[++i];
+        } else if (arg == "--early-init") {
+            return 0;
+        }
+    }
+    const std::string secret = LoadSecret(secret_path);
+    if (secret.empty()) {
+        std::cerr << "darklord: missing or invalid secret file: " << secret_path << '\n';
+        return 1;
+    }
+    return Serve(socket_path, secret);
+}

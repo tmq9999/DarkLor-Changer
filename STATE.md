@@ -7,7 +7,7 @@
 |---|---|---|
 | Task 1 — Shared contracts and enriched catalogs | completed | `python3 -m pytest shared/tests/test_contracts.py -v` — 3 passed |
 | Task 2 — darklord profile.kv + atomic I/O | completed | `ctest --test-dir rom/vendor/darklor/daemon/build --output-on-failure` — 1 passed |
-| Task 3 — authenticated RPC protocol | pending | |
+| Task 3 — authenticated RPC protocol | completed | `ctest --test-dir rom/vendor/darklor/daemon/build --output-on-failure` — 2 passed |
 | Task 4 — wipe/TPROXY/backup engine | pending | |
 | Task 5 — vendor overlay, SELinux, early init | pending | |
 | Task 6 — Layer 1/2 patchsets | pending | |
