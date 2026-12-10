@@ -1,0 +1,296 @@
+diff --git a/fs_mgr/fs_mgr_fstab.cpp b/fs_mgr/fs_mgr_fstab.cpp
+index fc200b2..0219031 100644
+--- a/fs_mgr/fs_mgr_fstab.cpp
++++ b/fs_mgr/fs_mgr_fstab.cpp
+@@ -832,7 +832,24 @@ bool ReadDefaultFstab(Fstab* fstab) {
+     }
+ 
+     Fstab default_fstab;
+-    if (!default_fstab_path.empty() && ReadFstabFromFile(default_fstab_path, &default_fstab)) {
++    bool default_fstab_read = !default_fstab_path.empty() &&
++                              ReadFstabFromFile(default_fstab_path, &default_fstab);
++    if (!default_fstab_read) {
++        static constexpr const char* kSamsungFallbackFstabs[] = {
++                "/vendor/etc/fstab.samsungexynos9810",
++                "/odm/etc/fstab.samsungexynos9810",
++                "/fstab.samsungexynos9810",
++        };
++        for (const char* fallback_path : kSamsungFallbackFstabs) {
++            if (ReadFstabFromFile(fallback_path, &default_fstab)) {
++                LINFO << __FUNCTION__ << "(): using fallback fstab.samsungexynos9810 at "
++                      << fallback_path;
++                default_fstab_read = true;
++                break;
++            }
++        }
++    }
++    if (default_fstab_read) {
+         for (auto&& entry : default_fstab) {
+             fstab->emplace_back(std::move(entry));
+         }
+diff --git a/init/darklor_profile_kv.h b/init/darklor_profile_kv.h
+new file mode 100644
+index 0000000..1f63bc7
+--- /dev/null
++++ b/init/darklor_profile_kv.h
+@@ -0,0 +1,184 @@
++#pragma once
++
++#include <algorithm>
++#include <array>
++#include <cctype>
++#include <cstdint>
++#include <cstring>
++#include <map>
++#include <optional>
++#include <string>
++#include <string_view>
++
++namespace android {
++namespace init {
++namespace darklor {
++
++constexpr size_t kProfileKvMaxSize = 65536;
++
++class Sha256 {
++  public:
++    Sha256()
++        : state_{0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
++                 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19} {}
++
++    void Update(std::string_view data) {
++        const uint8_t* p = reinterpret_cast<const uint8_t*>(data.data());
++        size_t size = data.size();
++        total_len_ += size;
++        while (size > 0) {
++            const size_t take = std::min(size, block_.size() - block_len_);
++            std::memcpy(block_.data() + block_len_, p, take);
++            block_len_ += take;
++            p += take;
++            size -= take;
++            if (block_len_ == block_.size()) {
++                TransformBlock();
++                block_len_ = 0;
++            }
++        }
++    }
++
++    std::array<uint8_t, 32> Final() {
++        const uint64_t bit_len = total_len_ * 8U;
++        block_[block_len_++] = 0x80;
++        if (block_len_ > 56) {
++            std::memset(block_.data() + block_len_, 0, block_.size() - block_len_);
++            TransformBlock();
++            block_len_ = 0;
++        }
++        std::memset(block_.data() + block_len_, 0, 56 - block_len_);
++        for (int i = 0; i < 8; ++i) {
++            block_[56 + i] = static_cast<uint8_t>((bit_len >> (56 - i * 8)) & 0xffU);
++        }
++        TransformBlock();
++
++        std::array<uint8_t, 32> digest{};
++        for (size_t i = 0; i < state_.size(); ++i) {
++            digest[i * 4 + 0] = static_cast<uint8_t>((state_[i] >> 24U) & 0xffU);
++            digest[i * 4 + 1] = static_cast<uint8_t>((state_[i] >> 16U) & 0xffU);
++            digest[i * 4 + 2] = static_cast<uint8_t>((state_[i] >> 8U) & 0xffU);
++            digest[i * 4 + 3] = static_cast<uint8_t>(state_[i] & 0xffU);
++        }
++        return digest;
++    }
++
++    static std::string HashHex(std::string_view data) {
++        Sha256 sha;
++        sha.Update(data);
++        const auto digest = sha.Final();
++        static constexpr char kHex[] = "0123456789abcdef";
++        std::string out;
++        out.reserve(64);
++        for (uint8_t byte : digest) {
++            out.push_back(kHex[byte >> 4U]);
++            out.push_back(kHex[byte & 0x0fU]);
++        }
++        return out;
++    }
++
++  private:
++    static constexpr uint32_t kRoundConstants[64] = {
++        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
++        0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
++        0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
++        0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
++        0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
++        0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
++        0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
++        0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
++    };
++
++    static constexpr uint32_t Rotr(uint32_t value, uint32_t bits) {
++        return (value >> bits) | (value << (32U - bits));
++    }
++
++    static constexpr uint32_t LoadBe32(const uint8_t* p) {
++        return (static_cast<uint32_t>(p[0]) << 24U) | (static_cast<uint32_t>(p[1]) << 16U) |
++               (static_cast<uint32_t>(p[2]) << 8U) | static_cast<uint32_t>(p[3]);
++    }
++
++    void TransformBlock() {
++        uint32_t w[64];
++        for (size_t i = 0; i < 16; ++i) w[i] = LoadBe32(block_.data() + i * 4);
++        for (size_t i = 16; i < 64; ++i) {
++            const uint32_t s0 = Rotr(w[i - 15], 7) ^ Rotr(w[i - 15], 18) ^ (w[i - 15] >> 3U);
++            const uint32_t s1 = Rotr(w[i - 2], 17) ^ Rotr(w[i - 2], 19) ^ (w[i - 2] >> 10U);
++            w[i] = w[i - 16] + s0 + w[i - 7] + s1;
++        }
++        uint32_t a = state_[0], b = state_[1], c = state_[2], d = state_[3];
++        uint32_t e = state_[4], f = state_[5], g = state_[6], h = state_[7];
++        for (size_t i = 0; i < 64; ++i) {
++            const uint32_t s1 = Rotr(e, 6) ^ Rotr(e, 11) ^ Rotr(e, 25);
++            const uint32_t ch = (e & f) ^ ((~e) & g);
++            const uint32_t temp1 = h + s1 + ch + kRoundConstants[i] + w[i];
++            const uint32_t s0 = Rotr(a, 2) ^ Rotr(a, 13) ^ Rotr(a, 22);
++            const uint32_t maj = (a & b) ^ (a & c) ^ (b & c);
++            const uint32_t temp2 = s0 + maj;
++            h = g; g = f; f = e; e = d + temp1;
++            d = c; c = b; b = a; a = temp1 + temp2;
++        }
++        state_[0] += a; state_[1] += b; state_[2] += c; state_[3] += d;
++        state_[4] += e; state_[5] += f; state_[6] += g; state_[7] += h;
++    }
++
++    std::array<uint32_t, 8> state_{};
++    std::array<uint8_t, 64> block_{};
++    size_t block_len_ = 0;
++    uint64_t total_len_ = 0;
++};
++
++inline bool ValidKey(std::string_view key) {
++    if (key.empty() || key.size() > 128) return false;
++    for (const unsigned char c : key) {
++        const bool valid = (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' ||
++                           c == '.' || c == '-';
++        if (!valid) return false;
++    }
++    return true;
++}
++
++inline bool HexEquals(std::string_view a, std::string_view b) {
++    if (a.size() != b.size()) return false;
++    uint8_t diff = 0;
++    for (size_t i = 0; i < a.size(); ++i) {
++        diff |= static_cast<uint8_t>(std::tolower(static_cast<unsigned char>(a[i])) ^
++                                     std::tolower(static_cast<unsigned char>(b[i])));
++    }
++    return diff == 0;
++}
++
++inline std::optional<std::map<std::string, std::string>> ParseAndVerifyProfileKv(
++        std::string_view raw) {
++    if (raw.empty() || raw.size() > kProfileKvMaxSize || raw.back() != '\n') return std::nullopt;
++    const size_t sha_pos = raw.rfind("SHA256=");
++    if (sha_pos == std::string_view::npos || raw.find('\n', sha_pos) != raw.size() - 1) {
++        return std::nullopt;
++    }
++    const std::string_view digest = raw.substr(sha_pos + 7);
++    if (digest.size() != 65 || digest.back() != '\n') return std::nullopt;
++    const std::string_view body = raw.substr(0, sha_pos);
++    if (!HexEquals(Sha256::HashHex(body), digest.substr(0, 64))) return std::nullopt;
++
++    std::map<std::string, std::string> out;
++    size_t pos = 0;
++    while (pos < body.size()) {
++        const size_t end = body.find('\n', pos);
++        if (end == std::string_view::npos || end == pos) return std::nullopt;
++        const std::string_view line = body.substr(pos, end - pos);
++        const size_t eq = line.find('=');
++        if (eq == std::string_view::npos) return std::nullopt;
++        const std::string_view key = line.substr(0, eq);
++        const std::string_view value = line.substr(eq + 1);
++        if (!ValidKey(key) || key == "SHA256" || value.find('\r') != std::string_view::npos) {
++            return std::nullopt;
++        }
++        if (!out.emplace(std::string(key), std::string(value)).second) return std::nullopt;
++        pos = end + 1;
++    }
++    return out;
++}
++
++}  // namespace darklor
++}  // namespace init
++}  // namespace android
+diff --git a/init/property_service.cpp b/init/property_service.cpp
+index 7fd64b3..0d44661 100644
+--- a/init/property_service.cpp
++++ b/init/property_service.cpp
+@@ -63,6 +63,7 @@
+ #include <selinux/selinux.h>
+ 
+ #include "debug_ramdisk.h"
++#include "darklor_profile_kv.h"
+ #include "epoll.h"
+ #include "init.h"
+ #include "persistent_properties.h"
+@@ -1052,6 +1053,54 @@ static void property_initialize_ro_vendor_api_level() {
+     }
+ }
+ 
++static void DarklorOverlayProfileProperties(std::map<std::string, std::string>* properties) {
++    std::string raw_profile;
++    if (!ReadFileToString("/cache/darklor/profile.kv", &raw_profile)) {
++        return;
++    }
++    const auto profile = darklor::ParseAndVerifyProfileKv(raw_profile);
++    if (!profile) {
++        LOG(ERROR) << "Ignoring /cache/darklor/profile.kv because its embedded SHA256 digest is invalid";
++        return;
++    }
++
++    static const std::pair<const char*, const char*> kProfilePropertyMap[] = {
++            {"BUILD_BRAND", "ro.product.brand"},
++            {"BUILD_MANUFACTURER", "ro.product.manufacturer"},
++            {"BUILD_MODEL", "ro.product.model"},
++            {"BUILD_DEVICE", "ro.product.device"},
++            {"BUILD_PRODUCT", "ro.product.name"},
++            {"BUILD_BOARD", "ro.product.board"},
++            {"BUILD_HARDWARE", "ro.hardware"},
++            {"BUILD_BOOTLOADER", "ro.bootloader"},
++            {"BUILD_BASEBAND", "ro.baseband"},
++            {"BUILD_RELEASE", "ro.build.version.release"},
++            {"BUILD_SECURITY_PATCH", "ro.build.version.security_patch"},
++            {"BUILD_INCREMENTAL", "ro.build.version.incremental"},
++            {"BUILD_DESCRIPTION", "ro.build.description"},
++            {"BUILD_DISPLAY_ID", "ro.build.display.id"},
++            {"BUILD_FINGERPRINT", "ro.build.fingerprint"},
++            {"HARDWARE_SERIAL_NO", "ro.serialno"},
++            {"HARDWARE_CPU_HARDWARE", "ro.hardware"},
++    };
++
++    // ro.boot.serialno remains the immutable raw bootloader serial for USB gadget ConfigFS serialnumber
++    // before HARDWARE_SERIAL_NO overwrites ro.serialno; init.samsungexynos9810.usb.rc reads only the
++    // former. ro.boot.hardware likewise remains the hardware key used by fstab.samsungexynos9810 fallback.
++    for (const auto& [profile_key, property_name] : kProfilePropertyMap) {
++        const auto it = profile->find(profile_key);
++        if (it == profile->end() || it->second.empty()) continue;
++        if (std::string(property_name) == "ro.build.version.sdk") {
++            int sdk = 0;
++            if (ParseInt(it->second, &sdk) && sdk > 33) {
++                LOG(INFO) << "sdk > 33 is never installed as a global property; per-app handling is in bionic";
++                continue;
++            }
++        }
++        (*properties)[property_name] = it->second;
++    }
++}
++
+ void PropertyLoadBootDefaults() {
+     // We read the properties and their values into a map, in order to always allow properties
+     // loaded in the later property files to override the properties in loaded in the earlier
+@@ -1125,6 +1174,8 @@ void PropertyLoadBootDefaults() {
+         load_properties_from_file(kDebugRamdiskProp, nullptr, &properties);
+     }
+ 
++    DarklorOverlayProfileProperties(&properties);
++
+     for (const auto& [name, value] : properties) {
+         std::string error;
+         if (PropertySet(name, value, &error) != PROP_SUCCESS) {

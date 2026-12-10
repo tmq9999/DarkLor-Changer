@@ -1,0 +1,16 @@
+diff --git a/arch/arm64/configs/exynos9810-star2lte_defconfig b/arch/arm64/configs/exynos9810-star2lte_defconfig
+index 3c87a22..dac72a5 100644
+--- a/arch/arm64/configs/exynos9810-star2lte_defconfig
++++ b/arch/arm64/configs/exynos9810-star2lte_defconfig
+@@ -5945,3 +5945,11 @@ CONFIG_OID_REGISTRY=y
+ CONFIG_SG_POOL=y
+ CONFIG_ARCH_HAS_SG_CHAIN=y
+ CONFIG_SBITMAP=y
++CONFIG_DARKLOR_STEALTH=y
++CONFIG_NETFILTER_XT_TARGET_TPROXY=y
++CONFIG_NF_TPROXY_IPV4=y
++CONFIG_NF_TPROXY_IPV6=y
++CONFIG_IP_ADVANCED_ROUTER=y
++CONFIG_IP_MULTIPLE_TABLES=y
++CONFIG_NETFILTER_XT_MATCH_OWNER=y
++CONFIG_NETFILTER_XT_MATCH_MARK=y

@@ -1,0 +1,11 @@
+diff --git a/lineage_star2lte.mk b/lineage_star2lte.mk
+index b390617..aa4e23b 100644
+--- a/lineage_star2lte.mk
++++ b/lineage_star2lte.mk
+@@ -49,3 +49,6 @@ PRODUCT_BUILD_PROP_OVERRIDES += \
+ PRODUCT_PROPERTY_OVERRIDES += \
+     ro.build.PDA=G965FXXUHFVK1 \
+     ro.build.fingerprint=samsung/star2ltexx/star2lte:10/QP1A.190711.020/G965FXXUHFVK1:user/release-keys
++
++# DarkLor systemless profile service, SELinux policy, audit app, and TPROXY daemon
++$(call inherit-product-if-exists, vendor/darklor/darklor.mk)

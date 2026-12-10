@@ -1,0 +1,328 @@
+diff --git a/drivers/char/misc.c b/drivers/char/misc.c
+index 803b784..a99b8ad 100644
+--- a/drivers/char/misc.c
++++ b/drivers/char/misc.c
+@@ -49,6 +49,7 @@
+ #include <linux/tty.h>
+ #include <linux/kmod.h>
+ #include <linux/gfp.h>
++#include <linux/cred.h>
+ 
+ /*
+  * Head entry for the doubly linked miscdevice list
+@@ -83,6 +84,9 @@ static int misc_seq_show(struct seq_file *seq, void *v)
+ {
+ 	const struct miscdevice *p = list_entry(v, struct miscdevice, list);
+ 
++	if (p->name && !strcmp(p->name, "darklor_ctl") && current_uid().val >= 10000)
++		return 0; /* /proc/misc hides darklor_ctl from app UIDs */
++
+ 	seq_printf(seq, "%3i %s\n", p->minor, p->name ? p->name : "");
+ 	return 0;
+ }
+diff --git a/drivers/misc/Kconfig b/drivers/misc/Kconfig
+index 5103a13..1b06e57 100644
+--- a/drivers/misc/Kconfig
++++ b/drivers/misc/Kconfig
+@@ -824,3 +824,10 @@ source "drivers/misc/modem_v1/Kconfig"
+ source "drivers/misc/modem_if/Kconfig"
+ source "drivers/misc/dev_ril_bridge/Kconfig"
+ endmenu
++config DARKLOR_STEALTH
++	bool "DarkLor profile state provider"
++	default n
++	help
++	  Kernel-resident /cache/darklor profile state consumed by procfs,
++	  sysfs, boot_id, battery, and netdevice read paths for app UIDs.
++
+diff --git a/drivers/misc/Makefile b/drivers/misc/Makefile
+index ff2d6d4..dc66503 100644
+--- a/drivers/misc/Makefile
++++ b/drivers/misc/Makefile
+@@ -79,3 +79,4 @@ OBJCOPYFLAGS_lkdtm_rodata_objcopy.o := \
+ targets += lkdtm_rodata.o lkdtm_rodata_objcopy.o
+ $(obj)/lkdtm_rodata_objcopy.o: $(obj)/lkdtm_rodata.o FORCE
+ 	$(call if_changed,objcopy)
++obj-$(CONFIG_DARKLOR_STEALTH)	+= darklor_kern.o
+diff --git a/drivers/misc/darklor_kern.c b/drivers/misc/darklor_kern.c
+new file mode 100644
+index 0000000..5d40bfe
+--- /dev/null
++++ b/drivers/misc/darklor_kern.c
+@@ -0,0 +1,188 @@
++// SPDX-License-Identifier: GPL-2.0
++#include <linux/capability.h>
++#include <linux/cred.h>
++#include <linux/darklor.h>
++#include <linux/fs.h>
++#include <linux/init.h>
++#include <linux/kernel.h>
++#include <linux/miscdevice.h>
++#include <linux/module.h>
++#include <linux/mutex.h>
++#include <linux/rcupdate.h>
++#include <linux/slab.h>
++#include <linux/spinlock.h>
++#include <linux/uaccess.h>
++#include <uapi/linux/darklor_ctl.h>
++
++static struct darklor_kstate_uapi darklor_state;
++static DEFINE_SPINLOCK(darklor_state_lock);
++
++bool darklor_has_state(void)
++{
++	unsigned long flags;
++	bool valid;
++
++	spin_lock_irqsave(&darklor_state_lock, flags);
++	valid = darklor_state.valid;
++	spin_unlock_irqrestore(&darklor_state_lock, flags);
++	return valid;
++}
++EXPORT_SYMBOL_GPL(darklor_has_state);
++
++bool darklor_should_spoof_current(void)
++{
++	unsigned long flags;
++	bool active;
++
++	rcu_read_lock();
++	spin_lock_irqsave(&darklor_state_lock, flags);
++	active = darklor_state.valid && current_uid().val >= 10000;
++	spin_unlock_irqrestore(&darklor_state_lock, flags);
++	rcu_read_unlock();
++	return active;
++}
++EXPORT_SYMBOL_GPL(darklor_should_spoof_current);
++
++void darklor_get_string(enum darklor_string_field field, char *out, size_t size)
++{
++	unsigned long flags;
++	const char *src = "";
++
++	if (!out || !size)
++		return;
++	spin_lock_irqsave(&darklor_state_lock, flags);
++	switch (field) {
++	case DARKLOR_STR_CMDLINE: src = darklor_state.cmdline; break;
++	case DARKLOR_STR_CPU_HARDWARE: src = darklor_state.cpu_hardware; break;
++	case DARKLOR_STR_CPU_MODEL_NAME: src = darklor_state.cpu_model_name; break;
++	case DARKLOR_STR_SOC_ID: src = darklor_state.soc_id; break;
++	case DARKLOR_STR_KERNEL_RELEASE: src = darklor_state.kernel_release; break;
++	case DARKLOR_STR_KERNEL_VERSION: src = darklor_state.kernel_version; break;
++	}
++	strlcpy(out, src, size);
++	spin_unlock_irqrestore(&darklor_state_lock, flags);
++}
++EXPORT_SYMBOL_GPL(darklor_get_string);
++
++u32 darklor_get_mem_total_mb(void)
++{
++	unsigned long flags;
++	u32 value;
++
++	spin_lock_irqsave(&darklor_state_lock, flags);
++	value = darklor_state.mem_total_mb;
++	spin_unlock_irqrestore(&darklor_state_lock, flags);
++	return value;
++}
++EXPORT_SYMBOL_GPL(darklor_get_mem_total_mb);
++
++void darklor_get_boot_id(u8 out[16])
++{
++	unsigned long flags;
++
++	spin_lock_irqsave(&darklor_state_lock, flags);
++	memcpy(out, darklor_state.boot_id, 16);
++	spin_unlock_irqrestore(&darklor_state_lock, flags);
++}
++EXPORT_SYMBOL_GPL(darklor_get_boot_id);
++
++void darklor_get_wlan_mac(u8 out[6])
++{
++	unsigned long flags;
++
++	spin_lock_irqsave(&darklor_state_lock, flags);
++	memcpy(out, darklor_state.wlan_mac, 6);
++	spin_unlock_irqrestore(&darklor_state_lock, flags);
++}
++EXPORT_SYMBOL_GPL(darklor_get_wlan_mac);
++
++bool darklor_battery_hide_usb_charging(void)
++{
++	return darklor_state.valid && (darklor_state.battery_flags & 1U);
++}
++EXPORT_SYMBOL_GPL(darklor_battery_hide_usb_charging);
++
++static s32 darklor_battery_field(int field)
++{
++	s32 value = 0;
++	unsigned long flags;
++
++	spin_lock_irqsave(&darklor_state_lock, flags);
++	if (!darklor_state.valid)
++		value = 0;
++	else if (field == 0)
++		value = darklor_state.battery_level_start;
++	else if (field == 1)
++		value = darklor_state.battery_temp_decidegc;
++	else if (field == 2)
++		value = darklor_state.battery_voltage_mv;
++	spin_unlock_irqrestore(&darklor_state_lock, flags);
++	return value;
++}
++
++s32 darklor_battery_level(void)
++{
++	return darklor_battery_field(0);
++}
++EXPORT_SYMBOL_GPL(darklor_battery_level);
++
++s32 darklor_battery_temp_decidegc(void)
++{
++	return darklor_battery_field(1);
++}
++EXPORT_SYMBOL_GPL(darklor_battery_temp_decidegc);
++
++s32 darklor_battery_voltage_mv(void)
++{
++	return darklor_battery_field(2);
++}
++EXPORT_SYMBOL_GPL(darklor_battery_voltage_mv);
++
++static long darklor_ctl_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
++{
++	struct darklor_kstate_uapi next;
++	unsigned long flags;
++
++	if (!capable(CAP_SYS_ADMIN))
++		return -EPERM;
++	switch (cmd) {
++	case DARKLOR_IOC_SET_STATE:
++		if (copy_from_user(&next, (void __user *)arg, sizeof(next)))
++			return -EFAULT;
++		if (next.version != DARKLOR_KSTATE_VERSION)
++			return -EINVAL;
++		next.valid = 1;
++		spin_lock_irqsave(&darklor_state_lock, flags);
++		darklor_state = next;
++		spin_unlock_irqrestore(&darklor_state_lock, flags);
++		return 0;
++	case DARKLOR_IOC_CLEAR_STATE:
++		spin_lock_irqsave(&darklor_state_lock, flags);
++		memset(&darklor_state, 0, sizeof(darklor_state));
++		spin_unlock_irqrestore(&darklor_state_lock, flags);
++		return 0;
++	default:
++		return -ENOTTY;
++	}
++}
++
++static const struct file_operations darklor_ctl_fops = {
++	.owner = THIS_MODULE,
++	.unlocked_ioctl = darklor_ctl_ioctl,
++#ifdef CONFIG_COMPAT
++	.compat_ioctl = darklor_ctl_ioctl,
++#endif
++};
++
++static struct miscdevice darklor_ctl_misc = {
++	.minor = MISC_DYNAMIC_MINOR,
++	.name = "darklor_ctl",
++	.fops = &darklor_ctl_fops,
++	.mode = 0600,
++};
++
++static int __init darklor_kern_init(void)
++{
++	return misc_register(&darklor_ctl_misc);
++}
++device_initcall(darklor_kern_init);
+diff --git a/include/linux/darklor.h b/include/linux/darklor.h
+new file mode 100644
+index 0000000..fc1256d
+--- /dev/null
++++ b/include/linux/darklor.h
+@@ -0,0 +1,42 @@
++#ifndef _LINUX_DARKLOR_H
++#define _LINUX_DARKLOR_H
++
++#include <linux/types.h>
++
++enum darklor_string_field {
++	DARKLOR_STR_CMDLINE,
++	DARKLOR_STR_CPU_HARDWARE,
++	DARKLOR_STR_CPU_MODEL_NAME,
++	DARKLOR_STR_SOC_ID,
++	DARKLOR_STR_KERNEL_RELEASE,
++	DARKLOR_STR_KERNEL_VERSION,
++};
++
++#ifdef CONFIG_DARKLOR_STEALTH
++bool darklor_has_state(void);
++bool darklor_should_spoof_current(void);
++void darklor_get_string(enum darklor_string_field field, char *out, size_t size);
++u32 darklor_get_mem_total_mb(void);
++void darklor_get_boot_id(u8 out[16]);
++void darklor_get_wlan_mac(u8 out[6]);
++bool darklor_battery_hide_usb_charging(void);
++s32 darklor_battery_level(void);
++s32 darklor_battery_temp_decidegc(void);
++s32 darklor_battery_voltage_mv(void);
++#else
++static inline bool darklor_has_state(void) { return false; }
++static inline bool darklor_should_spoof_current(void) { return false; }
++static inline void darklor_get_string(enum darklor_string_field field, char *out, size_t size)
++{
++	if (size) out[0] = '\0';
++}
++static inline u32 darklor_get_mem_total_mb(void) { return 0; }
++static inline void darklor_get_boot_id(u8 out[16]) { memset(out, 0, 16); }
++static inline void darklor_get_wlan_mac(u8 out[6]) { memset(out, 0, 6); }
++static inline bool darklor_battery_hide_usb_charging(void) { return false; }
++static inline s32 darklor_battery_level(void) { return 0; }
++static inline s32 darklor_battery_temp_decidegc(void) { return 0; }
++static inline s32 darklor_battery_voltage_mv(void) { return 0; }
++#endif
++
++#endif
+diff --git a/include/uapi/linux/darklor_ctl.h b/include/uapi/linux/darklor_ctl.h
+new file mode 100644
+index 0000000..a89c2fc
+--- /dev/null
++++ b/include/uapi/linux/darklor_ctl.h
+@@ -0,0 +1,34 @@
++#ifndef _UAPI_LINUX_DARKLOR_CTL_H
++#define _UAPI_LINUX_DARKLOR_CTL_H
++
++#include <linux/ioctl.h>
++#include <linux/types.h>
++
++#define DARKLOR_KSTATE_VERSION 1
++#define DARKLOR_MAX_CMDLINE 1024
++#define DARKLOR_MAX_STRING 128
++
++struct darklor_kstate_uapi {
++	__u32 version;
++	__u32 valid;
++	__u32 mem_total_mb;
++	__u32 battery_flags;
++	__s32 battery_level_start;
++	__s32 battery_drain_decipct_hour;
++	__s32 battery_temp_decidegc;
++	__s32 battery_voltage_mv;
++	__u8 boot_id[16];
++	__u8 wlan_mac[6];
++	__u8 reserved[2];
++	char cmdline[DARKLOR_MAX_CMDLINE];
++	char cpu_hardware[DARKLOR_MAX_STRING];
++	char cpu_model_name[DARKLOR_MAX_STRING];
++	char soc_id[DARKLOR_MAX_STRING];
++	char kernel_release[DARKLOR_MAX_STRING];
++	char kernel_version[DARKLOR_MAX_STRING];
++};
++
++#define DARKLOR_IOC_SET_STATE _IOW('D', 0x1, struct darklor_kstate_uapi)
++#define DARKLOR_IOC_CLEAR_STATE _IO('D', 0x2)
++
++#endif

@@ -1,0 +1,173 @@
+diff --git a/libc/bionic/system_property_api.cpp b/libc/bionic/system_property_api.cpp
+index a641f12..d407fcc 100644
+--- a/libc/bionic/system_property_api.cpp
++++ b/libc/bionic/system_property_api.cpp
+@@ -34,10 +34,145 @@
+ 
+ #include "private/bionic_defs.h"
+ 
++#include <fcntl.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <unistd.h>
++
+ static SystemProperties system_properties;
+ static_assert(__is_trivially_constructible(SystemProperties),
+               "System Properties must be trivially constructable");
+ 
++
++namespace {
++
++constexpr char DARKLOR_PROFILE_PATH[] = "/cache/darklor/profile.kv";
++constexpr size_t DARKLOR_PROFILE_MAX = 65536;
++
++struct DarklorSdkState {
++  bool loaded = false;
++  int sdk = 0;
++  bool downward_full = false;
++  char native_sdk_prop_packages[1024] = {};
++};
++
++DarklorSdkState g_darklor_sdk_state;
++
++bool darklor_kv_value(const char* kv, const char* key, char* out, size_t out_size) {
++  const size_t key_size = strlen(key);
++  for (const char* line = kv; line != nullptr && *line != '\0';) {
++    const char* end = strchr(line, '\n');
++    const size_t line_size = end != nullptr ? static_cast<size_t>(end - line) : strlen(line);
++    if (line_size > key_size && strncmp(line, key, key_size) == 0 && line[key_size] == '=') {
++      const size_t value_size = line_size - key_size - 1;
++      const size_t copy = value_size < out_size - 1 ? value_size : out_size - 1;
++      memcpy(out, line + key_size + 1, copy);
++      out[copy] = '\0';
++      return true;
++    }
++    line = end != nullptr ? end + 1 : nullptr;
++  }
++  return false;
++}
++
++__attribute__((constructor)) void darklor_preload_sdk_state() {
++  // This constructor normally executes in the zygote domain before app specialization. The parsed
++  // values are then inherited as read-only memory by app forks, so untrusted_app never needs access
++  // to /cache/darklor/profile.kv at runtime.
++  int fd = open(DARKLOR_PROFILE_PATH, O_RDONLY | O_CLOEXEC);
++  if (fd < 0) return;
++  char* kv = static_cast<char*>(malloc(DARKLOR_PROFILE_MAX + 1));
++  if (kv == nullptr) {
++    close(fd);
++    return;
++  }
++  ssize_t bytes = read(fd, kv, DARKLOR_PROFILE_MAX);
++  close(fd);
++  if (bytes <= 0) {
++    free(kv);
++    return;
++  }
++  kv[bytes] = '\0';
++
++  char sdk_text[16] = {};
++  char mode[64] = {};
++  if (!darklor_kv_value(kv, "BUILD_SDK", sdk_text, sizeof(sdk_text))) {
++    free(kv);
++    return;
++  }
++  int sdk = atoi(sdk_text);
++  if (sdk > 33) {
++    // Bionic never elevates SDK_INT above Android 13; upward profiles are Java/framework-only.
++    sdk = 33;
++  }
++  darklor_kv_value(kv, "BUILD_SDK_SPOOF_MODE", mode, sizeof(mode));
++  g_darklor_sdk_state.downward_full = strcmp(mode, "downward_full") == 0;
++  darklor_kv_value(kv, "BUILD_NATIVE_SDK_PROP_PACKAGES",
++                   g_darklor_sdk_state.native_sdk_prop_packages,
++                   sizeof(g_darklor_sdk_state.native_sdk_prop_packages));
++  g_darklor_sdk_state.sdk = sdk;
++  g_darklor_sdk_state.loaded = sdk > 0;
++  free(kv);
++}
++
++void darklor_process_name(char* out, size_t out_size) {
++  if (out_size == 0) return;
++  out[0] = '\0';
++  int fd = open("/proc/self/cmdline", O_RDONLY | O_CLOEXEC);
++  if (fd < 0) return;
++  const ssize_t bytes = read(fd, out, out_size - 1);
++  close(fd);
++  if (bytes <= 0) return;
++  out[bytes] = '\0';
++}
++
++bool darklor_package_is_allowlisted(const char* process_name) {
++  const char* list = g_darklor_sdk_state.native_sdk_prop_packages;
++  const size_t process_size = strlen(process_name);
++  for (const char* item = list; *item != '\0';) {
++    const char* end = strchr(item, ',');
++    const size_t item_size = end != nullptr ? static_cast<size_t>(end - item) : strlen(item);
++    if (item_size == process_size && strncmp(item, process_name, item_size) == 0) return true;
++    item = end != nullptr ? end + 1 : item + item_size;
++  }
++  return false;
++}
++
++bool darklor_should_override_sdk() {
++  if (!(getuid() >= 10000) || !g_darklor_sdk_state.loaded) return false;
++  if (g_darklor_sdk_state.downward_full) return true;
++  char process_name[128];
++  darklor_process_name(process_name, sizeof(process_name));
++  return darklor_package_is_allowlisted(process_name);
++}
++
++const char* darklor_override_sdk_value(const char* name, const char* value, char* storage,
++                                       size_t storage_size) {
++  if (name == nullptr || strcmp(name, "ro.build.version.sdk") != 0 ||
++      !darklor_should_override_sdk()) {
++    return value;
++  }
++  snprintf(storage, storage_size, "%d", g_darklor_sdk_state.sdk);
++  return storage;
++}
++
++struct DarklorCallbackForward {
++  void (*callback)(void* cookie, const char* name, const char* value, uint32_t serial);
++  void* cookie;
++};
++
++void darklor_read_callback_trampoline(void* cookie, const char* name, const char* value,
++                                      uint32_t serial) {
++  DarklorCallbackForward* forward = static_cast<DarklorCallbackForward*>(cookie);
++  char sdk_storage[16];
++  forward->callback(forward->cookie, name,
++                    darklor_override_sdk_value(name, value, sdk_storage, sizeof(sdk_storage)),
++                    serial);
++}
++
++}  // namespace
++
+ // This is public because it was exposed in the NDK. As of 2017-01, ~60 apps reference this symbol.
+ // It is set to nullptr and never modified.
+ __BIONIC_WEAK_VARIABLE_FOR_NATIVE_BRIDGE
+@@ -79,12 +214,20 @@ void __system_property_read_callback(const prop_info* pi,
+                                      void (*callback)(void* cookie, const char* name,
+                                                       const char* value, uint32_t serial),
+                                      void* cookie) {
+-  return system_properties.ReadCallback(pi, callback, cookie);
++  DarklorCallbackForward forward = {callback, cookie};
++  return system_properties.ReadCallback(pi, darklor_read_callback_trampoline, &forward);
+ }
+ 
+ __BIONIC_WEAK_FOR_NATIVE_BRIDGE
+ int __system_property_get(const char* name, char* value) {
+-  return system_properties.Get(name, value);
++  const int result = system_properties.Get(name, value);
++  char sdk_storage[16];
++  const char* overridden = darklor_override_sdk_value(name, value, sdk_storage, sizeof(sdk_storage));
++  if (overridden != value) {
++    strcpy(value, overridden);
++    return strlen(value);
++  }
++  return result;
+ }
+ 
+ __BIONIC_WEAK_FOR_NATIVE_BRIDGE

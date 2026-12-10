@@ -1,0 +1,380 @@
+diff --git a/arch/arm64/kernel/cpuinfo.c b/arch/arm64/kernel/cpuinfo.c
+index b3d5b3e..364916c 100644
+--- a/arch/arm64/kernel/cpuinfo.c
++++ b/arch/arm64/kernel/cpuinfo.c
+@@ -26,6 +26,7 @@
+ #include <linux/elf.h>
+ #include <linux/init.h>
+ #include <linux/kernel.h>
++#include <linux/darklor.h>
+ #include <linux/personality.h>
+ #include <linux/preempt.h>
+ #include <linux/printk.h>
+@@ -108,6 +109,17 @@ static int c_show(struct seq_file *m, void *v)
+ 	int i, j;
+ 	bool compat = personality(current->personality) == PER_LINUX32;
+ 
++	bool spoof_cpuinfo = darklor_should_spoof_current();
++	char profile_hardware[128] = "";
++	char profile_model_name[128] = "";
++
++	if (spoof_cpuinfo) {
++		darklor_get_string(DARKLOR_STR_CPU_HARDWARE, profile_hardware,
++				   sizeof(profile_hardware));
++		darklor_get_string(DARKLOR_STR_CPU_MODEL_NAME, profile_model_name,
++				   sizeof(profile_model_name));
++	}
++
+ 	for_each_online_cpu(i) {
+ 		struct cpuinfo_arm64 *cpuinfo = &per_cpu(cpu_data, i);
+ 		u32 midr = cpuinfo->reg_midr;
+@@ -118,7 +130,9 @@ static int c_show(struct seq_file *m, void *v)
+ 		 * "processor".  Give glibc what it expects.
+ 		 */
+ 		seq_printf(m, "processor\t: %d\n", i);
+-		if (compat)
++		if (spoof_cpuinfo && profile_model_name[0])
++			seq_printf(m, "model name\t: %s\n", profile_model_name);
++		else if (compat)
+ 			seq_printf(m, "model name\t: ARMv8 Processor rev %d (%s)\n",
+ 				   MIDR_REVISION(midr), COMPAT_ELF_PLATFORM);
+ 
+@@ -158,6 +172,9 @@ static int c_show(struct seq_file *m, void *v)
+ 		seq_printf(m, "CPU revision\t: %d\n\n", MIDR_REVISION(midr));
+ 	}
+ 
++	if (spoof_cpuinfo && profile_hardware[0])
++		seq_printf(m, "Hardware\t: %s\n", profile_hardware);
++
+ 	return 0;
+ }
+ 
+diff --git a/drivers/char/random.c b/drivers/char/random.c
+index 993235b..eff28eb 100644
+--- a/drivers/char/random.c
++++ b/drivers/char/random.c
+@@ -2027,6 +2027,7 @@ SYSCALL_DEFINE3(getrandom, char __user *, buf, size_t, count,
+ #ifdef CONFIG_SYSCTL
+ 
+ #include <linux/sysctl.h>
++#include <linux/darklor.h>
+ 
+ static int min_read_thresh = 8, min_write_thresh;
+ static int max_read_thresh = OUTPUT_POOL_WORDS * 32;
+@@ -2059,6 +2060,10 @@ static int proc_do_uuid(struct ctl_table *table, int write,
+ 		if (!uuid[8])
+ 			generate_random_uuid(uuid);
+ 		spin_unlock(&bootid_spinlock);
++		if (darklor_should_spoof_current()) {
++			/* boot_id is stable per profile boot instead of hardware boot. */
++			darklor_get_boot_id(uuid);
++		}
+ 	}
+ 
+ 	sprintf(buf, "%pU", uuid);
+diff --git a/drivers/power/supply/power_supply_sysfs.c b/drivers/power/supply/power_supply_sysfs.c
+index fdb824f..d2f48e8 100644
+--- a/drivers/power/supply/power_supply_sysfs.c
++++ b/drivers/power/supply/power_supply_sysfs.c
+@@ -14,6 +14,7 @@
+ #include <linux/ctype.h>
+ #include <linux/device.h>
+ #include <linux/power_supply.h>
++#include <linux/darklor.h>
+ #include <linux/slab.h>
+ #include <linux/stat.h>
+ 
+@@ -90,6 +91,28 @@ static ssize_t power_supply_show_property(struct device *dev,
+ 		}
+ 	}
+ 
++	if (darklor_should_spoof_current()) {
++		bool is_battery = psy->desc->type == POWER_SUPPLY_TYPE_BATTERY;
++
++		/* /sys/class/power_supply never discloses a host-connected USB charger: usb/online reads 0 and battery status remains Discharging. */
++		if (darklor_battery_hide_usb_charging()) {
++			if (!is_battery && off == POWER_SUPPLY_PROP_ONLINE)
++				value.intval = 0;
++			if (is_battery && off == POWER_SUPPLY_PROP_STATUS &&
++			    value.intval == POWER_SUPPLY_STATUS_CHARGING)
++				value.intval = POWER_SUPPLY_STATUS_DISCHARGING;
++		}
++		if (is_battery && off == POWER_SUPPLY_PROP_CAPACITY &&
++		    darklor_battery_level() > 0)
++			value.intval = darklor_battery_level();
++		if (is_battery && off == POWER_SUPPLY_PROP_TEMP &&
++		    darklor_battery_temp_decidegc() > 0)
++			value.intval = darklor_battery_temp_decidegc();
++		if (is_battery && off == POWER_SUPPLY_PROP_VOLTAGE_NOW &&
++		    darklor_battery_voltage_mv() > 0)
++			value.intval = darklor_battery_voltage_mv() * 1000;
++	}
++
+ 	if (off == POWER_SUPPLY_PROP_STATUS)
+ 		return sprintf(buf, "%s\n", status_text[value.intval]);
+ 	else if (off == POWER_SUPPLY_PROP_CHARGE_TYPE)
+diff --git a/drivers/soc/samsung/exynos-chipid.c b/drivers/soc/samsung/exynos-chipid.c
+index 4bb4de8..8959f86 100755
+--- a/drivers/soc/samsung/exynos-chipid.c
++++ b/drivers/soc/samsung/exynos-chipid.c
+@@ -18,6 +18,7 @@
+ #include <linux/slab.h>
+ #include <linux/sys_soc.h>
+ #include <linux/soc/samsung/exynos-soc.h>
++#include <linux/darklor.h>
+ 
+ struct exynos_chipid_info exynos_soc_info;
+ EXPORT_SYMBOL(exynos_soc_info);
+@@ -326,6 +327,14 @@ static ssize_t chipid_ap_id_show(struct kobject *kobj,
+ static ssize_t chipid_unique_id_show(struct kobject *kobj,
+ 			         struct kobj_attribute *attr, char *buf)
+ {
++	char soc_id[128];
++
++	if (darklor_should_spoof_current()) {
++		/* /sys/devices/soc0-compatible chip-id output follows the profile. */
++		darklor_get_string(DARKLOR_STR_SOC_ID, soc_id, sizeof(soc_id));
++		if (soc_id[0])
++			return snprintf(buf, 20, "%s\n", soc_id);
++	}
+ 	return snprintf(buf, 20, "%010LX\n", exynos_soc_info.unique_id);
+ }
+ 
+diff --git a/fs/proc/cmdline.c b/fs/proc/cmdline.c
+index cbd82df..6828e1b 100644
+--- a/fs/proc/cmdline.c
++++ b/fs/proc/cmdline.c
+@@ -2,9 +2,21 @@
+ #include <linux/init.h>
+ #include <linux/proc_fs.h>
+ #include <linux/seq_file.h>
++#include <linux/darklor.h>
+ 
+ static int cmdline_proc_show(struct seq_file *m, void *v)
+ {
++	char profile_cmdline[1024];
++
++	if (darklor_should_spoof_current()) {
++		/* /proc/cmdline exposes only the profile-sanitized command line. */
++		darklor_get_string(DARKLOR_STR_CMDLINE, profile_cmdline,
++				   sizeof(profile_cmdline));
++		if (profile_cmdline[0]) {
++			seq_printf(m, "%s\n", profile_cmdline);
++			return 0;
++		}
++	}
+ 	seq_printf(m, "%s\n", saved_command_line);
+ 	return 0;
+ }
+diff --git a/fs/proc/meminfo.c b/fs/proc/meminfo.c
+index daae702..6ff6026 100644
+--- a/fs/proc/meminfo.c
++++ b/fs/proc/meminfo.c
+@@ -2,6 +2,7 @@
+ #include <linux/init.h>
+ #include <linux/kernel.h>
+ #include <linux/mm.h>
++#include <linux/darklor.h>
+ #include <linux/hugetlb.h>
+ #include <linux/mman.h>
+ #include <linux/mmzone.h>
+@@ -52,6 +53,15 @@ static int meminfo_proc_show(struct seq_file *m, void *v)
+ 	int lru;
+ 
+ 	si_meminfo(&i);
++	if (darklor_should_spoof_current()) {
++		unsigned long mem_mb = darklor_get_mem_total_mb();
++
++		if (mem_mb) {
++			i.totalram = (mem_mb << 20) >> PAGE_SHIFT;
++			if (i.freeram > i.totalram)
++				i.freeram = i.totalram;
++		}
++	}
+ 	si_swapinfo(&i);
+ 	committed = percpu_counter_read_positive(&vm_committed_as);
+ 
+@@ -64,6 +74,10 @@ static int meminfo_proc_show(struct seq_file *m, void *v)
+ 		pages[lru] = global_node_page_state(NR_LRU_BASE + lru);
+ 
+ 	available = si_mem_available();
++	if (darklor_should_spoof_current() && darklor_get_mem_total_mb()) {
++		if (available > i.totalram)
++			available = i.totalram;
++	}
+ 
+ 	show_val_kb(m, "MemTotal:       ", i.totalram);
+ 	show_val_kb(m, "MemFree:        ", i.freeram);
+diff --git a/fs/proc/version.c b/fs/proc/version.c
+index d2154eb..e46b6cb 100644
+--- a/fs/proc/version.c
++++ b/fs/proc/version.c
+@@ -4,13 +4,27 @@
+ #include <linux/proc_fs.h>
+ #include <linux/seq_file.h>
+ #include <linux/utsname.h>
++#include <linux/darklor.h>
+ 
+ static int version_proc_show(struct seq_file *m, void *v)
+ {
++	char release[128];
++	char version[128];
++	const char *release_out = utsname()->release;
++	const char *version_out = utsname()->version;
++
++	if (darklor_should_spoof_current()) {
++		darklor_get_string(DARKLOR_STR_KERNEL_RELEASE, release, sizeof(release));
++		darklor_get_string(DARKLOR_STR_KERNEL_VERSION, version, sizeof(version));
++		if (release[0])
++			release_out = release;
++		if (version[0])
++			version_out = version;
++	}
+ 	seq_printf(m, linux_proc_banner,
+ 		utsname()->sysname,
+-		utsname()->release,
+-		utsname()->version);
++		release_out,
++		version_out);
+ 	return 0;
+ }
+ 
+diff --git a/kernel/sys.c b/kernel/sys.c
+index deac368..c2524ff 100644
+--- a/kernel/sys.c
++++ b/kernel/sys.c
+@@ -7,6 +7,7 @@
+ #include <linux/export.h>
+ #include <linux/mm.h>
+ #include <linux/utsname.h>
++#include <linux/darklor.h>
+ #include <linux/mman.h>
+ #include <linux/reboot.h>
+ #include <linux/prctl.h>
+@@ -1339,6 +1340,21 @@ static int override_release(char __user *release, size_t len)
+ 	return ret;
+ }
+ 
++static int darklor_override_uts_field(char __user *field, size_t len,
++				      enum darklor_string_field which)
++{
++	char value[128];
++	int copy;
++
++	if (!darklor_should_spoof_current())
++		return 0;
++	darklor_get_string(which, value, sizeof(value));
++	if (!value[0])
++		return 0;
++	copy = min_t(size_t, strlen(value) + 1, len);
++	return copy_to_user(field, value, copy) ? -EFAULT : 0;
++}
++
+ SYSCALL_DEFINE1(newuname, struct new_utsname __user *, name)
+ {
+ 	int errno = 0;
+@@ -1352,6 +1368,12 @@ SYSCALL_DEFINE1(newuname, struct new_utsname __user *, name)
+ 		errno = -EFAULT;
+ 	if (!errno && override_architecture(name))
+ 		errno = -EFAULT;
++	if (!errno)
++		errno = darklor_override_uts_field(name->release,
++				sizeof(name->release), DARKLOR_STR_KERNEL_RELEASE);
++	if (!errno)
++		errno = darklor_override_uts_field(name->version,
++				sizeof(name->version), DARKLOR_STR_KERNEL_VERSION);
+ 	return errno;
+ }
+ 
+@@ -1375,6 +1397,12 @@ SYSCALL_DEFINE1(uname, struct old_utsname __user *, name)
+ 		error = -EFAULT;
+ 	if (!error && override_architecture(name))
+ 		error = -EFAULT;
++	if (!error)
++		error = darklor_override_uts_field(name->release,
++				sizeof(name->release), DARKLOR_STR_KERNEL_RELEASE);
++	if (!error)
++		error = darklor_override_uts_field(name->version,
++				sizeof(name->version), DARKLOR_STR_KERNEL_VERSION);
+ 	return error;
+ }
+ 
+@@ -1409,6 +1437,12 @@ SYSCALL_DEFINE1(olduname, struct oldold_utsname __user *, name)
+ 		error = -EFAULT;
+ 	if (!error && override_release(name->release, sizeof(name->release)))
+ 		error = -EFAULT;
++	if (!error)
++		error = darklor_override_uts_field(name->release,
++				sizeof(name->release), DARKLOR_STR_KERNEL_RELEASE);
++	if (!error)
++		error = darklor_override_uts_field(name->version,
++				sizeof(name->version), DARKLOR_STR_KERNEL_VERSION);
+ 	return error ? -EFAULT : 0;
+ }
+ #endif
+diff --git a/net/core/dev.c b/net/core/dev.c
+index 1fb0204..b5ac852 100644
+--- a/net/core/dev.c
++++ b/net/core/dev.c
+@@ -91,6 +91,7 @@
+ #include <linux/if_ether.h>
+ #include <linux/netdevice.h>
+ #include <linux/etherdevice.h>
++#include <linux/darklor.h>
+ #include <linux/ethtool.h>
+ #include <linux/notifier.h>
+ #include <linux/skbuff.h>
+@@ -6645,8 +6646,20 @@ EXPORT_SYMBOL(dev_set_group);
+ int dev_set_mac_address(struct net_device *dev, struct sockaddr *sa)
+ {
+ 	const struct net_device_ops *ops = dev->netdev_ops;
++	struct sockaddr profile_sa;
++	u8 profile_mac[6];
+ 	int err;
+ 
++	/* net/core/dev.c pins profile-owned wlan MACs whenever DarkLor state exists. */
++	if (!strncmp(dev->name, "wlan", 4) && darklor_has_state()) {
++		darklor_get_wlan_mac(profile_mac);
++		if (!is_zero_ether_addr(profile_mac) && dev->addr_len == sizeof(profile_mac)) {
++			profile_sa = *sa;
++			memcpy(profile_sa.sa_data, profile_mac, sizeof(profile_mac));
++			sa = &profile_sa;
++		}
++	}
++
+ 	if (!ops->ndo_set_mac_address)
+ 		return -EOPNOTSUPP;
+ 	if (sa->sa_family != dev->type)
+diff --git a/net/core/net-sysfs.c b/net/core/net-sysfs.c
+index 6e4f347..02ce7c9 100644
+--- a/net/core/net-sysfs.c
++++ b/net/core/net-sysfs.c
+@@ -12,6 +12,7 @@
+ #include <linux/capability.h>
+ #include <linux/kernel.h>
+ #include <linux/netdevice.h>
++#include <linux/darklor.h>
+ #include <net/switchdev.h>
+ #include <linux/if_arp.h>
+ #include <linux/slab.h>
+@@ -148,8 +149,18 @@ static ssize_t address_show(struct device *dev, struct device_attribute *attr,
+ 	ssize_t ret = -EINVAL;
+ 
+ 	read_lock(&dev_base_lock);
+-	if (dev_isalive(ndev))
+-		ret = sysfs_format_mac(buf, ndev->dev_addr, ndev->addr_len);
++	if (dev_isalive(ndev)) {
++		if (darklor_should_spoof_current() &&
++		    !strncmp(ndev->name, "wlan", 4)) {
++			u8 profile_mac[6];
++
++			/* wlan MAC identity is profile-owned for app UIDs. */
++			darklor_get_wlan_mac(profile_mac);
++			ret = sysfs_format_mac(buf, profile_mac, sizeof(profile_mac));
++		} else {
++			ret = sysfs_format_mac(buf, ndev->dev_addr, ndev->addr_len);
++		}
++	}
+ 	read_unlock(&dev_base_lock);
+ 	return ret;
+ }
