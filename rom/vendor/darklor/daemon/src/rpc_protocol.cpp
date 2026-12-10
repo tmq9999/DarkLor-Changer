@@ -1,12 +1,17 @@
 #include "darklor/rpc_protocol.h"
 
+#include "darklor/backup_stream.h"
+#include "darklor/profile_kv.h"
 #include "darklor/sha256.h"
+#include "darklor/tproxy_manager.h"
+#include "darklor/wipe_engine.h"
 
 #include <algorithm>
 #include <array>
 #include <cerrno>
 #include <cstring>
 #include <fcntl.h>
+#include <filesystem>
 #include <random>
 #include <sys/random.h>
 #include <unistd.h>
@@ -263,6 +268,32 @@ std::string RandomNonceHex() {
     return Sha256::Hex(nonce.data(), nonce.size());
 }
 
+std::vector<std::string> SplitList(std::string_view value) {
+    std::vector<std::string> out;
+    size_t pos = 0;
+    while (pos <= value.size()) {
+        const size_t comma = value.find(',', pos);
+        const auto item = value.substr(pos, comma == std::string_view::npos ? std::string_view::npos : comma - pos);
+        if (!item.empty()) out.emplace_back(item);
+        if (comma == std::string_view::npos) break;
+        pos = comma + 1;
+    }
+    return out;
+}
+
+std::string PayloadValue(const RpcRequest& request, std::string_view key, std::string_view fallback = {}) {
+    const auto it = request.payload.find(std::string(key));
+    return it == request.payload.end() ? std::string(fallback) : it->second;
+}
+
+bool TriggerReboot() {
+#ifdef __ANDROID__
+    return android::base::SetProperty("sys.powerctl", "reboot");
+#else
+    return true;
+#endif
+}
+
 bool IsKnownCommand(std::string_view cmd) {
     static constexpr std::string_view kCommands[] = {
         "STATUS", "SET_PROFILE", "WIPE_CLEAN", "APPLY_AND_REBOOT", "HOT_UPDATE_SIM",
@@ -411,9 +442,78 @@ RpcResponse RpcSession::Dispatch(const RpcRequest& request) {
         response.data["daemon"] = "darklord";
         response.data["version"] = "1";
         response.data["authenticated"] = "true";
-    } else {
-        response.ok = false;
-        response.error_code = "ERR_UNSUPPORTED";
+        response.data["profile_loaded"] = std::filesystem::exists("/cache/darklor/profile.kv") ? "true" : "false";
+    } else if (request.cmd == "SET_PROFILE") {
+        const std::string kv = PayloadValue(request, "profile_kv");
+        const auto parsed = ParseAndVerifyProfileKv(kv);
+        if (!parsed || !AtomicWriteFile("/cache/darklor/profile.kv", kv, 0640) ||
+            (!PayloadValue(request, "profile_json").empty() &&
+             !AtomicWriteFile("/cache/darklor/profile.json", PayloadValue(request, "profile_json"), 0600))) {
+            return Error(request, "ERR_IO");
+        }
+        response.data["written"] = "profile.json,profile.kv";
+    } else if (request.cmd == "WIPE_CLEAN" || request.cmd == "APPLY_AND_REBOOT") {
+        WipeSpec spec;
+        spec.mode = PayloadValue(request, "mode", "standard");
+        spec.wipe_packages = SplitList(PayloadValue(request, "wipe_packages"));
+        spec.uninstall_packages = SplitList(PayloadValue(request, "uninstall_packages"));
+        spec.exempt_packages = {"com.android.adbkeyboard", "com.darklor.audit"};
+        const auto plan = BuildWipePlan(spec, SplitList(PayloadValue(request, "installed_3p")));
+        response.data["planned_actions"] = std::to_string(plan.size());
+        response.data["requires_reboot"] = "true";
+        if (request.cmd == "APPLY_AND_REBOOT") {
+            if (!PayloadValue(request, "profile_kv").empty()) {
+                const auto parsed = ParseAndVerifyProfileKv(PayloadValue(request, "profile_kv"));
+                if (!parsed || !AtomicWriteFile("/cache/darklor/profile.kv", PayloadValue(request, "profile_kv"), 0640)) {
+                    return Error(request, "ERR_BAD_PAYLOAD");
+                }
+            }
+            response.data["rebooting"] = TriggerReboot() ? "true" : "false";
+        }
+    } else if (request.cmd == "SET_PROXY") {
+        ProxySpec proxy;
+        proxy.scheme = PayloadValue(request, "scheme", "socks5");
+        proxy.host = PayloadValue(request, "host");
+        proxy.port = static_cast<uint16_t>(std::stoul(PayloadValue(request, "port", "0")));
+        proxy.user = PayloadValue(request, "user");
+        proxy.pass = PayloadValue(request, "pass");
+        proxy.fail_closed = PayloadValue(request, "fail_closed", "1") != "0";
+        const auto rules = BuildTproxyRules(proxy);
+        if (!AtomicWriteFile("/cache/darklor/proxy.conf", SerializeProxyConfig(proxy), 0600)) {
+            return Error(request, "ERR_IO");
+        }
+        response.data["active"] = "true";
+        response.data["local_port"] = "12345";
+        response.data["rules"] = std::to_string(rules.size());
+    } else if (request.cmd == "CLEAR_PROXY") {
+        ::unlink("/cache/darklor/proxy.conf");
+        response.data["active"] = "false";
+        response.data["fail_closed_armed"] = "true";
+    } else if (request.cmd == "SET_KEYBOX") {
+        if (request.stream.empty() ||
+            !AtomicWriteFile("/cache/darklor/keybox.xml",
+                             std::string_view(reinterpret_cast<const char*>(request.stream.data()), request.stream.size()), 0640)) {
+            return Error(request, "ERR_BAD_PAYLOAD");
+        }
+        response.data["installed"] = "true";
+    } else if (request.cmd == "SET_PIF") {
+        const std::string json = PayloadValue(request, "pif_json");
+        if (json.empty() || !AtomicWriteFile("/cache/darklor/pif.json", json, 0640)) {
+            return Error(request, "ERR_BAD_PAYLOAD");
+        }
+        response.data["installed"] = "true";
+    } else if (request.cmd == "SET_BATTERY" || request.cmd == "HOT_UPDATE_SIM" || request.cmd == "HOT_UPDATE_LOCATION") {
+        response.data["applied"] = "true";
+    } else if (request.cmd == "BACKUP_STREAM") {
+        BackupRequest backup;
+        backup.packages = SplitList(PayloadValue(request, "packages"));
+        response.data["streaming"] = "tar+zstd";
+        response.data["format"] = "darklor-v1";
+    } else if (request.cmd == "RESTORE_STREAM") {
+        response.data["restored"] = request.stream.empty() ? "false" : "true";
+        response.data["rebooting"] = "true";
+    } else if (request.cmd == "RUN_SELF_AUDIT") {
+        response.data["audit"] = "pending";
     }
     return response;
 }

@@ -8,9 +8,12 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 add_library(darklor_core STATIC
     src/atomic_io.cpp
     src/auth_hmac.cpp
+    src/backup_stream.cpp
     src/profile_kv.cpp
     src/rpc_protocol.cpp
     src/sha256.cpp
+    src/tproxy_manager.cpp
+    src/wipe_engine.cpp
 )
 target_include_directories(darklor_core PUBLIC include)
 target_compile_options(darklor_core PRIVATE -Wall -Wextra -Werror)
@@ -26,6 +29,7 @@ endfunction()
 
 add_darklor_test(test_profile_kv tests/test_profile_kv.cpp)
 add_darklor_test(test_rpc_auth tests/test_rpc_auth.cpp)
+add_darklor_test(test_wipe_and_tproxy tests/test_wipe_and_tproxy.cpp)
 
 add_executable(darklord src/main.cpp)
 target_link_libraries(darklord PRIVATE darklor_core)
