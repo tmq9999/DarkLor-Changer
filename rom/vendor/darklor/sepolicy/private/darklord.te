@@ -1,0 +1,21 @@
+type darklord, domain;
+init_daemon_domain(darklord)
+
+type_transition darklord socket_device:sock_file darklord_socket "darklord";
+
+allow darklord darklor_auth_file:file r_file_perms;
+allow darklord darklor_data_file:file manage_file_perms;
+allow darklord darklor_data_file:dir rw_dir_perms;
+allow darklord darklord_ctl_device:chr_file rw_file_perms;
+allow darklord darklord_socket:sock_file manage_file_perms;
+allow darklord self:unix_stream_socket { create_socket_perms listen accept read write getattr getopt setopt shutdown };
+allow darklord self:tcp_socket create_stream_socket_perms;
+allow darklord self:udp_socket create_socket_perms;
+allow darklord node:tcp_socket node_bind;
+allow darklord node:udp_socket node_bind;
+allow darklord port:tcp_socket name_bind;
+allow darklord port:udp_socket name_bind;
+allow darklord netd:unix_stream_socket connectto;
+allow darklord proc_net:file read;
+allow darklord system_file:file execute_no_trans;
+allow darklord shell_exec:file rx_file_perms;

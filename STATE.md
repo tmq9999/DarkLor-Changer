@@ -9,7 +9,7 @@
 | Task 2 — darklord profile.kv + atomic I/O | completed | `ctest --test-dir rom/vendor/darklor/daemon/build --output-on-failure` — 1 passed |
 | Task 3 — authenticated RPC protocol | completed | `ctest --test-dir rom/vendor/darklor/daemon/build --output-on-failure` — 2 passed |
 | Task 4 — wipe/TPROXY/backup engine | completed | `ctest --test-dir rom/vendor/darklor/daemon/build --output-on-failure` — 3 passed |
-| Task 5 — vendor overlay, SELinux, early init | pending | |
+| Task 5 — vendor overlay, SELinux, early init | completed | `python3 -m pytest rom/vendor/darklor/tests/test_sepolicy_and_init.py -v` — 3 passed; tproxy source host compile check passed |
 | Task 6 — Layer 1/2 patchsets | pending | |
 | Task 7 — Layer 3 patchsets + Widevine ID | pending | |
 | Task 8 — Layer 4 framework patchsets | pending | |

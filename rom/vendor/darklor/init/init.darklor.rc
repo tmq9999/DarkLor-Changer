@@ -1,0 +1,28 @@
+on fs
+    mkdir /cache/darklor 0711 root root
+    restorecon_recursive /cache/darklor
+    exec_start darklor_early_init
+
+on post-fs-data
+    exec_start darklor_failclosed
+
+service darklor_early_init /system/bin/darklord --early-init
+    disabled
+    oneshot
+    user root
+    group root
+    seclabel u:r:darklord:s0
+
+service darklor_failclosed /system/bin/darklor_failclosed.sh
+    disabled
+    oneshot
+    user root
+    group root
+    seclabel u:r:darklord:s0
+
+service darklord /system/bin/darklord
+    class main
+    user root
+    group root shell
+    socket darklord stream 0660 root shell
+    seclabel u:r:darklord:s0

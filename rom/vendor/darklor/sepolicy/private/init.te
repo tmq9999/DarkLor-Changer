@@ -1,0 +1,4 @@
+allow init darklor_data_file:file r_file_perms;
+allow init darklor_data_file:dir r_dir_perms;
+allow init darklor_ctl_device:chr_file rw_file_perms;
+allow init darklord_exec:file rx_file_perms;

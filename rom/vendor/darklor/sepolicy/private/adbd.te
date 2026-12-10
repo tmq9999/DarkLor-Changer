@@ -1,0 +1,3 @@
+allow adbd darklord:unix_stream_socket connectto;
+allow adbd darklord_socket:sock_file write;
+allow adbd darklord_socket:unix_stream_socket { connectto read write getattr getopt setopt shutdown };

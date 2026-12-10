@@ -1,0 +1,5 @@
+neverallow { untrusted_app_all isolated_app ephemeral_app priv_app platform_app } darklor_data_file:file *;
+neverallow { untrusted_app_all isolated_app ephemeral_app priv_app platform_app } darklor_data_file:dir *;
+neverallow { untrusted_app_all isolated_app ephemeral_app priv_app platform_app } darklord_socket:sock_file *;
+neverallow { untrusted_app_all isolated_app ephemeral_app priv_app platform_app } darklord:unix_stream_socket connectto;
+neverallow { untrusted_app_all isolated_app ephemeral_app priv_app platform_app } darklor_ctl_device:chr_file *;

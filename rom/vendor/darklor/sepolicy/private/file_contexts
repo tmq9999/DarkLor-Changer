@@ -1,0 +1,7 @@
+/system/bin/darklord                  u:object_r:darklord_exec:s0
+/system/bin/darklor_failclosed.sh    u:object_r:darklord_exec:s0
+/system/bin/hev-socks5-tproxy        u:object_r:darklord_exec:s0
+/system/etc/darklor_auth.key         u:object_r:darklor_auth_file:s0
+/dev/socket/darklord                  u:object_r:darklord_socket:s0
+/dev/darklor_ctl                      u:object_r:darklor_ctl_device:s0
+/cache/darklor(/.*)?                  u:object_r:darklor_data_file:s0

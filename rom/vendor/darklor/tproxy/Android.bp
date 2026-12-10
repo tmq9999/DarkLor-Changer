@@ -1,0 +1,7 @@
+cc_binary {
+    name: "hev-socks5-tproxy",
+    srcs: ["hev_socks5_tproxy.cpp"],
+    cppflags: ["-Wall", "-Wextra", "-Werror", "-std=c++20"],
+    stl: "libc++_static",
+    compile_multilib: "64",
+}
