@@ -1,0 +1,87 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://darklor.local/schema/audit-report-v1.schema.json",
+  "title": "DarkLor AuditReportV1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "profile_id", "kernel", "properties", "native_gfx_drm", "framework", "stealth_integrity"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "profile_id": { "type": "string" },
+    "kernel": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["cmdline", "cpuinfo", "meminfo", "uname", "boot_id", "wlan0_address", "battery"],
+      "properties": {
+        "cmdline": { "type": "string" },
+        "cpuinfo": { "type": "object" },
+        "meminfo": { "type": "object" },
+        "uname": { "type": "object" },
+        "boot_id": { "type": "string" },
+        "wlan0_address": { "type": "string" },
+        "battery": { "type": "object" }
+      }
+    },
+    "properties": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["build", "product", "vendor", "boot", "secure"],
+      "properties": {
+        "build": { "type": "object" },
+        "product": { "type": "object" },
+        "vendor": { "type": "object" },
+        "boot": { "type": "object" },
+        "secure": { "type": "object" }
+      }
+    },
+    "native_gfx_drm": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["gl_vendor", "gl_renderer", "gl_version", "vk_vendor_id", "vk_device_id", "vk_device_name", "widevine_device_unique_id_hex"],
+      "properties": {
+        "gl_vendor": { "type": "string" },
+        "gl_renderer": { "type": "string" },
+        "gl_version": { "type": "string" },
+        "vk_vendor_id": { "type": "string" },
+        "vk_device_id": { "type": "string" },
+        "vk_device_name": { "type": "string" },
+        "widevine_device_unique_id_hex": { "type": "string", "pattern": "^[0-9a-fA-F]{64}$" }
+      }
+    },
+    "framework": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["build", "telephony", "settings", "wifi", "bluetooth", "location", "sensors", "battery", "visible_packages"],
+      "properties": {
+        "build": { "type": "object" },
+        "telephony": { "type": "object" },
+        "settings": { "type": "object" },
+        "wifi": { "type": "object" },
+        "bluetooth": { "type": "object" },
+        "location": { "type": "object" },
+        "sensors": { "type": "array" },
+        "battery": { "type": "object" },
+        "visible_packages": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "stealth_integrity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "can_read_darklor_cache", "can_connect_darklord_socket", "su_found", "tun0_present", "transport_vpn",
+        "adb_enabled_visible", "mock_location_visible", "development_settings_visible", "play_integrity"
+      ],
+      "properties": {
+        "can_read_darklor_cache": { "type": "boolean" },
+        "can_connect_darklord_socket": { "type": "boolean" },
+        "su_found": { "type": "boolean" },
+        "tun0_present": { "type": "boolean" },
+        "transport_vpn": { "type": "boolean" },
+        "adb_enabled_visible": { "type": "string" },
+        "mock_location_visible": { "type": "string" },
+        "development_settings_visible": { "type": "string" },
+        "play_integrity": { "type": "object" }
+      }
+    }
+  }
+}

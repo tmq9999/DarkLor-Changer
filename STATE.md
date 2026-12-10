@@ -1,0 +1,18 @@
+# DarkLor-Changer implementation state
+
+- Plan: `docs/superpowers/plans/2026-12-11-darklor-shared-and-rom.md`
+- Updated: 2026-12-10 UTC
+
+| Task | Status | Verification |
+|---|---|---|
+| Task 1 — Shared contracts and enriched catalogs | completed | `python3 -m pytest shared/tests/test_contracts.py -v` — 3 passed |
+| Task 2 — darklord profile.kv + atomic I/O | pending | |
+| Task 3 — authenticated RPC protocol | pending | |
+| Task 4 — wipe/TPROXY/backup engine | pending | |
+| Task 5 — vendor overlay, SELinux, early init | pending | |
+| Task 6 — Layer 1/2 patchsets | pending | |
+| Task 7 — Layer 3 patchsets + Widevine ID | pending | |
+| Task 8 — Layer 4 framework patchsets | pending | |
+| Task 9 — DarkLorAudit APK | pending | |
+| Task 10 — VPS manifest/build/flash pipeline | pending | |
+| LineageOS sync + patch validation + first build | pending | |

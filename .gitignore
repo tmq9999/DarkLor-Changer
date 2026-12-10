@@ -1,0 +1,26 @@
+# DarkLor secrets and local configuration
+rom/config/darklor.env
+host/appsettings.local.json
+*.key
+*.pk8
+*.pem
+keybox.xml
+
+# Supplied local inputs / generated artifacts
+inputs/
+out/
+*.tar
+*.tar.zst
+*.tar.zst.*
+
+# Native / host build outputs
+build/
+**/build/
+bin/
+obj/
+.vs/
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
