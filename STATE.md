@@ -11,7 +11,7 @@
 | Task 4 — wipe/TPROXY/backup engine | completed | `ctest --test-dir rom/vendor/darklor/daemon/build --output-on-failure` — 3 passed |
 | Task 5 — vendor overlay, SELinux, early init | completed | `python3 -m pytest rom/vendor/darklor/tests/test_sepolicy_and_init.py -v` — 3 passed; tproxy source host compile check passed |
 | Task 6 — Layer 1/2 patchsets | completed | `python3 -m pytest rom/tests/test_layer1_layer2_patches.py -q` — 6 passed; `git apply --reverse --check` passed for all 7 Layer 1/2 patches |
-| Task 7 — Layer 3 patchsets + Widevine ID | pending | |
+| Task 7 — Layer 3 patchsets + Widevine ID | completed | `python3 -m pytest rom/tests/test_layer3_patches.py -q` — 3 passed; `ctest` — 4 passed; reverse `git apply --check` passed for all Layer 3 patches |
 | Task 8 — Layer 4 framework patchsets | pending | |
 | Task 9 — DarkLorAudit APK | pending | |
 | Task 10 — VPS manifest/build/flash pipeline | pending | |

@@ -1,0 +1,336 @@
+diff --git a/drm/libmediadrm/Android.bp b/drm/libmediadrm/Android.bp
+index 408d216..203d0aa 100644
+--- a/drm/libmediadrm/Android.bp
++++ b/drm/libmediadrm/Android.bp
+@@ -28,6 +28,7 @@ cc_library {
+         "DrmSessionManager.cpp",
+         "SharedLibrary.cpp",
+         "DrmHal.cpp",
++        "DarklorWidevineId.cpp",
+         "DrmHalHidl.cpp",
+         "DrmHalAidl.cpp",
+         "CryptoHal.cpp",
+diff --git a/drm/libmediadrm/DarklorWidevineId.cpp b/drm/libmediadrm/DarklorWidevineId.cpp
+new file mode 100644
+index 0000000..ee718dc
+--- /dev/null
++++ b/drm/libmediadrm/DarklorWidevineId.cpp
+@@ -0,0 +1,209 @@
++#include "DarklorWidevineId.h"
++
++#include <fcntl.h>
++#include <stdlib.h>
++#include <string.h>
++#include <unistd.h>
++
++#include <algorithm>
++#include <array>
++#include <string>
++
++namespace android {
++namespace {
++
++constexpr char kProfilePath[] = "/cache/darklor/profile.kv";
++constexpr size_t kProfileMax = 65536;
++constexpr uint8_t kWidevineUuid[16] = {
++        0xed, 0xef, 0x8b, 0xa9, 0x79, 0xd6, 0x4a, 0xce,
++        0xa3, 0xc8, 0x27, 0xdc, 0xd5, 0x1d, 0x21, 0xed,
++};
++
++class Sha256 {
++  public:
++    Sha256()
++        : state_{0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
++                 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19} {}
++
++    void update(const uint8_t* data, size_t size) {
++        total_len_ += size;
++        while (size) {
++            const size_t take = std::min(size, block_.size() - block_len_);
++            memcpy(block_.data() + block_len_, data, take);
++            block_len_ += take;
++            data += take;
++            size -= take;
++            if (block_len_ == block_.size()) {
++                transform();
++                block_len_ = 0;
++            }
++        }
++    }
++
++    std::array<uint8_t, 32> final() {
++        const uint64_t bit_len = total_len_ * 8;
++        block_[block_len_++] = 0x80;
++        if (block_len_ > 56) {
++            memset(block_.data() + block_len_, 0, block_.size() - block_len_);
++            transform();
++            block_len_ = 0;
++        }
++        memset(block_.data() + block_len_, 0, 56 - block_len_);
++        for (int i = 0; i < 8; ++i) block_[56 + i] = bit_len >> (56 - i * 8);
++        transform();
++        std::array<uint8_t, 32> out{};
++        for (size_t i = 0; i < 8; ++i) {
++            out[i * 4] = state_[i] >> 24;
++            out[i * 4 + 1] = state_[i] >> 16;
++            out[i * 4 + 2] = state_[i] >> 8;
++            out[i * 4 + 3] = state_[i];
++        }
++        return out;
++    }
++
++  private:
++    static constexpr uint32_t kRoundConstants[64] = {
++            0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1,
++            0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3,
++            0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786,
++            0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
++            0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147,
++            0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13,
++            0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b,
++            0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
++            0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a,
++            0x5b9cca4f, 0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208,
++            0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
++    };
++
++    static uint32_t rotr(uint32_t v, uint32_t n) { return (v >> n) | (v << (32 - n)); }
++    static uint32_t load32(const uint8_t* p) {
++        return uint32_t(p[0]) << 24 | uint32_t(p[1]) << 16 | uint32_t(p[2]) << 8 | p[3];
++    }
++
++    void transform() {
++        uint32_t w[64];
++        for (int i = 0; i < 16; ++i) w[i] = load32(block_.data() + i * 4);
++        for (int i = 16; i < 64; ++i) {
++            const uint32_t s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >> 3);
++            const uint32_t s1 = rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >> 10);
++            w[i] = w[i - 16] + s0 + w[i - 7] + s1;
++        }
++        uint32_t a = state_[0], b = state_[1], c = state_[2], d = state_[3];
++        uint32_t e = state_[4], f = state_[5], g = state_[6], h = state_[7];
++        for (int i = 0; i < 64; ++i) {
++            const uint32_t s1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
++            const uint32_t ch = (e & f) ^ (~e & g);
++            const uint32_t t1 = h + s1 + ch + kRoundConstants[i] + w[i];
++            const uint32_t s0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
++            const uint32_t maj = (a & b) ^ (a & c) ^ (b & c);
++            const uint32_t t2 = s0 + maj;
++            h = g; g = f; f = e; e = d + t1; d = c; c = b; b = a; a = t1 + t2;
++        }
++        for (int i = 0; i < 8; ++i) state_[i] += (i == 0 ? a : i == 1 ? b : i == 2 ? c :
++                                                i == 3 ? d : i == 4 ? e : i == 5 ? f :
++                                                i == 6 ? g : h);
++    }
++
++    std::array<uint32_t, 8> state_{};
++    std::array<uint8_t, 64> block_{};
++    size_t block_len_ = 0;
++    uint64_t total_len_ = 0;
++};
++
++int HexNibble(char c) {
++    if (c >= '0' && c <= '9') return c - '0';
++    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
++    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
++    return -1;
++}
++
++bool DecodeHex(const char* hex, uint8_t* out, size_t out_size) {
++    const size_t size = strlen(hex);
++    if (size != out_size * 2) return false;
++    for (size_t i = 0; i < out_size; ++i) {
++        const int hi = HexNibble(hex[i * 2]);
++        const int lo = HexNibble(hex[i * 2 + 1]);
++        if (hi < 0 || lo < 0) return false;
++        out[i] = static_cast<uint8_t>((hi << 4) | lo);
++    }
++    return true;
++}
++
++bool ReadKvValue(const char* path, const char* wanted, char* out, size_t out_size) {
++    const int fd = open(path, O_RDONLY | O_CLOEXEC);
++    if (fd < 0) return false;
++    char* kv = static_cast<char*>(malloc(kProfileMax + 1));
++    if (!kv) {
++        close(fd);
++        return false;
++    }
++    const ssize_t bytes = read(fd, kv, kProfileMax);
++    close(fd);
++    if (bytes <= 0) {
++        free(kv);
++        return false;
++    }
++    kv[bytes] = '\0';
++    const size_t key_size = strlen(wanted);
++    bool found = false;
++    for (char* line = kv; line && *line && !found;) {
++        char* end = strchr(line, '\n');
++        if (end) *end = '\0';
++        if (!strncmp(line, wanted, key_size) && line[key_size] == '=') {
++            strncpy(out, line + key_size + 1, out_size - 1);
++            out[out_size - 1] = '\0';
++            found = true;
++        }
++        line = end ? end + 1 : nullptr;
++    }
++    free(kv);
++    return found;
++}
++
++std::array<uint8_t, 32> DeriveWidevineUniqueId(const char* seed_hex,
++                                               const String8& package_name) {
++    uint8_t key[32];
++    std::array<uint8_t, 32> out{};
++    if (!DecodeHex(seed_hex, key, sizeof(key))) return out;
++
++    uint8_t inner[64]{};
++    uint8_t outer[64]{};
++    memcpy(inner, key, sizeof(key));
++    memcpy(outer, key, sizeof(key));
++    for (size_t i = 0; i < sizeof(inner); ++i) {
++        inner[i] ^= 0x36;
++        outer[i] ^= 0x5c;
++    }
++    const char* prefix = "darklor.widevine.unique_id.v1";
++    Sha256 sha;
++    sha.update(inner, sizeof(inner));
++    sha.update(reinterpret_cast<const uint8_t*>(prefix), strlen(prefix) + 1);
++    sha.update(reinterpret_cast<const uint8_t*>(package_name.string()), package_name.size());
++    const auto inner_digest = sha.final();
++    Sha256 outer_sha;
++    outer_sha.update(outer, sizeof(outer));
++    outer_sha.update(inner_digest.data(), inner_digest.size());
++    return outer_sha.final();
++}
++
++}  // namespace
++
++bool DarklorIsWidevineUuid(const uint8_t uuid[16]) {
++    return uuid && !memcmp(uuid, kWidevineUuid, sizeof(kWidevineUuid));
++}
++
++// MediaDrm deviceUniqueId/getUniqueId is derived from META_WIDEVINE_SEED + package_name.
++bool DarklorOverrideDeviceUniqueId(const String8& package_name, Vector<uint8_t>* value) {
++    char seed_hex[65] = {};
++    if (!value || package_name.isEmpty() ||
++        !ReadKvValue(kProfilePath, "META_WIDEVINE_SEED", seed_hex, sizeof(seed_hex))) {
++        return false;
++    }
++    const auto unique_id = DeriveWidevineUniqueId(seed_hex, package_name);
++    value->clear();
++    value->appendArray(unique_id.data(), unique_id.size());
++    return true;
++}
++
++}  // namespace android
+diff --git a/drm/libmediadrm/DarklorWidevineId.h b/drm/libmediadrm/DarklorWidevineId.h
+new file mode 100644
+index 0000000..34d5405
+--- /dev/null
++++ b/drm/libmediadrm/DarklorWidevineId.h
+@@ -0,0 +1,15 @@
++#ifndef DARKLOR_WIDEVINE_ID_H_
++#define DARKLOR_WIDEVINE_ID_H_
++
++#include <utils/String8.h>
++#include <utils/Vector.h>
++#include <stdint.h>
++
++namespace android {
++
++bool DarklorIsWidevineUuid(const uint8_t uuid[16]);
++bool DarklorOverrideDeviceUniqueId(const String8& package_name, Vector<uint8_t>* value);
++
++}  // namespace android
++
++#endif
+diff --git a/drm/libmediadrm/DrmHalAidl.cpp b/drm/libmediadrm/DrmHalAidl.cpp
+index bdd83e9..2c7e81b 100644
+--- a/drm/libmediadrm/DrmHalAidl.cpp
++++ b/drm/libmediadrm/DrmHalAidl.cpp
+@@ -18,6 +18,7 @@
+ #define LOG_TAG "DrmHalAidl"
+ 
+ #include <array>
++#include "DarklorWidevineId.h"
+ #include <algorithm>
+ #include <map>
+ #include <android/binder_auto_utils.h>
+@@ -461,6 +462,8 @@ status_t DrmHalAidl::createPlugin(const uint8_t uuid[16], const String8& appPack
+     Uuid uuidAidl = DrmUtils::toAidlUuid(uuid);
+     std::string appPackageNameAidl = toStdString(appPackageName);
+     std::shared_ptr<IDrmPluginAidl> pluginAidl;
++    mAppPackageName = appPackageName;
++    mIsWidevine = DarklorIsWidevineUuid(uuid);
+     mMetrics.SetAppPackageName(appPackageName);
+     mMetrics.SetAppUid(AIBinder_getCallingUid());
+     for (ssize_t i = mFactories.size() - 1; i >= 0; i--) {
+@@ -912,6 +915,10 @@ status_t DrmHalAidl::getPropertyByteArrayInternal(String8 const& name,
+ 
+     value = toVector(result);
+     err = statusAidlToStatusT(status);
++    if (name == kPropertyDeviceUniqueId && mIsWidevine &&
++        DarklorOverrideDeviceUniqueId(mAppPackageName, &value)) {
++        err = OK;
++    }
+     if (name == kPropertyDeviceUniqueId) {
+         mMetrics.mGetDeviceUniqueIdCounter.Increment(err);
+     }
+diff --git a/drm/libmediadrm/DrmHalHidl.cpp b/drm/libmediadrm/DrmHalHidl.cpp
+index ea99483..60b5efb 100644
+--- a/drm/libmediadrm/DrmHalHidl.cpp
++++ b/drm/libmediadrm/DrmHalHidl.cpp
+@@ -18,6 +18,7 @@
+ #define LOG_TAG "DrmHalHidl"
+ 
+ #include <aidl/android/media/BnResourceManagerClient.h>
++#include "DarklorWidevineId.h"
+ #include <android/binder_manager.h>
+ #include <android/hardware/drm/1.2/types.h>
+ #include <android/hardware/drm/1.3/IDrmFactory.h>
+@@ -556,6 +557,7 @@ status_t DrmHalHidl::isCryptoSchemeSupported(const uint8_t uuid[16], const Strin
+ status_t DrmHalHidl::createPlugin(const uint8_t uuid[16], const String8& appPackageName) {
+     Mutex::Autolock autoLock(mLock);
+ 
++    mIsWidevine = DarklorIsWidevineUuid(uuid);
+     for (ssize_t i = mFactories.size() - 1; i >= 0; i--) {
+         auto hResult = mFactories[i]->isCryptoSchemeSupported(uuid);
+         if (hResult.isOk() && hResult) {
+@@ -1226,6 +1228,10 @@ status_t DrmHalHidl::getPropertyByteArrayInternal(String8 const& name,
+             });
+ 
+     err = hResult.isOk() ? err : DEAD_OBJECT;
++    if (name == kPropertyDeviceUniqueId && mIsWidevine &&
++        DarklorOverrideDeviceUniqueId(mAppPackageName, &value)) {
++        err = OK;
++    }
+     if (name == kPropertyDeviceUniqueId) {
+         mMetrics.mGetDeviceUniqueIdCounter.Increment(err);
+     }
+diff --git a/drm/libmediadrm/include/mediadrm/DrmHalAidl.h b/drm/libmediadrm/include/mediadrm/DrmHalAidl.h
+index 0f51ce9..a3c42b0 100644
+--- a/drm/libmediadrm/include/mediadrm/DrmHalAidl.h
++++ b/drm/libmediadrm/include/mediadrm/DrmHalAidl.h
+@@ -122,6 +122,8 @@ struct DrmHalAidl : public IDrm{
+     std::shared_ptr<DrmHalListener> mListener;
+     const std::vector<std::shared_ptr<IDrmFactoryAidl>> mFactories;
+     std::shared_ptr<IDrmPluginAidl> mPlugin;
++    String8 mAppPackageName;
++    bool mIsWidevine = false;
+     status_t mInitCheck;
+     std::vector<std::shared_ptr<DrmSessionClient>> mOpenSessions;
+     void cleanup();
+diff --git a/drm/libmediadrm/include/mediadrm/DrmHalHidl.h b/drm/libmediadrm/include/mediadrm/DrmHalHidl.h
+index 11f0608..67c4bb0 100644
+--- a/drm/libmediadrm/include/mediadrm/DrmHalHidl.h
++++ b/drm/libmediadrm/include/mediadrm/DrmHalHidl.h
+@@ -214,6 +214,7 @@ private:
+     sp<drm::V1_2::IDrmPlugin> mPluginV1_2;
+     sp<drm::V1_4::IDrmPlugin> mPluginV1_4;
+     String8 mAppPackageName;
++    bool mIsWidevine = false;
+ 
+     // Mutable to allow modification within GetPropertyByteArray.
+     mutable MediaDrmMetrics mMetrics;

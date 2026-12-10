@@ -13,6 +13,7 @@ add_library(darklor_core STATIC
     src/rpc_protocol.cpp
     src/sha256.cpp
     src/tproxy_manager.cpp
+    src/widevine_id.cpp
     src/wipe_engine.cpp
 )
 target_include_directories(darklor_core PUBLIC include)
@@ -30,6 +31,7 @@ endfunction()
 add_darklor_test(test_profile_kv tests/test_profile_kv.cpp)
 add_darklor_test(test_rpc_auth tests/test_rpc_auth.cpp)
 add_darklor_test(test_wipe_and_tproxy tests/test_wipe_and_tproxy.cpp)
+add_darklor_test(test_widevine_hmac tests/test_widevine_hmac.cpp)
 
 add_executable(darklord src/main.cpp)
 target_link_libraries(darklord PRIVATE darklor_core)

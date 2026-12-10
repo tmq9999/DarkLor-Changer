@@ -1,0 +1,322 @@
+diff --git a/opengl/libs/Android.bp b/opengl/libs/Android.bp
+index 09e3290..a372b25 100644
+--- a/opengl/libs/Android.bp
++++ b/opengl/libs/Android.bp
+@@ -218,7 +218,10 @@ cc_library_shared {
+         // Don't export EGL/include from the LLNDK variant.
+         override_export_include_dirs: [],
+     },
+-    srcs: ["GLES_CM/gl.cpp"],
++    srcs: [
++        "GLES_CM/gl.cpp",
++        "darklor_gpu.cpp",
++    ],
+     cflags: ["-DLOG_TAG=\"libGLESv1\""],
+     version_script: "libGLESv1_CM.map.txt",
+ }
+@@ -235,7 +238,10 @@ cc_library_shared {
+         // Don't export EGL/include from the LLNDK variant.
+         override_export_include_dirs: [],
+     },
+-    srcs: ["GLES2/gl2.cpp"],
++    srcs: [
++        "GLES2/gl2.cpp",
++        "darklor_gpu.cpp",
++    ],
+     cflags: ["-DLOG_TAG=\"libGLESv2\""],
+ 
+     // Bug: http://b/133874658  Disable native_coverage as we investigate a
+@@ -255,6 +261,9 @@ cc_library_shared {
+         // Don't export EGL/include from the LLNDK variant.
+         override_export_include_dirs: [],
+     },
+-    srcs: ["GLES2/gl2.cpp"],
++    srcs: [
++        "GLES2/gl2.cpp",
++        "darklor_gpu.cpp",
++    ],
+     cflags: ["-DLOG_TAG=\"libGLESv3\""],
+ }
+diff --git a/opengl/libs/GLES2/gl2.cpp b/opengl/libs/GLES2/gl2.cpp
+index 65f50f5..a44dee1 100644
+--- a/opengl/libs/GLES2/gl2.cpp
++++ b/opengl/libs/GLES2/gl2.cpp
+@@ -274,6 +274,7 @@ extern "C" {
+ #pragma GCC diagnostic ignored "-Wunused-parameter"
+ #include "gl2_api.in"
+ #include "gl2ext_api.in"
++#include "../darklor_gpu.h"
+ #pragma GCC diagnostic warning "-Wunused-parameter"
+ }
+ 
+@@ -302,7 +303,7 @@ extern "C" {
+ 
+ const GLubyte * glGetString(GLenum name) {
+     egl_connection_t* const cnx = egl_get_connection();
+-    return cnx->platform.glGetString(name);
++    return darklor_gl_string(name, cnx->platform.glGetString(name));
+ }
+ 
+ const GLubyte * glGetStringi(GLenum name, GLuint index) {
+diff --git a/opengl/libs/GLES_CM/gl.cpp b/opengl/libs/GLES_CM/gl.cpp
+index bacd4b4..e5396d5 100644
+--- a/opengl/libs/GLES_CM/gl.cpp
++++ b/opengl/libs/GLES_CM/gl.cpp
+@@ -330,6 +330,7 @@ extern "C" {
+ #pragma GCC diagnostic ignored "-Wunused-parameter"
+ #include "gl_api.in"
+ #include "glext_api.in"
++#include "../darklor_gpu.h"
+ #pragma GCC diagnostic warning "-Wunused-parameter"
+ }
+ 
+diff --git a/opengl/libs/darklor_gpu.cpp b/opengl/libs/darklor_gpu.cpp
+new file mode 100644
+index 0000000..7691ee6
+--- /dev/null
++++ b/opengl/libs/darklor_gpu.cpp
+@@ -0,0 +1,85 @@
++#include "darklor_gpu.h"
++
++#include <fcntl.h>
++#include <stdint.h>
++#include <stdlib.h>
++#include <string.h>
++#include <sys/mman.h>
++#include <unistd.h>
++
++namespace {
++
++constexpr char kProfilePath[] = "/cache/darklor/profile.kv";
++constexpr size_t kProfileMax = 65536;
++
++struct DarklorGpuState {
++    bool loaded;
++    char gl_vendor[128];
++    char gl_renderer[128];
++    char gl_version[256];
++};
++
++DarklorGpuState g_darklor_gpu;
++
++bool ReadProfile(char* out, size_t out_size) {
++    const int fd = open(kProfilePath, O_RDONLY | O_CLOEXEC);
++    if (fd < 0) return false;
++    const ssize_t bytes = read(fd, out, out_size - 1);
++    close(fd);
++    if (bytes <= 0) return false;
++    out[bytes] = '\0';
++    return true;
++}
++
++bool KvValue(const char* kv, const char* key, char* out, size_t out_size) {
++    const size_t key_size = strlen(key);
++    for (const char* line = kv; line && *line;) {
++        const char* end = strchr(line, '\n');
++        const size_t size = end ? static_cast<size_t>(end - line) : strlen(line);
++        if (size > key_size && !strncmp(line, key, key_size) && line[key_size] == '=') {
++            const size_t copy = size - key_size - 1 < out_size - 1 ? size - key_size - 1 : out_size - 1;
++            memcpy(out, line + key_size + 1, copy);
++            out[copy] = '\0';
++            return true;
++        }
++        line = end ? end + 1 : nullptr;
++    }
++    return false;
++}
++
++const GLubyte* OverrideString(const char* value, const GLubyte* fallback) {
++    return value[0] ? reinterpret_cast<const GLubyte*>(value) : fallback;
++}
++
++}  // namespace
++
++extern "C" void darklor_zygote_preload_gpu_globals(void) {
++    // Called before the first forkAndSpecialize by the zygote hook. This is the only file access;
++    // after mprotect, untrusted_app has zero runtime file access and only sees static strings.
++    if (g_darklor_gpu.loaded) return;
++    char* kv = static_cast<char*>(malloc(kProfileMax + 1));
++    if (!kv) return;
++    if (ReadProfile(kv, kProfileMax + 1)) {
++        KvValue(kv, "HARDWARE_GL_VENDOR", g_darklor_gpu.gl_vendor, sizeof(g_darklor_gpu.gl_vendor));
++        KvValue(kv, "HARDWARE_GL_RENDERER", g_darklor_gpu.gl_renderer, sizeof(g_darklor_gpu.gl_renderer));
++        KvValue(kv, "HARDWARE_GL_VERSION", g_darklor_gpu.gl_version, sizeof(g_darklor_gpu.gl_version));
++        g_darklor_gpu.loaded = true;
++    }
++    free(kv);
++    if (g_darklor_gpu.loaded) {
++        const long page_size = sysconf(_SC_PAGESIZE);
++        const uintptr_t begin = reinterpret_cast<uintptr_t>(&g_darklor_gpu) &
++                ~static_cast<uintptr_t>(page_size - 1);
++        const uintptr_t end = (reinterpret_cast<uintptr_t>(&g_darklor_gpu + 1) + page_size - 1) &
++                ~static_cast<uintptr_t>(page_size - 1);
++        mprotect(reinterpret_cast<void*>(begin), end - begin, PROT_READ);
++    }
++}
++
++const GLubyte* darklor_gl_string(GLenum name, const GLubyte* fallback) {
++    if (!g_darklor_gpu.loaded) return fallback;
++    if (name == GL_VENDOR) return OverrideString(g_darklor_gpu.gl_vendor, fallback);
++    if (name == GL_RENDERER) return OverrideString(g_darklor_gpu.gl_renderer, fallback);
++    if (name == GL_VERSION) return OverrideString(g_darklor_gpu.gl_version, fallback);
++    return fallback;
++}
+diff --git a/opengl/libs/darklor_gpu.h b/opengl/libs/darklor_gpu.h
+new file mode 100644
+index 0000000..1ab9a35
+--- /dev/null
++++ b/opengl/libs/darklor_gpu.h
+@@ -0,0 +1,9 @@
++#ifndef DARKLOR_GPU_H_
++#define DARKLOR_GPU_H_
++
++#include <GLES/gl.h>
++
++extern "C" void darklor_zygote_preload_gpu_globals(void);
++const GLubyte* darklor_gl_string(GLenum name, const GLubyte* fallback);
++
++#endif
+diff --git a/vulkan/libvulkan/Android.bp b/vulkan/libvulkan/Android.bp
+index 440c5b1..2b39142 100644
+--- a/vulkan/libvulkan/Android.bp
++++ b/vulkan/libvulkan/Android.bp
+@@ -77,6 +77,7 @@ cc_library_shared {
+         "debug_report.cpp",
+         "driver.cpp",
+         "driver_gen.cpp",
++        "darklor_vulkan.cpp",
+         "layers_extensions.cpp",
+         "stubhal.cpp",
+         "swapchain.cpp",
+diff --git a/vulkan/libvulkan/api_gen.cpp b/vulkan/libvulkan/api_gen.cpp
+index df70bf4..fa0231b 100644
+--- a/vulkan/libvulkan/api_gen.cpp
++++ b/vulkan/libvulkan/api_gen.cpp
+@@ -24,6 +24,7 @@
+ // to catch mismatches between vulkan.h and this file
+ #undef VK_NO_PROTOTYPES
+ #include "api.h"
++#include "darklor_vulkan.h"
+ 
+ namespace vulkan {
+ namespace api {
+@@ -968,6 +969,8 @@ VKAPI_ATTR PFN_vkVoidFunction GetInstanceProcAddr(VkInstance instance, const cha
+ 
+ VKAPI_ATTR void GetPhysicalDeviceProperties(VkPhysicalDevice physicalDevice, VkPhysicalDeviceProperties* pProperties) {
+     GetData(physicalDevice).dispatch.GetPhysicalDeviceProperties(physicalDevice, pProperties);
++    // vkGetPhysicalDeviceProperties consumes the preloaded static values; no /cache file is touched here.
++    darklor_vulkan_override_props(pProperties);
+ }
+ 
+ VKAPI_ATTR void GetPhysicalDeviceQueueFamilyProperties(VkPhysicalDevice physicalDevice, uint32_t* pQueueFamilyPropertyCount, VkQueueFamilyProperties* pQueueFamilyProperties) {
+diff --git a/vulkan/libvulkan/darklor_vulkan.cpp b/vulkan/libvulkan/darklor_vulkan.cpp
+new file mode 100644
+index 0000000..887572b
+--- /dev/null
++++ b/vulkan/libvulkan/darklor_vulkan.cpp
+@@ -0,0 +1,90 @@
++#include "darklor_vulkan.h"
++
++#include <fcntl.h>
++#include <stdint.h>
++#include <stdlib.h>
++#include <string.h>
++#include <sys/mman.h>
++#include <unistd.h>
++
++namespace {
++
++constexpr char kProfilePath[] = "/cache/darklor/profile.kv";
++constexpr size_t kProfileMax = 65536;
++
++struct DarklorVulkanState {
++    bool loaded;
++    uint32_t vendor_id;
++    uint32_t device_id;
++    char device_name[VK_MAX_PHYSICAL_DEVICE_NAME_SIZE];
++};
++
++DarklorVulkanState g_darklor_vulkan;
++
++bool KvValue(const char* kv, const char* key, char* out, size_t out_size) {
++    const size_t key_size = strlen(key);
++    for (const char* line = kv; line && *line;) {
++        const char* end = strchr(line, '\n');
++        const size_t size = end ? static_cast<size_t>(end - line) : strlen(line);
++        if (size > key_size && !strncmp(line, key, key_size) && line[key_size] == '=') {
++            const size_t copy = size - key_size - 1 < out_size - 1 ? size - key_size - 1 : out_size - 1;
++            memcpy(out, line + key_size + 1, copy);
++            out[copy] = '\0';
++            return true;
++        }
++        line = end ? end + 1 : nullptr;
++    }
++    return false;
++}
++
++}  // namespace
++
++extern "C" void darklor_zygote_preload_gpu_globals(void) {
++    // Called before the first forkAndSpecialize by the zygote hook. This is the only file access;
++    // after mprotect, untrusted_app has zero runtime file access and only sees static strings.
++    if (g_darklor_vulkan.loaded) return;
++    const int fd = open(kProfilePath, O_RDONLY | O_CLOEXEC);
++    if (fd < 0) return;
++    char* kv = static_cast<char*>(malloc(kProfileMax + 1));
++    if (!kv) {
++        close(fd);
++        return;
++    }
++    const ssize_t bytes = read(fd, kv, kProfileMax);
++    close(fd);
++    if (bytes <= 0) {
++        free(kv);
++        return;
++    }
++    kv[bytes] = '\0';
++
++    char text[64];
++    if (KvValue(kv, "HARDWARE_VK_VENDOR_ID", text, sizeof(text))) {
++        g_darklor_vulkan.vendor_id = static_cast<uint32_t>(strtoul(text, nullptr, 0));
++    }
++    if (KvValue(kv, "HARDWARE_VK_DEVICE_ID", text, sizeof(text))) {
++        g_darklor_vulkan.device_id = static_cast<uint32_t>(strtoul(text, nullptr, 0));
++    }
++    KvValue(kv, "HARDWARE_VK_DEVICE_NAME", g_darklor_vulkan.device_name,
++            sizeof(g_darklor_vulkan.device_name));
++    free(kv);
++    g_darklor_vulkan.loaded = true;
++
++    const long page_size = sysconf(_SC_PAGESIZE);
++    const uintptr_t begin = reinterpret_cast<uintptr_t>(&g_darklor_vulkan) &
++            ~static_cast<uintptr_t>(page_size - 1);
++    const uintptr_t end = (reinterpret_cast<uintptr_t>(&g_darklor_vulkan + 1) + page_size - 1) &
++            ~static_cast<uintptr_t>(page_size - 1);
++    mprotect(reinterpret_cast<void*>(begin), end - begin, PROT_READ);
++}
++
++void darklor_vulkan_override_props(VkPhysicalDeviceProperties* properties) {
++    if (!properties || !g_darklor_vulkan.loaded) return;
++    if (g_darklor_vulkan.vendor_id) properties->vendorID = g_darklor_vulkan.vendor_id;
++    if (g_darklor_vulkan.device_id) properties->deviceID = g_darklor_vulkan.device_id;
++    if (g_darklor_vulkan.device_name[0]) {
++        strncpy(properties->deviceName, g_darklor_vulkan.device_name,
++                sizeof(properties->deviceName) - 1);
++        properties->deviceName[sizeof(properties->deviceName) - 1] = '\0';
++    }
++}
+diff --git a/vulkan/libvulkan/darklor_vulkan.h b/vulkan/libvulkan/darklor_vulkan.h
+new file mode 100644
+index 0000000..1cbd8a1
+--- /dev/null
++++ b/vulkan/libvulkan/darklor_vulkan.h
+@@ -0,0 +1,9 @@
++#ifndef DARKLOR_VULKAN_H_
++#define DARKLOR_VULKAN_H_
++
++#include <vulkan/vulkan.h>
++
++extern "C" void darklor_zygote_preload_gpu_globals(void);
++void darklor_vulkan_override_props(VkPhysicalDeviceProperties* properties);
++
++#endif

@@ -1,0 +1,43 @@
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+PATCHES = ROOT / "patches"
+
+
+def _patch(*parts):
+    return (PATCHES / Path(*parts)).read_text(encoding="utf-8")
+
+
+def test_native_gfx_patch_uses_zygote_preload_zero_runtime_file_access():
+    p = _patch("frameworks_native", "0001-zygote-preload-egl-gles-vulkan-spoof.patch")
+    assert "darklor_zygote_preload_gpu_globals" in p
+    assert "forkAndSpecialize" in p
+    assert "glGetString" in p
+    assert "vkGetPhysicalDeviceProperties" in p
+    assert "mprotect" in p and "PROT_READ" in p
+    assert "static" in p and "GL_VENDOR" in p and "GL_RENDERER" in p
+    assert "zero runtime file access" in p
+    assert 'open("/cache/darklor' not in p
+    assert "untrusted_app" in p
+
+
+def test_mediadrm_patch_uses_deterministic_widevine_id():
+    p = _patch("frameworks_av", "0001-mediadrm-deterministic-widevine-uid.patch")
+    assert "/cache/darklor/profile.kv" in p
+    assert "META_WIDEVINE_SEED" in p
+    assert "DeriveWidevineUniqueId" in p
+    assert "getUniqueId" in p or "uniqueId" in p
+    assert "package_name" in p
+
+
+def test_keystore2_patch_enforces_virtual_strongbox_and_no_unlocked_tee_fallback():
+    p = _patch("system_security_keystore2", "0001-keystore2-virtual-strongbox-and-keybox-attest.patch")
+    assert "/cache/darklor/keybox.xml" in p
+    assert "/cache/darklor/pif.json" in p
+    assert "osVersion" in p and "osPatchLevel" in p
+    assert "SecurityLevel::STRONGBOX" in p or "SecurityLevel.STRONGBOX" in p
+    assert "Trustonic" in p
+    assert "regular key ops" in p
+    assert "com.google.android.gms.unstable" in p
+    assert "keybox_missing" in p or "KEYBOX_MISSING" in p
+    assert "deviceLocked=false" not in p
