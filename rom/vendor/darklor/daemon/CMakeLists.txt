@@ -1,0 +1,25 @@
+cmake_minimum_required(VERSION 3.22)
+project(darklord_host LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+add_library(darklor_core STATIC
+    src/atomic_io.cpp
+    src/profile_kv.cpp
+    src/sha256.cpp
+)
+target_include_directories(darklor_core PUBLIC include)
+target_compile_options(darklor_core PRIVATE -Wall -Wextra -Werror)
+
+enable_testing()
+
+function(add_darklor_test name source)
+    add_executable(${name} ${source})
+    target_link_libraries(${name} PRIVATE darklor_core)
+    target_compile_options(${name} PRIVATE -Wall -Wextra -Werror)
+    add_test(NAME ${name} COMMAND ${name})
+endfunction()
+
+add_darklor_test(test_profile_kv tests/test_profile_kv.cpp)

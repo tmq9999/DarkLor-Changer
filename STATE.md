@@ -6,7 +6,7 @@
 | Task | Status | Verification |
 |---|---|---|
 | Task 1 — Shared contracts and enriched catalogs | completed | `python3 -m pytest shared/tests/test_contracts.py -v` — 3 passed |
-| Task 2 — darklord profile.kv + atomic I/O | pending | |
+| Task 2 — darklord profile.kv + atomic I/O | completed | `ctest --test-dir rom/vendor/darklor/daemon/build --output-on-failure` — 1 passed |
 | Task 3 — authenticated RPC protocol | pending | |
 | Task 4 — wipe/TPROXY/backup engine | pending | |
 | Task 5 — vendor overlay, SELinux, early init | pending | |
