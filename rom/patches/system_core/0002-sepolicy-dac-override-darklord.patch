@@ -1,0 +1,10 @@
+diff --git a/private/domain.te b/private/domain.te
+index 0000000..1111111 100644
+--- a/private/domain.te
++++ b/private/domain.te
+@@ -379,6 +379,7 @@ define(`dac_override_allowed', `{
+   netd
++  darklord
+   postinstall_dexopt
+   recovery
+   rss_hwm_reset

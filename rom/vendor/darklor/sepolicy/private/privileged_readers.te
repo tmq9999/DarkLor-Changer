@@ -7,3 +7,6 @@ allow keystore darklor_data_file:dir r_dir_perms;
 allow mediadrmserver darklor_data_file:file r_file_perms;
 allow wificond darklor_data_file:file r_file_perms;
 allow bluetooth darklor_data_file:file r_file_perms;
+# TEMP-DEBUG: let shell read darklord debug log while diagnosing startup
+allow shell darklor_data_file:file r_file_perms;
+allow shell darklor_data_file:dir r_dir_perms;
