@@ -10,8 +10,16 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/); versions
 - 16 build-blocking issues fixed: sepolicy types/attrs/neverallows (8), framework Java visibility/inner-class/super-first (4), daemon bionic compile (3), rust let-else (1), git-lfs webview prebuilts (1), key password re-encoding (1).
 - Images downloaded to host; flashing SM-G965N via heimdall Download Mode is next.
 
+### On-device validation progress (2026-12-12)
+- SM-G965N flashed via Odin3 — boot+recovery+system+vendor all green
+- LineageOS 20 boots on hardware; `darklord` daemon runs persistent with HMAC-auth RPC handshake verified end-to-end (AUTH_CHALLENGE/VERIFY/STATUS)
+- `/change` end-to-end accepted: coherent profile generated host-side, APPLY_AND_REBOOT wipe plan accepted by daemon (planned_actions:19)
+- `SET_PROFILE`/`APPLY_AND_REBOOT` write `/cache/darklor/profile.{json,kv}` confirmed (`profile_loaded: true`)
+- Daemon triggers reboot via sys.powerctl (powerctl_prop sepolicy)
+- Profile identity does NOT yet apply: init property overlay timing fixed via first_stage_mount for /cache; daemon `--early-init` kernel-state push implemented; wipe FBE-corruption fixed by gating keystore master-key deletion to deep wipe only
+
 ### In progress
-- First flash of SM-G965N (heimdall Download Mode) and end-to-end Change/Wipe/Audit validation on hardware.
+- Final reflash with release-keys signing (kills test-keys "internal problem" dialog) + all daemon/sepolicy/fstab fixes, then verify identity spoofing applies on boot.
 
 ---
 
