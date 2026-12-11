@@ -27,3 +27,4 @@ __pycache__/
 
 # Isolated worktrees
 .worktrees/
+host/dist/
