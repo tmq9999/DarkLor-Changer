@@ -1,5 +1,7 @@
 #include "darklor/tproxy_manager.h"
 
+#include "darklor/darklor_num.h"
+
 #include <sstream>
 #include <stdexcept>
 
@@ -9,7 +11,7 @@ std::vector<std::string> BuildTproxyRules(const ProxySpec& spec, uint16_t local_
     if ((spec.scheme != "socks5" && spec.scheme != "http") || spec.host.empty() || spec.port == 0) {
         throw std::invalid_argument("invalid proxy spec");
     }
-    const std::string port = std::to_string(local_port);
+    const std::string port = U64ToString(local_port);
     return {
         "iptables -t mangle -N DARKLOR_TPROXY",
         "iptables -t mangle -F DARKLOR_TPROXY",
@@ -36,14 +38,12 @@ std::vector<std::string> BuildTproxyRules(const ProxySpec& spec, uint16_t local_
 }
 
 std::string SerializeProxyConfig(const ProxySpec& spec) {
-    std::ostringstream out;
-    out << "scheme=" << spec.scheme << '\n'
-        << "host=" << spec.host << '\n'
-        << "port=" << spec.port << '\n'
-        << "user=" << spec.user << '\n'
-        << "pass=" << spec.pass << '\n'
-        << "fail_closed=" << (spec.fail_closed ? "1" : "0") << '\n';
-    return out.str();
+    return "scheme=" + spec.scheme + "\n"
+         + "host=" + spec.host + "\n"
+         + "port=" + U64ToString(spec.port) + "\n"
+         + "user=" + spec.user + "\n"
+         + "pass=" + spec.pass + "\n"
+         + "fail_closed=" + (spec.fail_closed ? "1" : "0") + "\n";
 }
 
 }  // namespace darklor

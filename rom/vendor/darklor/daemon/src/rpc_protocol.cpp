@@ -1,5 +1,7 @@
 #include "darklor/rpc_protocol.h"
 
+#include "darklor/darklor_num.h"
+
 #include "darklor/backup_stream.h"
 #include "darklor/profile_kv.h"
 #include "darklor/sha256.h"
@@ -127,7 +129,7 @@ std::optional<uint64_t> JsonGetUint(std::string_view json, std::string_view key)
     if (end == pos) {
         return std::nullopt;
     }
-    return std::stoull(std::string(json.substr(pos, end - pos)));
+    return ParseUllong(json.substr(pos, end - pos));
 }
 
 std::optional<size_t> FindMatchingBrace(std::string_view json, size_t open) {
@@ -309,7 +311,7 @@ bool IsKnownCommand(std::string_view cmd) {
 std::vector<uint8_t> EncodeRequest(const RpcRequest& request) {
     std::string header = "{\"id\":\"" + JsonEscape(request.id) + "\",\"cmd\":\"" + JsonEscape(request.cmd) +
                          "\",\"payload\":" + SerializeStringMap(request.payload) +
-                         ",\"stream_bytes\":" + std::to_string(request.stream.size()) + '}';
+                         ",\"stream_bytes\":" + U64ToString(request.stream.size()) + '}';
     return PackFrame(header, request.stream);
 }
 
@@ -338,7 +340,7 @@ std::vector<uint8_t> EncodeResponse(const RpcResponse& response) {
     std::string header = "{\"id\":\"" + JsonEscape(response.id) + "\",\"ok\":";
     header += response.ok ? "true" : "false";
     header += ",\"error_code\":\"" + JsonEscape(response.error_code) + "\",\"data\":" +
-              SerializeStringMap(response.data) + ",\"stream_bytes\":" + std::to_string(response.stream.size()) + '}';
+              SerializeStringMap(response.data) + ",\"stream_bytes\":" + U64ToString(response.stream.size()) + '}';
     return PackFrame(header, response.stream);
 }
 
@@ -460,7 +462,7 @@ RpcResponse RpcSession::Dispatch(const RpcRequest& request) {
         spec.uninstall_packages = SplitList(PayloadValue(request, "uninstall_packages"));
         spec.exempt_packages = {"com.android.adbkeyboard", "com.darklor.audit"};
         const auto plan = BuildWipePlan(spec, SplitList(PayloadValue(request, "installed_3p")));
-        response.data["planned_actions"] = std::to_string(plan.size());
+        response.data["planned_actions"] = U64ToString(plan.size());
         response.data["requires_reboot"] = "true";
         if (request.cmd == "APPLY_AND_REBOOT") {
             if (!PayloadValue(request, "profile_kv").empty()) {
@@ -475,7 +477,7 @@ RpcResponse RpcSession::Dispatch(const RpcRequest& request) {
         ProxySpec proxy;
         proxy.scheme = PayloadValue(request, "scheme", "socks5");
         proxy.host = PayloadValue(request, "host");
-        proxy.port = static_cast<uint16_t>(std::stoul(PayloadValue(request, "port", "0")));
+        proxy.port = static_cast<uint16_t>(ParseUlong(PayloadValue(request, "port", "0")));
         proxy.user = PayloadValue(request, "user");
         proxy.pass = PayloadValue(request, "pass");
         proxy.fail_closed = PayloadValue(request, "fail_closed", "1") != "0";
@@ -485,7 +487,7 @@ RpcResponse RpcSession::Dispatch(const RpcRequest& request) {
         }
         response.data["active"] = "true";
         response.data["local_port"] = "12345";
-        response.data["rules"] = std::to_string(rules.size());
+        response.data["rules"] = U64ToString(rules.size());
     } else if (request.cmd == "CLEAR_PROXY") {
         ::unlink("/cache/darklor/proxy.conf");
         response.data["active"] = "false";

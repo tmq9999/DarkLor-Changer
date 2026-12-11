@@ -1,4 +1,5 @@
 #include "darklor/profile_kv.h"
+#include "darklor/darklor_num.h"
 #include "darklor/rpc_protocol.h"
 
 #include <cerrno>
@@ -66,7 +67,7 @@ std::optional<std::vector<uint8_t>> ReadFrame(int fd) {
         size_t pos = marker + 15;
         size_t end = pos;
         while (end < header.size() && header[end] >= '0' && header[end] <= '9') ++end;
-        const uint64_t stream_len = std::stoull(std::string(header.substr(pos, end - pos)));
+        const uint64_t stream_len = ParseUllong(header.substr(pos, end - pos));
         if (stream_len > darklor::kRpcMaxStreamBytes) return std::nullopt;
         frame.resize(4 + len + stream_len);
         if (!ReadExact(fd, frame.data() + 4 + len, stream_len)) return std::nullopt;

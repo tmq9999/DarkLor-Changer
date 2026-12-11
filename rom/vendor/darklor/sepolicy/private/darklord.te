@@ -18,3 +18,6 @@ allow darklord port:tcp_socket name_bind;
 allow darklord port:udp_socket name_bind;
 allow darklord netd:unix_stream_socket connectto;
 allow darklord proc_net:file read;
+
+# daemon needs DAC override+search for /data wipe ops and /cache access as root
+allow darklord self:capability { dac_override dac_read_search };
