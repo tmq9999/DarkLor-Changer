@@ -29,3 +29,4 @@ __pycache__/
 .worktrees/
 host/dist/
 host/appsettings.local.json
+host/Assets/flash/
