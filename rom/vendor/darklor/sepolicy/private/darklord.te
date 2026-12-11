@@ -1,5 +1,6 @@
 type darklord, domain;
 typeattribute darklord coredomain;
+typeattribute darklord dac_override_allowed;
 init_daemon_domain(darklord)
 
 type_transition darklord socket_device:sock_file darklord_socket "darklord";
