@@ -1,0 +1,27 @@
+using System.Text.Json;
+
+namespace DarkLor.Core.Models;
+
+public sealed record HostConfig
+{
+    public string? DarklorAuthSecret { get; init; }
+    public string BackupRoot { get; init; } = "backups";
+    public ApiConfig Api { get; init; } = new();
+
+    public static HostConfig Load(string path, bool requireSecretForLiveDevice = false)
+    {
+        var json = File.ReadAllText(path);
+        var config = JsonSerializer.Deserialize<HostConfig>(json, new JsonSerializerOptions { PropertyNameCaseInsensitive = true }) ?? new HostConfig();
+        if (requireSecretForLiveDevice && string.IsNullOrWhiteSpace(config.DarklorAuthSecret))
+        {
+            throw new InvalidOperationException("DARKLOR_AUTH_SECRET is missing. Configure host/appsettings.local.json before connecting to a live phone.");
+        }
+        return config;
+    }
+}
+
+public sealed record ApiConfig
+{
+    public bool Enabled { get; init; }
+    public int Port { get; init; } = 8080;
+}

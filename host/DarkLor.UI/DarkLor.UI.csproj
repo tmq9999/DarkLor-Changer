@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\DarkLor.Core\DarkLor.Core.csproj" />
+    <ProjectReference Include="..\DarkLor.Api\DarkLor.Api.csproj" />
+    <ProjectReference Include="..\DarkLor.Scrcpy\DarkLor.Scrcpy.csproj" />
+  </ItemGroup>
+</Project>
