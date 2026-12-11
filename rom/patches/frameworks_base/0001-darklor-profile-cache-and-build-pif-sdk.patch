@@ -185,7 +185,7 @@ index 0000000..d16ef55
 +
 +    public static double gaussianMicroDrift(double base, long serial) {
 +        // Gaussian micro-drift keeps repeated reads correlated without exposing a constant point.
-+        final Random random = new Random(profile("META_PROFILE_ID", "").hashCode() + serial);
++        final Random random = new Random(profileOr("META_PROFILE_ID", "").hashCode() + serial);
 +        return base + random.nextGaussian() * 0.00001;
 +    }
 +
