@@ -90,6 +90,16 @@ std::string LoadSecret(const std::string& path) {
     return secret;
 }
 
+
+void DebugLog(const char* msg) {
+    const int fd = ::open("/cache/darklor/darklord.log", O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
+    if (fd >= 0) {
+        (void)::write(fd, msg, std::strlen(msg));
+        (void)::write(fd, "\n", 1);
+        ::close(fd);
+    }
+}
+
 int Serve(const std::string& socket_path, const std::string& secret) {
     ::signal(SIGPIPE, SIG_IGN);
     // Prefer the socket init created for us via the rc `socket` directive —
@@ -100,22 +110,25 @@ int Serve(const std::string& socket_path, const std::string& secret) {
     const char* env = ::getenv("ANDROID_SOCKET_darklord");
     if (env != nullptr) {
         server = static_cast<int>(darklor::ParseUlong(env, 0));
-        // init already bound+listens on the handed-down socket — use as-is.
+        { char b[160]; int n = std::snprintf(b, sizeof(b), "darklord: env='%s' fd=%d", env, server); if (n > 0) { b[n < 160 ? n : 159] = 0; DebugLog(b); } }
+    } else {
+        DebugLog("darklord: no ANDROID_SOCKET env, self-binding");
     }
     if (server <= 0) {
         server = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
-        if (server < 0) return 1;
+        if (server < 0) { DebugLog("darklord: socket() failed"); return 1; }
         ::unlink(socket_path.c_str());
 
         sockaddr_un addr{};
         addr.sun_family = AF_UNIX;
         if (socket_path.size() >= sizeof(addr.sun_path)) return 1;
         std::strncpy(addr.sun_path, socket_path.c_str(), sizeof(addr.sun_path) - 1);
-        if (::bind(server, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0) return 1;
+        if (::bind(server, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0) { DebugLog("darklord: bind failed"); return 1; }
         ::chmod(socket_path.c_str(), 0660);
-        if (::listen(server, 16) != 0) return 1;
+        if (::listen(server, 16) != 0) { DebugLog("darklord: listen failed"); return 1; }
     }
 
+    DebugLog("darklord: entering accept loop");
     for (;;) {
         const int client = ::accept4(server, nullptr, nullptr, SOCK_CLOEXEC);
         if (client < 0) {
@@ -163,6 +176,7 @@ int main(int argc, char** argv) {
         }
     }
     const std::string secret = LoadSecret(secret_path);
+    DebugLog("darklord: starting, secret len check done");
     if (secret.empty()) {
         static const char msg[] = "darklord: missing or invalid secret file\n";
         (void)::write(STDERR_FILENO, msg, sizeof(msg) - 1);
