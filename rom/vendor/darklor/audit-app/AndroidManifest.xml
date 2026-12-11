@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.darklor.audit">
+    <application android:label="DarkLorAudit" android:exported="false">
+        <receiver android:name="com.darklor.audit.AuditReceiver" android:exported="false" />
+    </application>
+</manifest>
