@@ -46,4 +46,10 @@ public sealed class AdbProcessTransport : IAdbTransport
         if (p.ExitCode != 0) throw new InvalidOperationException($"adb failed: {stderr}");
         return stdout;
     }
+
+    public Task<string> ShellAsync(string hwSerial, string command, CancellationToken ct)
+        => RunAdbAsync(hwSerial, $"shell {command}", ct);
+
+    public Task<string> RunAsync(string hwSerial, string args, CancellationToken ct)
+        => RunAdbAsync(hwSerial, args, ct);
 }
