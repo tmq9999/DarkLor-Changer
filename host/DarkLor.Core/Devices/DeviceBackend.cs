@@ -38,4 +38,8 @@ public sealed class DeviceBackend
         await using var client = await ConnectAsync(serial, ct);
         return await client.GetStatusAsync(ct);
     }
+
+    // Direct adb transport for operations that don't go through the daemon RPC
+    // (pm install, input injection, file push/pull).
+    public IAdbTransport TransportFor(string serial) => _transportFactory(serial);
 }

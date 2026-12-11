@@ -1,5 +1,7 @@
 using System.Diagnostics;
 using DarkLor.Api.Models;
+using DarkLor.Core.Automation;
+using DarkLor.Core.Backup;
 using DarkLor.Core.Catalog;
 using DarkLor.Core.Devices;
 using DarkLor.Core.Models;
@@ -14,6 +16,7 @@ public sealed class DarkLorApiServer : IAsyncDisposable
 {
     private readonly int _port;
     private readonly DeviceBackend? _backend;
+    private readonly BackupManager? _backupManager;
     private readonly ProfileCoherenceGenerator _generator;
     private readonly CatalogRepository _catalog;
     private WebApplication? _app;
@@ -21,10 +24,11 @@ public sealed class DarkLorApiServer : IAsyncDisposable
     public string? LastWipeMode { get; private set; }
     public string? LastSdkMode { get; private set; }
 
-    public DarkLorApiServer(int port, DeviceBackend? backend = null, CatalogRepository? catalog = null)
+    public DarkLorApiServer(int port, DeviceBackend? backend = null, CatalogRepository? catalog = null, BackupManager? backupManager = null)
     {
         _port = port;
         _backend = backend;
+        _backupManager = backupManager;
         _catalog = catalog ?? new CatalogRepository();
         _generator = new ProfileCoherenceGenerator(_catalog);
     }
@@ -94,6 +98,13 @@ public sealed class DarkLorApiServer : IAsyncDisposable
             await client.WipeCleanAsync(spec, ct);
         }));
         app.MapGet("/getcarrier", GetCarrierEndpoint);
+        app.MapGet("/backuponly", BackupOnlyEndpoint);
+        app.MapGet("/backup", BackupEndpoint);
+        app.MapGet("/restore", RestoreEndpoint);
+        app.MapGet("/getlist", GetListEndpoint);
+        app.MapGet("/installapp", InstallAppEndpoint);
+        app.MapGet("/updateintegrityfix", (HttpRequest req) => WriteOp(req, "UPDATEINTEGRITYFIX", (client, ct) =>
+            client.SetPifAsync(req.Query["json"].ToString(), ct)));
     }
 
     private async Task StatusEndpoint(HttpRequest req, HttpResponse res)
@@ -174,6 +185,77 @@ public sealed class DarkLorApiServer : IAsyncDisposable
         var spec = ParseProxy(FirstNonEmpty(req.Query["socks"], req.Query["proxy"]), "socks5");
         if (spec == null) return Task.FromResult(Fail("SETSOCKS", "BAD_SOCKS", Stopwatch.StartNew()));
         return WriteOp(req, "SETSOCKS", (client, ct) => client.SetProxyAsync(spec, ct));
+    }
+
+    private async Task<ApiResultDto> BackupOnlyEndpoint(HttpRequest req)
+    {
+        var sw = Stopwatch.StartNew();
+        var serial = Serial(req);
+        if (string.IsNullOrWhiteSpace(serial)) return Fail("BACKUPONLY", "MISSING_SERIAL", sw);
+        if (_backupManager == null) return Fail("BACKUPONLY", "BACKUP_UNAVAILABLE", sw);
+        try
+        {
+            var name = NullIfEmpty(req.Query["filename"]);
+            var packages = SplitCsv(req.Query["packages"]);
+            var path = await _backupManager.BackupFromDeviceAsync(serial, new DeviceBackupRequest(name, packages.Count > 0 ? packages : null), req.HttpContext.RequestAborted);
+            return Ok("BACKUPONLY", Path.GetFileName(path), sw);
+        }
+        catch (Exception ex) { return Fail("BACKUPONLY", ex.Message, sw); }
+    }
+
+    private async Task<ApiResultDto> BackupEndpoint(HttpRequest req)
+    {
+        // MiChanger /backup = backup only then (optionally) change.
+        var result = await BackupOnlyEndpoint(req);
+        if (!result.Success) return result with { Name = "BACKUP" };
+        if (req.Query["then_change"] == "true")
+            return await ChangeEndpoint(req) with { Name = "BACKUP" };
+        return result with { Name = "BACKUP" };
+    }
+
+    private async Task<ApiResultDto> RestoreEndpoint(HttpRequest req)
+    {
+        var sw = Stopwatch.StartNew();
+        var serial = Serial(req);
+        if (string.IsNullOrWhiteSpace(serial)) return Fail("RESTORE", "MISSING_SERIAL", sw);
+        if (_backupManager == null) return Fail("RESTORE", "BACKUP_UNAVAILABLE", sw);
+        try
+        {
+            var path = req.Query["filename"].ToString();
+            if (string.IsNullOrWhiteSpace(path)) return Fail("RESTORE", "MISSING_FILENAME", sw);
+            if (!Path.IsPathRooted(path))
+                path = Path.Combine(_backupManager.RootDir, path);
+            if (!File.Exists(path)) return Fail("RESTORE", "FILE_NOT_FOUND", sw);
+            await _backupManager.RestoreToDeviceAsync(serial, path, req.HttpContext.RequestAborted);
+            return Ok("RESTORE", "OK", sw);
+        }
+        catch (Exception ex) { return Fail("RESTORE", ex.Message, sw); }
+    }
+
+    private IResult GetListEndpoint(HttpRequest req)
+    {
+        if (_backupManager == null) return Results.Json(Array.Empty<string>());
+        var dir = NullIfEmpty(req.Query["path"]) ?? _backupManager.RootDir;
+        if (!Directory.Exists(dir)) return Results.Json(Array.Empty<string>());
+        var files = Directory.GetFiles(dir, "*.tar.zst").Select(Path.GetFileName).OrderBy(f => f).ToArray();
+        return Results.Json(files);
+    }
+
+    private async Task<ApiResultDto> InstallAppEndpoint(HttpRequest req)
+    {
+        var sw = Stopwatch.StartNew();
+        var serial = Serial(req);
+        if (string.IsNullOrWhiteSpace(serial)) return Fail("INSTALLAPP", "MISSING_SERIAL", sw);
+        var file = req.Query["file"].ToString();
+        if (string.IsNullOrWhiteSpace(file) || !File.Exists(file)) return Fail("INSTALLAPP", "FILE_NOT_FOUND", sw);
+        if (_backend == null) return Fail("INSTALLAPP", "DEVICE_BACKEND_UNAVAILABLE", sw);
+        try
+        {
+            var installer = new AppInstallerService(_backend.TransportFor(serial));
+            var ok = await installer.InstallAsync(serial, file, req.HttpContext.RequestAborted);
+            return ok ? Ok("INSTALLAPP", "OK", sw) : Fail("INSTALLAPP", "INSTALL_FAILED", sw);
+        }
+        catch (Exception ex) { return Fail("INSTALLAPP", ex.Message, sw); }
     }
 
     private IResult GetCarrierEndpoint(HttpRequest req)

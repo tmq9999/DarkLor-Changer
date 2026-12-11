@@ -20,6 +20,8 @@ public sealed class MockDarkLordServer : IAsyncDisposable
     public Exception? LastError { get; private set; }
     public string? LastCommand { get; private set; }
     public string? LastProfileKv { get; private set; }
+    public string? FailNextCommandWith { get; set; }
+    public byte[]? LastRequestStream { get; private set; }
 
     public MockDarkLordServer(string secretHex) => _secretHex = secretHex;
 
@@ -66,9 +68,17 @@ public sealed class MockDarkLordServer : IAsyncDisposable
             var cmd = header.RootElement.GetProperty("cmd").GetString();
             var id = header.RootElement.GetProperty("id").GetString();
             if (cmd != "AUTH_CHALLENGE" && cmd != "AUTH_VERIFY") LastCommand = cmd;
+            if (body.Length > 0) LastRequestStream = body;
             if (cmd is "SET_PROFILE" or "APPLY_AND_REBOOT" && header.RootElement.TryGetProperty("payload", out var p)
                 && p.TryGetProperty("profile_kv", out var kv))
                 LastProfileKv = kv.GetString();
+            if (FailNextCommandWith != null && cmd is not ("AUTH_CHALLENGE" or "AUTH_VERIFY"))
+            {
+                var failCode = FailNextCommandWith;
+                FailNextCommandWith = null;
+                await RpcFraming.WriteAsync(stream, new { id, ok = false, error_code = failCode }, null, ct);
+                continue;
+            }
             if (cmd == "AUTH_CHALLENGE")
             {
                 nonce = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
