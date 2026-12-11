@@ -17,5 +17,3 @@ allow darklord port:tcp_socket name_bind;
 allow darklord port:udp_socket name_bind;
 allow darklord netd:unix_stream_socket connectto;
 allow darklord proc_net:file read;
-allow darklord system_file:file execute_no_trans;
-allow darklord shell_exec:file rx_file_perms;
