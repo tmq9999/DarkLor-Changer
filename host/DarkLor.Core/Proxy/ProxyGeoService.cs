@@ -76,6 +76,23 @@ public sealed class ProxyGeoService
         }
     }
 
+    // Overrides the profile's observed location/timezone with the proxy's exit
+    // geo so the spoofed identity matches where the traffic actually exits —
+    // a Seoul proxy + Paris GPS is a cross-layer leak auditors catch.
+    public static ProfileV1 EnrichFromProbe(ProfileV1 profile, ProxyProbeResult probe)
+    {
+        if (probe is not { Reachable: true, Latitude: not null, Longitude: not null }) return profile;
+        return profile with
+        {
+            Location = profile.Location with
+            {
+                Latitude = probe.Latitude.Value,
+                Longitude = probe.Longitude.Value,
+                Timezone = probe.Timezone ?? profile.Location.Timezone,
+            },
+        };
+    }
+
     public async Task<ProxyApplyResult> ApplyProxyWithGuardAsync(ProxySpec spec, bool force, CancellationToken ct)
     {
         var specText = $"{spec.Scheme}://{spec.Host}:{spec.Port}";

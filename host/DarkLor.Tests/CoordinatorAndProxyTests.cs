@@ -67,6 +67,20 @@ public class CoordinatorAndProxyTests
     }
 
     [Fact]
+    public void ProxyGeoService_EnrichesProfileLocation_FromProxyExitGeo()
+    {
+        var profile = DarkLor.Core.Models.ProfileV1.CreateSample();
+        var probe = new ProxyProbeResult(true, "socks5", "1.2.3.4", "us", "New York", 40.71, -74.0, "America/New_York");
+        var enriched = ProxyGeoService.EnrichFromProbe(profile, probe);
+        Assert.Equal(40.71, enriched.Location.Latitude, 2);
+        Assert.Equal(-74.0, enriched.Location.Longitude, 2);
+        Assert.Equal("America/New_York", enriched.Location.Timezone);
+        // untouched fields preserved
+        Assert.Equal(profile.Build.Model, enriched.Build.Model);
+        Assert.Equal(profile.Telephony.Imei0, enriched.Telephony.Imei0);
+    }
+
+    [Fact]
     public async Task DeviceManager_ParsesAdbDevices_ReturningOnlyAuthorizedSerials()
     {
         var transport = new RecordingAdb { RunResult = "List of devices attached\nR28M100001A\tdevice\nemulator-5554\toffline\nR28M100002B\tdevice\n\n" };

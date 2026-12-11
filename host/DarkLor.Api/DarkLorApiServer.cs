@@ -6,6 +6,7 @@ using DarkLor.Core.Catalog;
 using DarkLor.Core.Devices;
 using DarkLor.Core.Models;
 using DarkLor.Core.Profiles;
+using DarkLor.Core.Proxy;
 using DarkLor.Core.Rpc;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -19,6 +20,7 @@ public sealed class DarkLorApiServer : IAsyncDisposable
     private readonly BackupManager? _backupManager;
     private readonly ProfileCoherenceGenerator _generator;
     private readonly CatalogRepository _catalog;
+    private readonly DarkLor.Core.Proxy.ProxyGeoService _geoService = new();
     private WebApplication? _app;
     public Uri BaseAddress { get; private set; } = new("http://127.0.0.1:0");
     public string? LastWipeMode { get; private set; }
@@ -119,14 +121,14 @@ public sealed class DarkLorApiServer : IAsyncDisposable
             await res.WriteAsJsonAsync(Ok("STATUS", string.Join(",", status.Select(p => $"{p.Key}={p.Value}")), sw));
     }
 
-    private Task<ApiResultDto> ChangeEndpoint(HttpRequest req)
+    private async Task<ApiResultDto> ChangeEndpoint(HttpRequest req)
     {
         var sw = Stopwatch.StartNew();
         var serial = Serial(req);
-        if (string.IsNullOrWhiteSpace(serial)) return Task.FromResult(Fail("CHANGE", "MISSING_SERIAL", sw));
+        if (string.IsNullOrWhiteSpace(serial)) return Fail("CHANGE", "MISSING_SERIAL", sw);
         LastWipeMode = req.Query["factory_reset"] == "true" ? "factory_reset" : "standard";
         LastSdkMode = req.Query["sdk_mode"] == "pin_a13" ? "PinA13" : "StrictMatch";
-        if (_backend == null) return Task.FromResult(Fail("CHANGE", "DEVICE_BACKEND_UNAVAILABLE", sw));
+        if (_backend == null) return Fail("CHANGE", "DEVICE_BACKEND_UNAVAILABLE", sw);
 
         var filter = new ProfileFilter
         {
@@ -140,8 +142,19 @@ public sealed class DarkLorApiServer : IAsyncDisposable
             Lon = ParseDouble(req.Query["long"]),
         };
         var profile = _generator.Generate(filter);
+        // Optional inline proxy: probe it, enrich location to match exit geo, apply in same reboot.
+        var proxyRaw = FirstNonEmpty(req.Query["proxy"], req.Query["socks"]);
+        ProxySpec? proxySpec = null;
+        var action = ProxyAction.Keep;
+        if (!string.IsNullOrWhiteSpace(proxyRaw))
+        {
+            var probe = await _geoService.ProbeAndResolveAsync(proxyRaw!, TimeSpan.FromSeconds(4), req.HttpContext.RequestAborted);
+            profile = ProxyGeoService.EnrichFromProbe(profile, probe);
+            proxySpec = ParseProxy(proxyRaw, "socks5");
+            if (proxySpec != null) action = ProxyAction.Replace;
+        }
         var wipe = new WipeSpec { Mode = LastWipeMode };
-        return ChangeAsync(serial, profile, wipe, sw, req.HttpContext.RequestAborted);
+        return await ChangeAsync(serial, profile, wipe, sw, req.HttpContext.RequestAborted, action, proxySpec);
     }
 
     private Task<ApiResultDto> ChangeSimOnlyEndpoint(HttpRequest req) => WriteOp(req, "CHANGESIMONLY", async (client, ct) =>
@@ -276,12 +289,12 @@ public sealed class DarkLorApiServer : IAsyncDisposable
         return Results.Json(rows);
     }
 
-    private async Task<ApiResultDto> ChangeAsync(string serial, ProfileV1 profile, WipeSpec wipe, Stopwatch sw, CancellationToken ct)
+    private async Task<ApiResultDto> ChangeAsync(string serial, ProfileV1 profile, WipeSpec wipe, Stopwatch sw, CancellationToken ct, ProxyAction action = ProxyAction.Keep, ProxySpec? proxySpec = null)
     {
         try
         {
             var result = await _backend!.WriteAsync(serial, "change", async (client, ct2) =>
-                await client.ApplyAndRebootAsync(profile, wipe, ProxyAction.Keep, null, TimeSpan.FromMinutes(3), ct2), ct);
+                await client.ApplyAndRebootAsync(profile, wipe, action, proxySpec, TimeSpan.FromMinutes(3), ct2), ct);
             return result.Accepted ? Ok("CHANGE", "OK", sw) : Fail("CHANGE", result.ErrorCode ?? "ERROR", sw);
         }
         catch (Exception ex)
