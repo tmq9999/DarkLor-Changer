@@ -41,6 +41,23 @@ public class ScrcpyAndAutomationTests
     }
 
     [Fact]
+    public async Task AppInstaller_ReportsFalseOnFailure_TrueOnlyOnSuccess()
+    {
+        var fail = new RecordingTransport { NextResult = "Failure [INSTALL_FAILED_INVALID_APK]" };
+        var svc = new AppInstallerService(fail);
+        var apk = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".apk");
+        File.WriteAllText(apk, "x");
+        Assert.False(await svc.InstallAsync("SERIAL", apk, CancellationToken.None));
+
+        var ok = new RecordingTransport { NextResult = "Performing Streamed Install\nSuccess" };
+        Assert.True(await new AppInstallerService(ok).InstallAsync("SERIAL", apk, CancellationToken.None));
+
+        // Ambiguous output (neither Success nor Failure keyword) must NOT report success.
+        var empty = new RecordingTransport { NextResult = "" };
+        Assert.False(await new AppInstallerService(empty).InstallAsync("SERIAL", apk, CancellationToken.None));
+    }
+
+    [Fact]
     public async Task ScriptRunner_ParsesAndExecutesOrderedCommands_RespectsCancellation()
     {
         var transport = new RecordingTransport();
@@ -59,11 +76,12 @@ public class ScrcpyAndAutomationTests
 
     private sealed class RecordingTransport : IAdbTransport
     {
+        public string NextResult { get; set; } = "";
         public List<string> Commands { get; } = new();
         public Task<int> ForwardAsync(string hwSerial, string remoteSpec, CancellationToken ct) { Commands.Add($"forward {remoteSpec}"); return Task.FromResult(0); }
         public Task RemoveForwardAsync(string hwSerial, int localPort, CancellationToken ct) => Task.CompletedTask;
         public Task<string> WaitForDeviceAsync(string hwSerial, TimeSpan timeout, CancellationToken ct) => Task.FromResult("device");
         public Task<string> ShellAsync(string hwSerial, string command, CancellationToken ct) { Commands.Add(command); return Task.FromResult(""); }
-        public Task<string> RunAsync(string hwSerial, string args, CancellationToken ct) { Commands.Add(args); return Task.FromResult(""); }
+        public Task<string> RunAsync(string hwSerial, string args, CancellationToken ct) { Commands.Add(args); return Task.FromResult(NextResult); }
     }
 }

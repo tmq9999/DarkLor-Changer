@@ -30,6 +30,15 @@ public sealed class CatalogRepository
         return Carriers.First(c => c.CountryIso.Equals(countryIso, StringComparison.OrdinalIgnoreCase));
     }
 
+    public CarrierCatalogEntry PickCarrierByName(string name, string countryIso)
+    {
+        return Carriers.FirstOrDefault(c =>
+            c.CarrierName.Equals(name, StringComparison.OrdinalIgnoreCase) &&
+            c.CountryIso.Equals(countryIso, StringComparison.OrdinalIgnoreCase))
+            ?? Carriers.FirstOrDefault(c => c.CarrierName.Equals(name, StringComparison.OrdinalIgnoreCase))
+            ?? PickCarrier(countryIso);
+    }
+
     private static string FindRepoRoot()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);

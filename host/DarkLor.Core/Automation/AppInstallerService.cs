@@ -14,7 +14,7 @@ public sealed class AppInstallerService
         if (ext == ".apk")
         {
             var result = await _transport.RunAsync(hwSerial, $"install -r \"{apkOrXapkPath}\"", ct);
-            return result.Contains("Success", StringComparison.OrdinalIgnoreCase) || !result.Contains("Failure", StringComparison.OrdinalIgnoreCase);
+            return result.Contains("Success", StringComparison.OrdinalIgnoreCase);
         }
 
         // Split archive (.xapk / .apkm / .apks): extract, base.apk first, install-multiple.
@@ -29,7 +29,7 @@ public sealed class AppInstallerService
             if (apks.Length == 0) throw new InvalidOperationException($"No APK entries in {apkOrXapkPath}");
             var args = string.Join(" ", apks.Select(f => $"\"{f}\""));
             var result2 = await _transport.RunAsync(hwSerial, $"install-multiple -r {args}", ct);
-            return result2.Contains("Success", StringComparison.OrdinalIgnoreCase) || !result2.Contains("Failure", StringComparison.OrdinalIgnoreCase);
+            return result2.Contains("Success", StringComparison.OrdinalIgnoreCase);
         }
         finally
         {

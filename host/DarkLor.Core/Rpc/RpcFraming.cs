@@ -1,10 +1,30 @@
 using System.Buffers.Binary;
-using System.Text;
 using System.Text.Json;
 
 namespace DarkLor.Core.Rpc;
 
-public sealed record RpcEnvelope(string Id, string Cmd, JsonElement? Payload, long? StreamBytes);
+public sealed record RpcResponse(JsonDocument Header)
+{
+    public bool Ok => Header.RootElement.TryGetProperty("ok", out var ok) && ok.ValueKind == JsonValueKind.True;
+    public string? ErrorCode => Header.RootElement.TryGetProperty("error_code", out var e) ? e.GetString() : null;
+    public string? Data(string key)
+    {
+        if (!Header.RootElement.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Object) return null;
+        return data.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+    }
+
+    public IReadOnlyDictionary<string, string> DataAll()
+    {
+        var map = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (Header.RootElement.TryGetProperty("data", out var data) && data.ValueKind == JsonValueKind.Object)
+            foreach (var prop in data.EnumerateObject())
+                if (prop.Value.ValueKind == JsonValueKind.String)
+                    map[prop.Name] = prop.Value.GetString()!;
+        return map;
+    }
+
+    public long StreamBytes => Header.RootElement.TryGetProperty("stream_bytes", out var sb) ? sb.GetInt64() : 0;
+}
 
 public static class RpcFraming
 {
@@ -18,11 +38,37 @@ public static class RpcFraming
         if (body != null) await body.CopyToAsync(stream, ct);
     }
 
-    public static async Task<(JsonDocument Header, byte[] Body)> ReadAsync(Stream stream, CancellationToken ct)
+    // Reads the response header, then copies exactly stream_bytes bytes to bodyDest (if any)
+    // in bounded chunks — never buffers the stream payload in memory.
+    public static async Task<RpcResponse> ReadAsync(Stream stream, Stream? bodyDest, CancellationToken ct)
     {
         var prefix = await ReadExactAsync(stream, 4, ct);
         var len = BinaryPrimitives.ReadUInt32BigEndian(prefix);
-        if (len > 1024 * 1024) throw new InvalidDataException("ERR_BAD_FRAME");
+        if (len == 0 || len > 1024 * 1024) throw new InvalidDataException("ERR_BAD_FRAME");
+        var headerBytes = await ReadExactAsync(stream, (int)len, ct);
+        var response = new RpcResponse(JsonDocument.Parse(headerBytes));
+        var remaining = response.StreamBytes;
+        if (remaining > 0)
+        {
+            var buf = new byte[128 * 1024];
+            while (remaining > 0)
+            {
+                var n = await stream.ReadAsync(buf.AsMemory(0, (int)Math.Min(buf.Length, remaining)), ct);
+                if (n == 0) throw new EndOfStreamException("stream body truncated");
+                if (bodyDest != null) await bodyDest.WriteAsync(buf.AsMemory(0, n), ct);
+                remaining -= n;
+            }
+        }
+        return response;
+    }
+
+    // Reads a full request frame (header + declared stream body) into memory.
+    // Used by the test harness server; the device client never calls this.
+    public static async Task<(JsonDocument Header, byte[] Body)> ReadRequestAsync(Stream stream, CancellationToken ct)
+    {
+        var prefix = await ReadExactAsync(stream, 4, ct);
+        var len = BinaryPrimitives.ReadUInt32BigEndian(prefix);
+        if (len == 0 || len > 1024 * 1024) throw new InvalidDataException("ERR_BAD_FRAME");
         var headerBytes = await ReadExactAsync(stream, (int)len, ct);
         var doc = JsonDocument.Parse(headerBytes);
         var streamBytes = doc.RootElement.TryGetProperty("stream_bytes", out var sb) ? sb.GetInt64() : 0;

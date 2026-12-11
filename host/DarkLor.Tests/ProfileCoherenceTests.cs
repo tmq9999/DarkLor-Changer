@@ -77,6 +77,45 @@ public class ProfileCoherenceTests
         Assert.Equal(keys.OrderBy(x => x, StringComparer.Ordinal).ToArray(), keys);
     }
 
+    [Fact]
+    public void KvEncoder_EmitsExactRomKeyNames()
+    {
+        var profile = ProfileV1.CreateSample();
+        var encoded = ProfileKvEncoder.Encode(profile);
+        var keys = encoded.Split('\n', StringSplitOptions.RemoveEmptyEntries)
+            .Select(l => l.Split('=', 2)[0])
+            .Where(k => k != "SHA256")
+            .ToHashSet(StringComparer.Ordinal);
+
+        // Wrong legacy prefixes must be gone.
+        Assert.DoesNotContain(keys, k => k.StartsWith("HW_", StringComparison.Ordinal));
+        Assert.DoesNotContain(keys, k => k.StartsWith("TEL_", StringComparison.Ordinal));
+        Assert.DoesNotContain(keys, k => k.StartsWith("LOC_", StringComparison.Ordinal));
+        Assert.DoesNotContain(keys, k => k.StartsWith("NET_", StringComparison.Ordinal));
+
+        // ROM-consumed names that must be present.
+        string[] required =
+        {
+            "BUILD_BRAND", "BUILD_MANUFACTURER", "BUILD_MODEL", "BUILD_DEVICE", "BUILD_PRODUCT",
+            "BUILD_BOARD", "BUILD_HARDWARE", "BUILD_BOOTLOADER", "BUILD_BASEBAND", "BUILD_RELEASE",
+            "BUILD_SDK", "BUILD_SDK_SPOOF_MODE", "BUILD_SECURITY_PATCH", "BUILD_INCREMENTAL",
+            "BUILD_DESCRIPTION", "BUILD_DISPLAY_ID", "BUILD_FINGERPRINT",
+            "HARDWARE_CPU_HARDWARE", "HARDWARE_SERIAL_NO",
+            "HARDWARE_GL_VENDOR", "HARDWARE_GL_RENDERER", "HARDWARE_GL_VERSION",
+            "HARDWARE_VK_VENDOR_ID", "HARDWARE_VK_DEVICE_ID", "HARDWARE_VK_DEVICE_NAME",
+            "HARDWARE_SENSOR_VENDOR_MAP",
+            "NETWORK_WIFI_MAC", "NETWORK_WIFI_SSID", "NETWORK_WIFI_BSSID",
+            "NETWORK_BLUETOOTH_MAC", "NETWORK_BLUETOOTH_NAME",
+            "LOCATION_LATITUDE", "LOCATION_LONGITUDE", "LOCATION_ACCURACY_M", "LOCATION_GNSS_SV_COUNT",
+            "TELEPHONY_IMEI0", "TELEPHONY_IMSI", "TELEPHONY_ICCID",
+            "BATTERY_LEVEL_START", "BATTERY_TEMP_DECIDEGC", "BATTERY_VOLTAGE_MV",
+            "IDENTIFIERS_ANDROID_ID_MODE", "IDENTIFIERS_ANDROID_ID_SEED",
+            "META_PROFILE_ID", "META_WIDEVINE_SEED",
+        };
+        foreach (var key in required)
+            Assert.True(keys.Contains(key), $"missing kv key {key}");
+    }
+
     private static bool LuhnValid(string digits)
     {
         int sum = 0;

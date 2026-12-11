@@ -5,7 +5,22 @@ namespace DarkLor.Core.Adb;
 public sealed class AdbProcessTransport : IAdbTransport
 {
     private readonly string _adbPath;
-    public AdbProcessTransport(string adbPath = "host/Assets/adb.exe") => _adbPath = adbPath;
+    public AdbProcessTransport(string? adbPath = null) => _adbPath = adbPath ?? ResolveAdbPath();
+
+    // Published layout puts Assets\ next to the exe; dev runs from the repo use host\Assets.
+    private static string ResolveAdbPath()
+    {
+        var candidate = Path.Combine(AppContext.BaseDirectory, "Assets", "adb.exe");
+        if (File.Exists(candidate)) return candidate;
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir != null)
+        {
+            var repoLayout = Path.Combine(dir.FullName, "host", "Assets", "adb.exe");
+            if (File.Exists(repoLayout)) return repoLayout;
+            dir = dir.Parent;
+        }
+        return "adb.exe"; // rely on PATH
+    }
 
     public async Task<int> ForwardAsync(string hwSerial, string remoteSpec, CancellationToken ct)
     {

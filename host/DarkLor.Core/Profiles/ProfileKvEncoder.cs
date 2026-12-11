@@ -4,31 +4,77 @@ using DarkLor.Core.Models;
 
 namespace DarkLor.Core.Profiles;
 
+// Emits profile.kv in the canonical format the ROM parses: sorted KEY=VALUE lines
+// plus a trailing SHA256=<hex> checksum, <= 64 KiB. Key names match exactly the
+// identifiers the ROM's init/framework/zygote patches read (BUILD_*, HARDWARE_*,
+// NETWORK_*, LOCATION_*, TELEPHONY_<UPPER>, BATTERY_*, IDENTIFIERS_*, META_*).
 public static class ProfileKvEncoder
 {
+    private static string Inv(double v) => v.ToString("0.######", System.Globalization.CultureInfo.InvariantCulture);
+
     public static string Encode(ProfileV1 profile)
     {
         var kv = new SortedDictionary<string, string>(StringComparer.Ordinal)
         {
             ["BUILD_BRAND"] = profile.Build.Brand,
-            ["BUILD_DEVICE"] = profile.Build.Device,
-            ["BUILD_FINGERPRINT"] = profile.Build.Fingerprint,
+            ["BUILD_MANUFACTURER"] = profile.Build.Manufacturer,
             ["BUILD_MODEL"] = profile.Build.Model,
+            ["BUILD_DEVICE"] = profile.Build.Device,
+            ["BUILD_PRODUCT"] = profile.Build.Product,
+            ["BUILD_BOARD"] = profile.Build.Board,
+            ["BUILD_HARDWARE"] = profile.Build.Hardware,
+            ["BUILD_BOOTLOADER"] = profile.Build.Bootloader,
+            ["BUILD_BASEBAND"] = profile.Build.Baseband,
             ["BUILD_RELEASE"] = profile.Build.Release,
             ["BUILD_SDK"] = profile.Build.Sdk.ToString(),
             ["BUILD_SDK_SPOOF_MODE"] = profile.Build.SdkSpoofMode.ToString().ToLowerInvariant(),
-            ["HW_CPU_HARDWARE"] = profile.Hardware.CpuHardware,
-            ["HW_GL_RENDERER"] = profile.Hardware.GlRenderer,
-            ["HW_GL_VENDOR"] = profile.Hardware.GlVendor,
-            ["HW_SERIAL_NO"] = profile.Hardware.SerialNo,
-            ["LOC_LATITUDE"] = profile.Location.Latitude.ToString(System.Globalization.CultureInfo.InvariantCulture),
-            ["LOC_LONGITUDE"] = profile.Location.Longitude.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            ["BUILD_SECURITY_PATCH"] = profile.Build.SecurityPatch,
+            ["BUILD_INCREMENTAL"] = profile.Build.Incremental,
+            ["BUILD_DESCRIPTION"] = profile.Build.Description,
+            ["BUILD_DISPLAY_ID"] = profile.Build.DisplayId,
+            ["BUILD_FINGERPRINT"] = profile.Build.Fingerprint,
+
+            ["HARDWARE_CPU_HARDWARE"] = profile.Hardware.CpuHardware,
+            ["HARDWARE_SERIAL_NO"] = profile.Hardware.SerialNo,
+            ["HARDWARE_GL_VENDOR"] = profile.Hardware.GlVendor,
+            ["HARDWARE_GL_RENDERER"] = profile.Hardware.GlRenderer,
+            ["HARDWARE_GL_VERSION"] = profile.Hardware.GlVersion,
+            ["HARDWARE_VK_VENDOR_ID"] = profile.Hardware.VkVendorId,
+            ["HARDWARE_VK_DEVICE_ID"] = profile.Hardware.VkDeviceId,
+            ["HARDWARE_VK_DEVICE_NAME"] = profile.Hardware.VkDeviceName,
+            ["HARDWARE_SENSOR_VENDOR_MAP"] = string.Join(',', profile.Hardware.SensorVendorMap.Select(p => $"{p.Key}:{p.Value}")),
+
+            ["NETWORK_WIFI_MAC"] = profile.Network.WifiMac,
+            ["NETWORK_WIFI_SSID"] = profile.Network.WifiSsid,
+            ["NETWORK_WIFI_BSSID"] = profile.Network.WifiBssid,
+            ["NETWORK_BLUETOOTH_MAC"] = profile.Network.BtMac,
+            ["NETWORK_BLUETOOTH_NAME"] = profile.Network.BtName,
+
+            ["LOCATION_LATITUDE"] = Inv(profile.Location.Latitude),
+            ["LOCATION_LONGITUDE"] = Inv(profile.Location.Longitude),
+            ["LOCATION_ACCURACY_M"] = Inv(profile.Location.AccuracyM),
+            ["LOCATION_GNSS_SV_COUNT"] = profile.Location.GnssSatellites.ToString(),
+
+            ["TELEPHONY_IMEI0"] = profile.Telephony.Imei0,
+            ["TELEPHONY_IMSI"] = profile.Telephony.Imsi,
+            ["TELEPHONY_ICCID"] = profile.Telephony.Iccid,
+            ["TELEPHONY_LINE1NUMBER"] = profile.Telephony.PhoneNumber,
+            ["TELEPHONY_OPERATOR_NAME"] = profile.Telephony.SimOperatorName,
+            ["TELEPHONY_OPERATOR_NUMERIC"] = profile.Telephony.SimOperatorNumeric,
+            ["TELEPHONY_COUNTRY_ISO"] = profile.Telephony.SimCountryIso,
+            ["TELEPHONY_NETWORK_TYPE"] = profile.Telephony.NetworkType,
+
+            ["BATTERY_LEVEL_START"] = profile.Battery.LevelStart.ToString(),
+            ["BATTERY_DRAIN_DECIPCT_HOUR"] = profile.Battery.DrainPctPerHour.ToString(),
+            ["BATTERY_TEMP_DECIDEGC"] = profile.Battery.TempDecidegc.ToString(),
+            ["BATTERY_VOLTAGE_MV"] = profile.Battery.VoltageMv.ToString(),
+            ["BATTERY_HIDE_USB_CHARGING"] = profile.Battery.HideUsbCharging ? "1" : "0",
+
+            ["IDENTIFIERS_ANDROID_ID_MODE"] = profile.Identifiers.AndroidIdMode,
+            ["IDENTIFIERS_ANDROID_ID_SEED"] = profile.Identifiers.AndroidIdSeed,
+
             ["META_PROFILE_ID"] = profile.Meta.ProfileId,
-            ["NET_BT_MAC"] = profile.Network.BtMac,
-            ["NET_WIFI_MAC"] = profile.Network.WifiMac,
-            ["TEL_IMEI0"] = profile.Telephony.Imei0,
-            ["TEL_IMSI"] = profile.Telephony.Imsi,
-            ["TEL_OPERATOR_NUMERIC"] = profile.Telephony.SimOperatorNumeric,
+            ["META_WIDEVINE_SEED"] = profile.Meta.WidevineSeed,
         };
         var bodyBuilder = new StringBuilder();
         foreach (var (key, value) in kv) bodyBuilder.Append(key).Append('=').Append(value).Append('\n');

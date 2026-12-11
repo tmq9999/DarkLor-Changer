@@ -1,4 +1,3 @@
-using System.Text;
 using DarkLor.Core.Catalog;
 using DarkLor.Core.Models;
 
@@ -11,10 +10,47 @@ public sealed record ProfileFilter
     public string? Os { get; init; }
     public SdkSpoofMode? SdkSpoofMode { get; init; }
     public string CountryIso { get; init; } = "us";
+    public string? CarrierFilter { get; init; }
+    public string? CustomCarrier { get; init; }
+    public double? Lat { get; init; }
+    public double? Lon { get; init; }
+    public string? Timezone { get; init; }
 }
 
 public sealed class ProfileCoherenceGenerator
 {
+    // Real TAC prefixes per brand (first 8 digits of IMEI).
+    private static readonly Dictionary<string, string[]> TacTable = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["samsung"] = new[] { "35362710", "35693810", "35444610", "35925409" },
+        ["google"] = new[] { "35156210", "35392010", "35914710" },
+        ["xiaomi"] = new[] { "35940105", "86770204", "86171105" },
+        ["oneplus"] = new[] { "86464305", "86532605" },
+        ["oppo"] = new[] { "86516605", "86962405" },
+        ["vivo"] = new[] { "86378104", "86698505" },
+        ["huawei"] = new[] { "86178305", "86761705" },
+    };
+
+    // Country → representative city centroid + IANA timezone + locale.
+    private static readonly Dictionary<string, (double Lat, double Lon, string Tz, string Locale)> GeoTable = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["us"] = (40.7128, -74.0060, "America/New_York", "en-US"),
+        ["ca"] = (43.6532, -79.3832, "America/Toronto", "en-CA"),
+        ["vn"] = (10.8231, 106.6297, "Asia/Ho_Chi_Minh", "vi-VN"),
+        ["kr"] = (37.5665, 126.9780, "Asia/Seoul", "ko-KR"),
+        ["jp"] = (35.6762, 139.6503, "Asia/Tokyo", "ja-JP"),
+        ["gb"] = (51.5074, -0.1278, "Europe/London", "en-GB"),
+        ["de"] = (52.5200, 13.4050, "Europe/Berlin", "de-DE"),
+        ["fr"] = (48.8566, 2.3522, "Europe/Paris", "fr-FR"),
+        ["sg"] = (1.3521, 103.8198, "Asia/Singapore", "en-SG"),
+        ["au"] = (-33.8688, 151.2093, "Australia/Sydney", "en-AU"),
+        ["br"] = (-23.5505, -46.6333, "America/Sao_Paulo", "pt-BR"),
+        ["in"] = (28.6139, 77.2090, "Asia/Kolkata", "en-IN"),
+        ["ru"] = (55.7558, 37.6173, "Europe/Moscow", "ru-RU"),
+        ["id"] = (-6.2088, 106.8456, "Asia/Jakarta", "id-ID"),
+        ["th"] = (13.7563, 100.5018, "Asia/Bangkok", "th-TH"),
+    };
+
     private readonly CatalogRepository _catalog;
     public ProfileCoherenceGenerator() : this(new CatalogRepository()) { }
     public ProfileCoherenceGenerator(CatalogRepository catalog) => _catalog = catalog;
@@ -23,15 +59,20 @@ public sealed class ProfileCoherenceGenerator
     {
         rng ??= new Random();
         var d = _catalog.PickDevice(filter.Brand, filter.Model, filter.Os);
-        var carrier = _catalog.PickCarrier(filter.CountryIso);
+        var carrier = ResolveCarrier(filter);
         var mode = filter.SdkSpoofMode ?? (d.Sdk < 33 ? SdkSpoofMode.DownwardFull : d.Sdk == 33 ? SdkSpoofMode.StrictMatch : SdkSpoofMode.UpwardSafe);
         var release = mode == SdkSpoofMode.PinA13 ? "13" : d.Release;
         var sdk = mode == SdkSpoofMode.PinA13 ? 33 : d.Sdk;
-        var tac = BrandTacTable.ForBrand(d.Brand);
+        var tac = TacForBrand(d.Brand, rng);
         var imei = MakeImei(tac, rng);
         var imsi = carrier.OperatorNumeric + RandomDigits(rng, 15 - carrier.OperatorNumeric.Length);
-        var iccid = "899" + carrier.OperatorNumeric + RandomDigits(rng, 20 - 3 - carrier.OperatorNumeric.Length);
+        // ICCID: 89 + country calling code + issuer digits + Luhn check digit (ITU-T E.118).
+        var iccid = MakeIccid(carrier.OperatorNumeric, rng);
         var serial = RandomHex(rng, 10);
+        var geo = GeoForCountry(carrier.CountryIso);
+        var lat = filter.Lat ?? geo.Lat + (rng.NextDouble() - 0.5) * 0.2;
+        var lon = filter.Lon ?? geo.Lon + (rng.NextDouble() - 0.5) * 0.2;
+        var tz = filter.Timezone ?? geo.Tz;
         return new ProfileV1
         {
             Meta = new ProfileMeta { SchemaVersion = 1, ProfileId = Guid.NewGuid().ToString(), CreatedUtc = DateTimeOffset.UtcNow.ToString("O"), PresetName = d.MarketName, WidevineSeed = RandomHex(rng, 64), BootId = Guid.NewGuid().ToString(), VerifiedBootHash = RandomHex(rng, 64) },
@@ -39,10 +80,59 @@ public sealed class ProfileCoherenceGenerator
             Hardware = new HardwareInfo { SerialNo = serial, CpuHardware = d.CpuHardware, CpuModelName = d.CpuModelName, CpuAbiFeatures = d.CpuAbiFeatures, SocId = d.SocId, KernelRelease = d.KernelRelease, KernelVersion = d.KernelVersion, GlVendor = d.GlVendor, GlRenderer = d.GlRenderer, GlVersion = d.GlVersion, VkVendorId = d.VkVendorId, VkDeviceId = d.VkDeviceId, VkDeviceName = d.VkDeviceName, SensorVendorMap = d.SensorVendorMap },
             Telephony = new TelephonyInfo { Enabled = true, SimCount = 1, Imei0 = imei, Imsi = imsi, Iccid = iccid, PhoneNumber = "+" + carrier.CountryCode + RandomDigits(rng, 10), SimCountryIso = carrier.CountryIso, SimOperatorNumeric = carrier.OperatorNumeric, SimOperatorName = carrier.CarrierName, NetCountryIso = carrier.CountryIso, NetOperatorNumeric = carrier.OperatorNumeric, NetOperatorName = carrier.CarrierName, NetworkType = "LTE" },
             Network = new NetworkInfo { WifiMac = RandomMac(rng), WifiSsid = "HomeWifi", WifiBssid = RandomMac(rng), WifiScanSynthetic = [], BtMac = RandomMac(rng), BtName = d.MarketName },
-            Location = new LocationInfo { Enabled = true, Latitude = 43.7, Longitude = -79.4, Altitude = 100, AccuracyM = 5, JitterM = 2, GnssSatellites = 10, Timezone = "America/Toronto", Locale = "en-US" },
+            Location = new LocationInfo { Enabled = true, Latitude = lat, Longitude = lon, Altitude = 100, AccuracyM = 5, JitterM = 2, GnssSatellites = 10, Timezone = tz, Locale = geo.Locale },
             Identifiers = new IdentifierInfo { AndroidIdMode = "per_package_hmac", AndroidIdSeed = RandomHex(rng, 16), DeviceName = d.MarketName, HideAdb = true, HideDevOptions = true, HidePackages = [] },
             Battery = new BatteryInfo { SpoofEnabled = true, HideUsbCharging = true, LevelStart = 65, DrainPctPerHour = 4, TempDecidegc = 300, VoltageMv = 4050 }
         };
+    }
+
+    private CarrierCatalogEntry ResolveCarrier(ProfileFilter filter)
+    {
+        if (!string.IsNullOrWhiteSpace(filter.CustomCarrier))
+        {
+            var parts = filter.CustomCarrier.Split('|');
+            if (parts.Length == 2 && parts[1].Length >= 5)
+                return new CarrierCatalogEntry
+                {
+                    CarrierName = parts[0],
+                    OperatorNumeric = parts[1],
+                    Mcc = parts[1][..3],
+                    Mnc = parts[1][3..],
+                    CountryIso = filter.CountryIso,
+                    CountryCode = CountryCodeFor(filter.CountryIso),
+                    CountryName = filter.CountryIso.ToUpperInvariant(),
+                };
+        }
+        if (!string.IsNullOrWhiteSpace(filter.CarrierFilter))
+            return _catalog.PickCarrierByName(filter.CarrierFilter, filter.CountryIso);
+        return _catalog.PickCarrier(filter.CountryIso);
+    }
+
+    private static string CountryCodeFor(string iso) => iso.ToLowerInvariant() switch
+    {
+        "us" or "ca" => "1", "vn" => "84", "kr" => "82", "jp" => "81", "gb" => "44",
+        "de" => "49", "fr" => "33", "sg" => "65", "au" => "61", "br" => "55",
+        "in" => "91", "ru" => "7", "id" => "62", "th" => "66", _ => "1",
+    };
+
+    private static (double Lat, double Lon, string Tz, string Locale) GeoForCountry(string iso)
+        => GeoTable.TryGetValue(iso, out var g) ? g : GeoTable["us"];
+
+    private static string TacForBrand(string brand, Random rng)
+        => TacTable.TryGetValue(brand, out var tacs) ? tacs[rng.Next(tacs.Length)] : "35123456";
+
+    private static string MakeIccid(string operatorNumeric, Random rng)
+    {
+        // 89 + issuer identifier (carrier MCCMNC) + account digits to length 19, then Luhn.
+        var body = "89" + operatorNumeric + RandomDigits(rng, 19 - 2 - operatorNumeric.Length - 1);
+        return body + LuhnDigit(body);
+    }
+
+    private static int LuhnDigit(string body)
+    {
+        int sum = 0; bool dbl = true;
+        for (int i = body.Length - 1; i >= 0; i--) { int n = body[i] - '0'; if (dbl) { n *= 2; if (n > 9) n -= 9; } sum += n; dbl = !dbl; }
+        return (10 - (sum % 10)) % 10;
     }
 
     private static string RandomDigits(Random rng, int count) => string.Concat(Enumerable.Range(0, count).Select(_ => rng.Next(10).ToString()));
@@ -51,9 +141,6 @@ public sealed class ProfileCoherenceGenerator
     private static string MakeImei(string tac, Random rng)
     {
         var body = tac + RandomDigits(rng, 14 - tac.Length);
-        int sum = 0; bool dbl = true;
-        for (int i = body.Length - 1; i >= 0; i--) { int n = body[i] - '0'; if (dbl) { n *= 2; if (n > 9) n -= 9; } sum += n; dbl = !dbl; }
-        int check = (10 - (sum % 10)) % 10;
-        return body + check;
+        return body + LuhnDigit(body);
     }
 }

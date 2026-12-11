@@ -36,12 +36,21 @@ public class CoordinatorAndProxyTests
             var buf = new byte[3];
             await stream.ReadExactlyAsync(buf);
             Assert.Equal(new byte[] { 0x05, 0x01, 0x00 }, buf);
+            await stream.WriteAsync(new byte[] { 0x05, 0x00 }); // greeting accept: no-auth
+            // Read CONNECT request header and refuse it (no upstream needed for detection).
+            var conn = new byte[5]; // ver,cmd,rsv,atyp + first addr byte (domain-len when atyp=0x03)
+            await stream.ReadExactlyAsync(conn);
+            int hostLen = conn[3] == 0x03 ? conn[4] : (conn[3] == 0x04 ? 15 : 3); // bytes already read in conn[4] when ipv4/ipv6
+            var rest = new byte[conn[3] == 0x03 ? hostLen + 2 : hostLen + 2]; // host + port(2)
+            await stream.ReadExactlyAsync(rest);
+            await stream.WriteAsync(new byte[] { 0x05, 0x05, 0x00, 0x01, 0, 0, 0, 0, 0, 0 }); // conn refused
         });
         var http = new ProbeListener(async stream =>
         {
             var buf = new byte[7];
             await stream.ReadExactlyAsync(buf);
             Assert.Equal("CONNECT", Encoding.ASCII.GetString(buf));
+            await stream.WriteAsync(Encoding.ASCII.GetBytes("HTTP/1.1 502 Bad Gateway\r\n\r\n"));
         });
         var svc = new ProxyGeoService();
         var socksResult = await svc.ProbeAndResolveAsync($"socks5://127.0.0.1:{socks.Port}", TimeSpan.FromSeconds(2), CancellationToken.None);
@@ -55,6 +64,15 @@ public class CoordinatorAndProxyTests
         var blocked = await svc.ApplyProxyWithGuardAsync(new ProxySpec { Scheme = "socks5", Host = "127.0.0.1", Port = 9, FailClosed = true }, force: false, CancellationToken.None);
         Assert.False(blocked.Accepted);
         Assert.Equal("PROXY_UNREACHABLE", blocked.ErrorCode);
+    }
+
+    [Fact]
+    public async Task DeviceManager_ParsesAdbDevices_ReturningOnlyAuthorizedSerials()
+    {
+        var transport = new RecordingAdb { RunResult = "List of devices attached\nR28M100001A\tdevice\nemulator-5554\toffline\nR28M100002B\tdevice\n\n" };
+        var mgr = new DeviceManager(transport);
+        var serials = await mgr.ScanDevicesAsync(CancellationToken.None);
+        Assert.Equal(new[] { "R28M100001A", "R28M100002B" }, serials);
     }
 
     [Fact]
@@ -90,6 +108,15 @@ public class CoordinatorAndProxyTests
             _listener.Stop();
             try { await _loop; } catch { }
         }
+    }
+
+    private sealed class RecordingAdb : IAdbTransport
+    {
+        public string RunResult { get; set; } = "";
+        public Task<int> ForwardAsync(string hwSerial, string remoteSpec, CancellationToken ct) => Task.FromResult(0);
+        public Task RemoveForwardAsync(string hwSerial, int localPort, CancellationToken ct) => Task.CompletedTask;
+        public Task<string> WaitForDeviceAsync(string hwSerial, TimeSpan timeout, CancellationToken ct) => Task.FromResult("device");
+        public Task<string> RunAsync(string hwSerial, string args, CancellationToken ct) => Task.FromResult(RunResult);
     }
 
     private sealed class FakeAdbTransport : IAdbTransport

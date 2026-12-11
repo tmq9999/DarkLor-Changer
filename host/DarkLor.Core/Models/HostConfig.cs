@@ -23,5 +23,5 @@ public sealed record HostConfig
 public sealed record ApiConfig
 {
     public bool Enabled { get; init; }
-    public int Port { get; init; } = 8080;
+    public int Port { get; init; } = 8899;
 }

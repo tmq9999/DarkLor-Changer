@@ -60,7 +60,7 @@ public sealed class MockDarkLordServer : IAsyncDisposable
         var authenticated = false;
         while (true)
         {
-            var (header, body) = await RpcFraming.ReadAsync(stream, ct);
+            var (header, body) = await RpcFraming.ReadRequestAsync(stream, ct);
             var cmd = header.RootElement.GetProperty("cmd").GetString();
             var id = header.RootElement.GetProperty("id").GetString();
             if (cmd == "AUTH_CHALLENGE")
