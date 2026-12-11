@@ -6,6 +6,7 @@ cd "${ANDROID_BUILD_TOP:-$HOME/android/lineage}"
 : "${SIGNING_KEYS_DIR:?}"
 TARGET=all
 if [[ "${1:-}" == "--target" ]]; then TARGET=${2:?}; fi
+set +u
 source build/envsetup.sh
 lunch lineage_star2lte-user
 case "$TARGET" in
