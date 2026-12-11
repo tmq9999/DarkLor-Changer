@@ -92,17 +92,29 @@ std::string LoadSecret(const std::string& path) {
 
 int Serve(const std::string& socket_path, const std::string& secret) {
     ::signal(SIGPIPE, SIG_IGN);
-    const int server = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
-    if (server < 0) return 1;
-    ::unlink(socket_path.c_str());
+    // Prefer the socket init created for us via the rc `socket` directive —
+    // it carries the correct darklord_socket SELinux label. Self-binding would
+    // unlink+recreate it with whatever type_transition yields, and adbd's
+    // connect rules are written for the labeled socket.
+    int server = -1;
+    const char* env = ::getenv("ANDROID_SOCKET_darklord");
+    if (env != nullptr) {
+        server = static_cast<int>(darklor::ParseUlong(env, 0));
+        // init already bound+listens on the handed-down socket — use as-is.
+    }
+    if (server <= 0) {
+        server = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+        if (server < 0) return 1;
+        ::unlink(socket_path.c_str());
 
-    sockaddr_un addr{};
-    addr.sun_family = AF_UNIX;
-    if (socket_path.size() >= sizeof(addr.sun_path)) return 1;
-    std::strncpy(addr.sun_path, socket_path.c_str(), sizeof(addr.sun_path) - 1);
-    if (::bind(server, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0) return 1;
-    ::chmod(socket_path.c_str(), 0660);
-    if (::listen(server, 16) != 0) return 1;
+        sockaddr_un addr{};
+        addr.sun_family = AF_UNIX;
+        if (socket_path.size() >= sizeof(addr.sun_path)) return 1;
+        std::strncpy(addr.sun_path, socket_path.c_str(), sizeof(addr.sun_path) - 1);
+        if (::bind(server, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0) return 1;
+        ::chmod(socket_path.c_str(), 0660);
+        if (::listen(server, 16) != 0) return 1;
+    }
 
     for (;;) {
         const int client = ::accept4(server, nullptr, nullptr, SOCK_CLOEXEC);
