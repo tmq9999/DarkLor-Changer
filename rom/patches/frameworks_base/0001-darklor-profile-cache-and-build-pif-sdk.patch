@@ -91,7 +91,7 @@ index 0000000..d16ef55
 + * Package-private DarkLor profile cache. This class is deliberately not a binder service and is
 + * never registered with ServiceManager.
 + */
-+final class DarkLorProfileCache {
++public final class DarkLorProfileCache {
 +    private static final String PROFILE_PATH = "/cache/darklor/profile.kv";
 +    private static final String PIF_PATH = "/cache/darklor/pif.json";
 +    private static final String GMS_UNSTABLE = "com.google.android.gms.unstable";
@@ -103,7 +103,7 @@ index 0000000..d16ef55
 +
 +    private DarkLorProfileCache() {}
 +
-+    static void configureProcess(String processName) {
++    public static void configureProcess(String processName) {
 +        synchronized (LOCK) {
 +            sProcessName = processName == null ? "" : processName;
 +            // PIF is scoped strictly to com.google.android.gms.unstable. Other processes retain the
@@ -114,7 +114,7 @@ index 0000000..d16ef55
 +        }
 +    }
 +
-+    static String buildString(String property, String fallback) {
++    public static String buildString(String property, String fallback) {
 +        final String key = "PROP_" + property.replace('.', '_').toUpperCase();
 +        final String profileKey = profileKeyForProperty(property);
 +        String value = profile(profileKey);
@@ -122,7 +122,7 @@ index 0000000..d16ef55
 +        return TextUtils.isEmpty(value) ? fallback : value;
 +    }
 +
-+    static int buildSdkInt(int fallback) {
++    public static int buildSdkInt(int fallback) {
 +        int configured = parseInt(profile("BUILD_SDK"), fallback);
 +        final String mode = profile("BUILD_SDK_SPOOF_MODE");
 +        if ("upward_safe".equals(mode)) {
@@ -133,16 +133,16 @@ index 0000000..d16ef55
 +        return Math.min(33, configured);
 +    }
 +
-+    static boolean isAppUid() {
++    public static boolean isAppUid() {
 +        return Process.myUid() >= Process.FIRST_APPLICATION_UID;
 +    }
 +
-+    static boolean hideSettingValue(String name) {
++    public static boolean hideSettingValue(String name) {
 +        return isAppUid() && ("adb_enabled".equals(name) || "adb_wifi_enabled".equals(name) ||
 +                "development_settings_enabled".equals(name) || "mock_location".equals(name));
 +    }
 +
-+    static String androidId(String packageName, String fallback) {
++    public static String androidId(String packageName, String fallback) {
 +        final String mode = profile("IDENTIFIERS_ANDROID_ID_MODE");
 +        if ("global_fixed".equals(mode)) {
 +            final String fixed = profile("IDENTIFIERS_ANDROID_ID_FIXED");
@@ -154,42 +154,42 @@ index 0000000..d16ef55
 +        return fallback;
 +    }
 +
-+    static boolean isHiddenPackage(String packageName) {
++    public static boolean isHiddenPackage(String packageName) {
 +        if (TextUtils.isEmpty(packageName)) return false;
 +        return packageName.startsWith("org.lineageos.") ||
 +                "com.android.adbkeyboard".equals(packageName) ||
 +                "com.darklor.audit".equals(packageName);
 +    }
 +
-+    static String wifiSsid(String fallback) { return profileOr("NETWORK_WIFI_SSID", fallback); }
-+    static String wifiBssid(String fallback) { return profileOr("NETWORK_WIFI_BSSID", fallback); }
-+    static String wifiMac(String fallback) { return profileOr("NETWORK_WIFI_MAC", fallback); }
-+    static String bluetoothName(String fallback) { return profileOr("NETWORK_BLUETOOTH_NAME", fallback); }
-+    static String bluetoothMac(String fallback) { return profileOr("NETWORK_BLUETOOTH_MAC", fallback); }
++    public static String wifiSsid(String fallback) { return profileOr("NETWORK_WIFI_SSID", fallback); }
++    public static String wifiBssid(String fallback) { return profileOr("NETWORK_WIFI_BSSID", fallback); }
++    public static String wifiMac(String fallback) { return profileOr("NETWORK_WIFI_MAC", fallback); }
++    public static String bluetoothName(String fallback) { return profileOr("NETWORK_BLUETOOTH_NAME", fallback); }
++    public static String bluetoothMac(String fallback) { return profileOr("NETWORK_BLUETOOTH_MAC", fallback); }
 +
-+    static double locationLatitude(double fallback) {
++    public static double locationLatitude(double fallback) {
 +        return parseDouble(profile("LOCATION_LATITUDE"), fallback);
 +    }
 +
-+    static double locationLongitude(double fallback) {
++    public static double locationLongitude(double fallback) {
 +        return parseDouble(profile("LOCATION_LONGITUDE"), fallback);
 +    }
 +
-+    static float locationAccuracy(float fallback) {
++    public static float locationAccuracy(float fallback) {
 +        return (float) parseDouble(profile("LOCATION_ACCURACY_M"), fallback);
 +    }
 +
-+    static int gnssSatelliteCount() {
++    public static int gnssSatelliteCount() {
 +        return Math.max(8, Math.min(14, parseInt(profile("LOCATION_GNSS_SV_COUNT"), 11)));
 +    }
 +
-+    static double gaussianMicroDrift(double base, long serial) {
++    public static double gaussianMicroDrift(double base, long serial) {
 +        // Gaussian micro-drift keeps repeated reads correlated without exposing a constant point.
 +        final Random random = new Random(profile("META_PROFILE_ID", "").hashCode() + serial);
 +        return base + random.nextGaussian() * 0.00001;
 +    }
 +
-+    static String sensorVendor(String sensorName, String fallback) {
++    public static String sensorVendor(String sensorName, String fallback) {
 +        final String mapped = profile("HARDWARE_SENSOR_VENDOR_MAP");
 +        if (!TextUtils.isEmpty(mapped) && !TextUtils.isEmpty(sensorName)) {
 +            final String prefix = sensorName + ":";
@@ -200,27 +200,27 @@ index 0000000..d16ef55
 +        return fallback;
 +    }
 +
-+    static int batteryLevel(int fallback) {
++    public static int batteryLevel(int fallback) {
 +        return parseInt(profile("BATTERY_LEVEL_START"), fallback);
 +    }
 +
-+    static int batteryTemperature(int fallback) {
++    public static int batteryTemperature(int fallback) {
 +        return parseInt(profile("BATTERY_TEMP_DECIDEGC"), fallback);
 +    }
 +
-+    static int batteryVoltageMv(int fallback) {
++    public static int batteryVoltageMv(int fallback) {
 +        return parseInt(profile("BATTERY_VOLTAGE_MV"), fallback);
 +    }
 +
-+    static boolean batteryHideCharging() {
++    public static boolean batteryHideCharging() {
 +        return "1".equals(profile("BATTERY_HIDE_USB_CHARGING"));
 +    }
 +
-+    static String telephony(String key, String fallback) {
++    public static String telephony(String key, String fallback) {
 +        return profileOr("TELEPHONY_" + key.toUpperCase(), fallback);
 +    }
 +
-+    static String profile(String key) {
++    public static String profile(String key) {
 +        synchronized (LOCK) {
 +            if (sProfile == null) loadProfile();
 +            String value = sProfile.get(key);
