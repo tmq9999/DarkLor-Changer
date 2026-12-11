@@ -1,0 +1,99 @@
+using System.Security.Cryptography;
+using System.Text;
+using DarkLor.Core.Models;
+using DarkLor.Core.Profiles;
+using Xunit;
+
+namespace DarkLor.Tests;
+
+public class ProfileCoherenceTests
+{
+    [Fact]
+    public void Generate_ProducesLuhnValidImei_MatchingBrandTac_AndCoherentSimCarrier()
+    {
+        var generator = new ProfileCoherenceGenerator();
+        var profile = generator.Generate(new ProfileFilter { Brand = "Xiaomi", Model = "24129PN74G", CountryIso = "ca" }, new Random(123));
+        Assert.True(LuhnValid(profile.Telephony.Imei0));
+        Assert.StartsWith(profile.Telephony.SimOperatorNumeric, profile.Telephony.Imsi);
+        Assert.Contains(profile.Telephony.SimOperatorNumeric, profile.Telephony.Iccid);
+        Assert.StartsWith("+1", profile.Telephony.PhoneNumber);
+        Assert.False(string.IsNullOrWhiteSpace(profile.Hardware.GlVendor));
+        Assert.False(string.IsNullOrWhiteSpace(profile.Hardware.GlRenderer));
+        Assert.False(string.IsNullOrWhiteSpace(profile.Hardware.VkDeviceName));
+        Assert.True(IsUnicast(profile.Network.WifiMac));
+        Assert.True(IsUnicast(profile.Network.BtMac));
+    }
+
+    [Fact]
+    public void Generate_SelectsCorrectSdkSpoofMode_ForA12_A13_A15_AndHonorsPinA13Override()
+    {
+        var generator = new ProfileCoherenceGenerator();
+        var a12 = generator.Generate(new ProfileFilter { Os = "12" }, new Random(1));
+        var a13 = generator.Generate(new ProfileFilter { Os = "13" }, new Random(2));
+        var a15 = generator.Generate(new ProfileFilter { Os = "15" }, new Random(3));
+        var pin = generator.Generate(new ProfileFilter { Os = "15", SdkSpoofMode = SdkSpoofMode.PinA13 }, new Random(4));
+        Assert.Equal(SdkSpoofMode.DownwardFull, a12.Build.SdkSpoofMode);
+        Assert.Equal(SdkSpoofMode.StrictMatch, a13.Build.SdkSpoofMode);
+        Assert.Equal(SdkSpoofMode.UpwardSafe, a15.Build.SdkSpoofMode);
+        Assert.Equal(SdkSpoofMode.PinA13, pin.Build.SdkSpoofMode);
+        Assert.Equal("13", pin.Build.Release);
+        Assert.Equal(33, pin.Build.Sdk);
+    }
+
+    [Fact]
+    public void Validate_RejectsInvalidImei_FingerprintMismatch_AndNewlineInjection()
+    {
+        var generator = new ProfileCoherenceGenerator();
+        var profile = generator.Generate(new ProfileFilter { Brand = "Xiaomi", Model = "24129PN74G" }, new Random(5));
+        var bad = profile with
+        {
+            Telephony = profile.Telephony with { Imei0 = "123456789012345" },
+            Build = profile.Build with { Fingerprint = "Google/panther/panther:14/UP1A/1:user/release-keys" },
+            Location = profile.Location with { Latitude = 95 },
+            Network = profile.Network with { WifiMac = "zz:zz:zz:zz:zz:zz", WifiSsid = "bad\nssid" },
+        };
+        var result = ProfileValidator.Validate(bad);
+        Assert.False(result.IsValid);
+        Assert.Contains(result.Errors, e => e.Contains("imei"));
+        Assert.Contains(result.Errors, e => e.Contains("fingerprint"));
+        Assert.Contains(result.Errors, e => e.Contains("latitude"));
+        Assert.Contains(result.Errors, e => e.Contains("mac"));
+        Assert.Contains(result.Errors, e => e.Contains("newline"));
+    }
+
+    [Fact]
+    public void KvEncoder_MatchesCanonicalSortedSha256Format()
+    {
+        var generator = new ProfileCoherenceGenerator();
+        var profile = generator.Generate(new ProfileFilter { Brand = "Xiaomi", Model = "24129PN74G" }, new Random(6));
+        var encoded = ProfileKvEncoder.Encode(profile);
+        Assert.True(Encoding.UTF8.GetByteCount(encoded) <= 65536);
+        var lines = encoded.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal("SHA256", lines[^1].Split('=', 2)[0]);
+        var body = string.Join('\n', lines[..^1]) + "\n";
+        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(body))).ToLowerInvariant();
+        Assert.EndsWith("SHA256=" + hash + "\n", encoded);
+        var keys = lines[..^1].Select(l => l.Split('=', 2)[0]).ToArray();
+        Assert.Equal(keys.OrderBy(x => x, StringComparer.Ordinal).ToArray(), keys);
+    }
+
+    private static bool LuhnValid(string digits)
+    {
+        int sum = 0;
+        bool dbl = false;
+        for (int i = digits.Length - 1; i >= 0; i--)
+        {
+            int n = digits[i] - '0';
+            if (dbl) { n *= 2; if (n > 9) n -= 9; }
+            sum += n;
+            dbl = !dbl;
+        }
+        return sum % 10 == 0;
+    }
+
+    private static bool IsUnicast(string mac)
+    {
+        var first = Convert.ToInt32(mac.Split(':')[0], 16);
+        return (first & 1) == 0;
+    }
+}
