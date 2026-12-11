@@ -13,5 +13,6 @@
     <ProjectReference Include="..\DarkLor.Core\DarkLor.Core.csproj" />
     <ProjectReference Include="..\DarkLor.Api\DarkLor.Api.csproj" />
     <ProjectReference Include="..\DarkLor.Scrcpy\DarkLor.Scrcpy.csproj" />
+    <ProjectReference Include="..\DarkLor.UI\DarkLor.UI.csproj" />
   </ItemGroup>
 </Project>
