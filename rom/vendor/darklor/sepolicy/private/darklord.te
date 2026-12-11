@@ -6,7 +6,7 @@ type_transition darklord socket_device:sock_file darklord_socket "darklord";
 allow darklord darklor_auth_file:file r_file_perms;
 allow darklord darklor_data_file:file create_file_perms;
 allow darklord darklor_data_file:dir rw_dir_perms;
-allow darklord darklord_ctl_device:chr_file rw_file_perms;
+allow darklord darklor_ctl_device:chr_file rw_file_perms;
 allow darklord darklord_socket:sock_file create_file_perms;
 allow darklord self:unix_stream_socket { create_socket_perms listen accept read write getattr getopt setopt shutdown };
 allow darklord self:tcp_socket create_stream_socket_perms;
