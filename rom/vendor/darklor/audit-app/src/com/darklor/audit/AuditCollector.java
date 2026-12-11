@@ -22,7 +22,7 @@ import org.json.JSONObject;
 import java.util.UUID;
 
 public final class AuditCollector {
-    private static final UUID WIDEVINE = new UUID(0xedef8ba979d64aceaL, 0xc098cd91a0de272fL);
+    private static final UUID WIDEVINE = new UUID(0xedef8ba979d64aceL, 0xa3c827dcd51d21edL);
     private AuditCollector() {}
     static { System.loadLibrary("darklor_audit_probe"); }
     private static native String nativeProbeJson();

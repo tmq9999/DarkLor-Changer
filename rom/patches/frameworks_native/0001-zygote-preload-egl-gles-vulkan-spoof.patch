@@ -154,7 +154,7 @@ index 0000000..7691ee6
 +    }
 +}
 +
-+const GLubyte* darklor_gl_string(GLenum name, const GLubyte* fallback) {
++extern "C" const GLubyte* darklor_gl_string(GLenum name, const GLubyte* fallback) {
 +    if (!g_darklor_gpu.loaded) return fallback;
 +    if (name == GL_VENDOR) return OverrideString(g_darklor_gpu.gl_vendor, fallback);
 +    if (name == GL_RENDERER) return OverrideString(g_darklor_gpu.gl_renderer, fallback);
@@ -173,7 +173,7 @@ index 0000000..1ab9a35
 +#include <GLES/gl.h>
 +
 +extern "C" void darklor_zygote_preload_gpu_globals(void);
-+const GLubyte* darklor_gl_string(GLenum name, const GLubyte* fallback);
++extern "C" const GLubyte* darklor_gl_string(GLenum name, const GLubyte* fallback);
 +
 +#endif
 diff --git a/vulkan/libvulkan/Android.bp b/vulkan/libvulkan/Android.bp
@@ -295,7 +295,7 @@ index 0000000..887572b
 +    mprotect(reinterpret_cast<void*>(begin), end - begin, PROT_READ);
 +}
 +
-+void darklor_vulkan_override_props(VkPhysicalDeviceProperties* properties) {
++extern "C" void darklor_vulkan_override_props(VkPhysicalDeviceProperties* properties) {
 +    if (!properties || !g_darklor_vulkan.loaded) return;
 +    if (g_darklor_vulkan.vendor_id) properties->vendorID = g_darklor_vulkan.vendor_id;
 +    if (g_darklor_vulkan.device_id) properties->deviceID = g_darklor_vulkan.device_id;
@@ -317,6 +317,6 @@ index 0000000..1cbd8a1
 +#include <vulkan/vulkan.h>
 +
 +extern "C" void darklor_zygote_preload_gpu_globals(void);
-+void darklor_vulkan_override_props(VkPhysicalDeviceProperties* properties);
++extern "C" void darklor_vulkan_override_props(VkPhysicalDeviceProperties* properties);
 +
 +#endif
