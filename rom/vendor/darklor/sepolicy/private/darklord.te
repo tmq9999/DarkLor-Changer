@@ -1,9 +1,9 @@
 type darklord, domain;
 typeattribute darklord coredomain;
-typeattribute darklord dac_override_allowed;
 init_daemon_domain(darklord)
 
 type_transition darklord socket_device:sock_file darklord_socket "darklord";
+allow darklord socket_device:dir rw_dir_perms;
 
 allow darklord darklor_auth_file:file r_file_perms;
 allow darklord darklor_data_file:file create_file_perms;
@@ -20,5 +20,3 @@ allow darklord port:udp_socket name_bind;
 allow darklord netd:unix_stream_socket connectto;
 allow darklord proc_net:file read;
 
-# daemon needs DAC override+search for /data wipe ops and /cache access as root
-allow darklord self:capability { dac_override dac_read_search };
