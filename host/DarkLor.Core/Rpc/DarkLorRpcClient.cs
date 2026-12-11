@@ -53,6 +53,12 @@ public sealed class DarkLorRpcClient : IAsyncDisposable
         await ConnectAndAuthenticateAsync(CurrentSecret ?? throw new InvalidOperationException("secret unavailable"), ct);
     }
 
+    public async Task ClearProxyAsync(CancellationToken ct)
+    {
+        EnsureAuth();
+        await SendAsync("CLEAR_PROXY", new { }, null, ct);
+    }
+
     public async Task BackupStreamAsync(BackupRequest request, Stream dest, CancellationToken ct)
     {
         EnsureAuth();
