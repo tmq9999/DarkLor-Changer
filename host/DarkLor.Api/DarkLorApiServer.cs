@@ -1,4 +1,10 @@
+using System.Diagnostics;
 using DarkLor.Api.Models;
+using DarkLor.Core.Catalog;
+using DarkLor.Core.Devices;
+using DarkLor.Core.Models;
+using DarkLor.Core.Profiles;
+using DarkLor.Core.Rpc;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 
@@ -7,32 +13,254 @@ namespace DarkLor.Api;
 public sealed class DarkLorApiServer : IAsyncDisposable
 {
     private readonly int _port;
+    private readonly DeviceBackend? _backend;
+    private readonly ProfileCoherenceGenerator _generator;
+    private readonly CatalogRepository _catalog;
     private WebApplication? _app;
     public Uri BaseAddress { get; private set; } = new("http://127.0.0.1:0");
     public string? LastWipeMode { get; private set; }
     public string? LastSdkMode { get; private set; }
 
-    public DarkLorApiServer(int port) => _port = port;
+    public DarkLorApiServer(int port, DeviceBackend? backend = null, CatalogRepository? catalog = null)
+    {
+        _port = port;
+        _backend = backend;
+        _catalog = catalog ?? new CatalogRepository();
+        _generator = new ProfileCoherenceGenerator(_catalog);
+    }
+
+    private static string Serial(HttpRequest req) => req.Query["serial"].ToString();
+
+    private static ApiResultDto Ok(string name, string msg, Stopwatch sw) => new(name, true, msg, sw.ElapsedMilliseconds);
+    private static ApiResultDto Fail(string name, string msg, Stopwatch sw) => new(name, false, msg, sw.ElapsedMilliseconds);
 
     public async Task StartAsync()
     {
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseUrls($"http://127.0.0.1:{_port}");
         _app = builder.Build();
-        _app.MapGet("/test", () => new ApiResultDto("TEST", true, "OK", 1));
-        _app.MapGet("/change", (HttpContext ctx) =>
-        {
-            var serial = ctx.Request.Query["serial"].ToString();
-            if (string.IsNullOrWhiteSpace(serial)) return new ApiResultDto("CHANGE", false, "MISSING_SERIAL", 1);
-            LastWipeMode = ctx.Request.Query["factory_reset"].ToString() == "true" ? "factory_reset" : "standard";
-            LastSdkMode = ctx.Request.Query["sdk_mode"].ToString() == "pin_a13" ? "PinA13" : "StrictMatch";
-            return new ApiResultDto("CHANGE", true, "OK", 1);
-        });
-        _app.MapGet("/setsocks", (HttpContext ctx) => string.IsNullOrWhiteSpace(ctx.Request.Query["serial"].ToString()) ? new ApiResultDto("SETSOCKS", false, "MISSING_SERIAL", 1) : new ApiResultDto("SETSOCKS", true, "OK", 1));
-        _app.MapGet("/clearsocks", (HttpContext ctx) => string.IsNullOrWhiteSpace(ctx.Request.Query["serial"].ToString()) ? new ApiResultDto("CLEARSOCKS", false, "MISSING_SERIAL", 1) : new ApiResultDto("CLEARSOCKS", true, "OK", 1));
-        _app.MapGet("/audit", (HttpContext ctx) => string.IsNullOrWhiteSpace(ctx.Request.Query["serial"].ToString()) ? new ApiResultDto("AUDIT", false, "MISSING_SERIAL", 1) : new ApiResultDto("AUDIT", true, "OK", 1));
+        MapRoutes(_app);
         await _app.StartAsync();
         BaseAddress = new Uri(_app.Urls.First());
+    }
+
+    private void MapRoutes(WebApplication app)
+    {
+        app.MapGet("/test", () => new ApiResultDto("TEST", true, "OK", 1));
+        app.MapGet("/status", StatusEndpoint);
+        app.MapGet("/change", ChangeEndpoint);
+        app.MapGet("/changesimonly", ChangeSimOnlyEndpoint);
+        app.MapGet("/changelocationonly", ChangeLocationOnlyEndpoint);
+        app.MapGet("/setproxy", SetProxyEndpoint);
+        app.MapGet("/clearproxy", (HttpRequest req) => WriteOp(req, "CLEARPROXY", (client, ct) => client.ClearProxyAsync(ct)));
+        app.MapGet("/setsocks", SetSocksEndpoint);
+        app.MapGet("/clearsocks", (HttpRequest req) => WriteOp(req, "CLEARSOCKS", (client, ct) => client.ClearProxyAsync(ct)));
+        app.MapGet("/audit", (HttpRequest req) => WriteOp(req, "AUDIT", async (client, ct) =>
+        {
+            var audit = await client.RunSelfAuditAsync(ct);
+            if (audit == null) throw new InvalidOperationException("no audit result");
+        }));
+        app.MapGet("/setpif", (HttpRequest req) => WriteOp(req, "SETPIF", (client, ct) =>
+            client.SetPifAsync(req.Query["json"].ToString(), ct)));
+        app.MapGet("/setkeybox", (HttpRequest req) => WriteOp(req, "SETKEYBOX", async (client, ct) =>
+        {
+            var path = req.Query["file"].ToString();
+            if (!File.Exists(path)) throw new InvalidOperationException("KEYBOX_FILE_NOT_FOUND");
+            await using var fs = File.OpenRead(path);
+            await client.SetKeyboxAsync(fs, ct);
+        }));
+        app.MapGet("/setbattery", (HttpRequest req) => WriteOp(req, "SETBATTERY", async (client, ct) =>
+        {
+            var q = req.Query;
+            var b = new BatteryInfo
+            {
+                SpoofEnabled = true,
+                LevelStart = ParseInt(q["level"], 65),
+                DrainPctPerHour = ParseInt(q["drain"], 4),
+                TempDecidegc = ParseInt(q["temp"], 300),
+                VoltageMv = ParseInt(q["voltage"], 4050),
+                HideUsbCharging = q["hide_usb"] == "1" || q["hide_usb"] == "true",
+            };
+            await client.SetBatteryAsync(b, ct);
+        }));
+        app.MapGet("/wipe", (HttpRequest req) => WriteOp(req, "WIPE", async (client, ct) =>
+        {
+            var spec = new WipeSpec
+            {
+                Mode = req.Query["mode"] == "factory_reset" ? "factory_reset" : "standard",
+                WipePackages = SplitCsv(req.Query["packages"]),
+                UninstallPackages = SplitCsv(req.Query["uninstall"]),
+            };
+            await client.WipeCleanAsync(spec, ct);
+        }));
+        app.MapGet("/getcarrier", GetCarrierEndpoint);
+    }
+
+    private async Task StatusEndpoint(HttpRequest req, HttpResponse res)
+    {
+        var sw = Stopwatch.StartNew();
+        if (string.IsNullOrWhiteSpace(Serial(req))) { await res.WriteAsJsonAsync(Fail("STATUS", "MISSING_SERIAL", sw)); return; }
+        if (_backend == null) { await res.WriteAsJsonAsync(Fail("STATUS", "DEVICE_BACKEND_UNAVAILABLE", sw)); return; }
+        var status = await _backend.StatusAsync(Serial(req), req.HttpContext.RequestAborted);
+        if (req.Query["raw"] == "true")
+            await res.WriteAsJsonAsync(status);
+        else
+            await res.WriteAsJsonAsync(Ok("STATUS", string.Join(",", status.Select(p => $"{p.Key}={p.Value}")), sw));
+    }
+
+    private Task<ApiResultDto> ChangeEndpoint(HttpRequest req)
+    {
+        var sw = Stopwatch.StartNew();
+        var serial = Serial(req);
+        if (string.IsNullOrWhiteSpace(serial)) return Task.FromResult(Fail("CHANGE", "MISSING_SERIAL", sw));
+        LastWipeMode = req.Query["factory_reset"] == "true" ? "factory_reset" : "standard";
+        LastSdkMode = req.Query["sdk_mode"] == "pin_a13" ? "PinA13" : "StrictMatch";
+        if (_backend == null) return Task.FromResult(Fail("CHANGE", "DEVICE_BACKEND_UNAVAILABLE", sw));
+
+        var filter = new ProfileFilter
+        {
+            Brand = NullIfEmpty(req.Query["filter_brand"]),
+            Model = NullIfEmpty(req.Query["filter_model"]),
+            Os = NullIfEmpty(req.Query["filter_os"]),
+            CountryIso = FirstNonEmpty(req.Query["filter_country"], "us")!,
+            CarrierFilter = ParseCarrierFilter(req.Query["filter_carrier"]),
+            CustomCarrier = NullIfEmpty(req.Query["custom_carrier"]),
+            Lat = ParseDouble(req.Query["lat"]),
+            Lon = ParseDouble(req.Query["long"]),
+        };
+        var profile = _generator.Generate(filter);
+        var wipe = new WipeSpec { Mode = LastWipeMode };
+        return ChangeAsync(serial, profile, wipe, sw, req.HttpContext.RequestAborted);
+    }
+
+    private Task<ApiResultDto> ChangeSimOnlyEndpoint(HttpRequest req) => WriteOp(req, "CHANGESIMONLY", async (client, ct) =>
+    {
+        var profile = _generator.Generate(new ProfileFilter
+        {
+            CountryIso = FirstNonEmpty(req.Query["filter_country"], "us")!,
+            CarrierFilter = ParseCarrierFilter(req.Query["filter_carrier"]),
+            CustomCarrier = NullIfEmpty(req.Query["custom_carrier"]),
+        });
+        await client.HotUpdateSimAsync(profile.Telephony, ct);
+        if (req.Query["wipe"] == "true")
+            await client.WipeCleanAsync(new WipeSpec(), ct);
+    });
+
+    private Task<ApiResultDto> ChangeLocationOnlyEndpoint(HttpRequest req) => WriteOp(req, "CHANGELOCATIONONLY", async (client, ct) =>
+    {
+        var loc = new LocationInfo
+        {
+            Enabled = true,
+            Latitude = ParseDouble(req.Query["lat"]) ?? 0,
+            Longitude = ParseDouble(req.Query["long"]) ?? 0,
+            AccuracyM = 5,
+            GnssSatellites = 10,
+            Timezone = "",
+        };
+        await client.HotUpdateLocationAsync(loc, ct);
+        if (req.Query["wipe"] == "true")
+            await client.WipeCleanAsync(new WipeSpec(), ct);
+    });
+
+    private Task<ApiResultDto> SetProxyEndpoint(HttpRequest req)
+    {
+        var spec = ParseProxy(req.Query["proxy"], "http");
+        if (spec == null) return Task.FromResult(Fail("SETPROXY", "BAD_PROXY", Stopwatch.StartNew()));
+        return WriteOp(req, "SETPROXY", (client, ct) => client.SetProxyAsync(spec, ct));
+    }
+
+    private Task<ApiResultDto> SetSocksEndpoint(HttpRequest req)
+    {
+        var spec = ParseProxy(FirstNonEmpty(req.Query["socks"], req.Query["proxy"]), "socks5");
+        if (spec == null) return Task.FromResult(Fail("SETSOCKS", "BAD_SOCKS", Stopwatch.StartNew()));
+        return WriteOp(req, "SETSOCKS", (client, ct) => client.SetProxyAsync(spec, ct));
+    }
+
+    private IResult GetCarrierEndpoint(HttpRequest req)
+    {
+        var country = req.Query["country"].ToString();
+        var rows = _catalog.Carriers
+            .Where(c => string.IsNullOrEmpty(country) || country == "all" || c.CountryIso.Equals(country, StringComparison.OrdinalIgnoreCase))
+            .Select(c => new
+            {
+                c.CountryName,
+                c.CountryIso,
+                CarrierName = c.CarrierName,
+                c.Mcc,
+                c.Mnc,
+                filter_carrier = $"{c.CarrierName}-{c.Mnc}",
+            })
+            .ToList();
+        return Results.Json(rows);
+    }
+
+    private async Task<ApiResultDto> ChangeAsync(string serial, ProfileV1 profile, WipeSpec wipe, Stopwatch sw, CancellationToken ct)
+    {
+        try
+        {
+            var result = await _backend!.WriteAsync(serial, "change", async (client, ct2) =>
+                await client.ApplyAndRebootAsync(profile, wipe, ProxyAction.Keep, null, TimeSpan.FromMinutes(3), ct2), ct);
+            return result.Accepted ? Ok("CHANGE", "OK", sw) : Fail("CHANGE", result.ErrorCode ?? "ERROR", sw);
+        }
+        catch (Exception ex)
+        {
+            return Fail("CHANGE", ex.Message, sw);
+        }
+    }
+
+    private async Task<ApiResultDto> WriteOp(HttpRequest req, string name, Func<DarkLorRpcClient, CancellationToken, Task> work)
+    {
+        var sw = Stopwatch.StartNew();
+        var serial = Serial(req);
+        if (string.IsNullOrWhiteSpace(serial)) return Fail(name, "MISSING_SERIAL", sw);
+        if (_backend == null) return Fail(name, "DEVICE_BACKEND_UNAVAILABLE", sw);
+        try
+        {
+            var result = await _backend.WriteAsync(serial, name, work, req.HttpContext.RequestAborted);
+            return result.Accepted ? Ok(name, "OK", sw) : Fail(name, result.ErrorCode ?? "ERROR", sw);
+        }
+        catch (Exception ex)
+        {
+            return Fail(name, ex.Message, sw);
+        }
+    }
+
+    private static string? NullIfEmpty(string? s) => string.IsNullOrWhiteSpace(s) ? null : s;
+    private static string? FirstNonEmpty(params string?[] values) => values.FirstOrDefault(v => !string.IsNullOrWhiteSpace(v));
+    private static double? ParseDouble(string? s) => double.TryParse(s, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var d) ? d : null;
+    private static int ParseInt(string? s, int fallback) => int.TryParse(s, out var i) ? i : fallback;
+    private static IReadOnlyList<string> SplitCsv(string? s) => string.IsNullOrWhiteSpace(s) ? [] : s.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+    // MiChanger filter_carrier format: "CarrierName-MNC" (e.g. "Viettel-04")
+    private static string? ParseCarrierFilter(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        var dash = raw.LastIndexOf('-');
+        return dash > 0 ? raw[..dash] : raw;
+    }
+
+    private static ProxySpec? ParseProxy(string? raw, string defaultScheme)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        raw = raw.Trim();
+        string scheme = defaultScheme;
+        if (raw.Contains("://"))
+        {
+            var idx = raw.IndexOf("://", StringComparison.Ordinal);
+            scheme = raw[..idx].ToLowerInvariant();
+            raw = raw[(idx + 3)..];
+        }
+        var parts = raw.Split(':');
+        if (parts.Length < 2 || !int.TryParse(parts[1], out var port)) return null;
+        return new ProxySpec
+        {
+            Scheme = scheme == "socks" ? "socks5" : scheme,
+            Host = parts[0],
+            Port = port,
+            User = parts.Length > 2 ? parts[2] : null,
+            Pass = parts.Length > 3 ? parts[3] : null,
+            FailClosed = true,
+        };
     }
 
     public async ValueTask DisposeAsync()

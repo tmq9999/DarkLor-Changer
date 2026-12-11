@@ -18,6 +18,8 @@ public sealed class MockDarkLordServer : IAsyncDisposable
     public byte[]? RestoreEchoBytes { get; set; }
     public int AuthVerifyCount { get; private set; }
     public Exception? LastError { get; private set; }
+    public string? LastCommand { get; private set; }
+    public string? LastProfileKv { get; private set; }
 
     public MockDarkLordServer(string secretHex) => _secretHex = secretHex;
 
@@ -63,6 +65,10 @@ public sealed class MockDarkLordServer : IAsyncDisposable
             var (header, body) = await RpcFraming.ReadRequestAsync(stream, ct);
             var cmd = header.RootElement.GetProperty("cmd").GetString();
             var id = header.RootElement.GetProperty("id").GetString();
+            if (cmd != "AUTH_CHALLENGE" && cmd != "AUTH_VERIFY") LastCommand = cmd;
+            if (cmd is "SET_PROFILE" or "APPLY_AND_REBOOT" && header.RootElement.TryGetProperty("payload", out var p)
+                && p.TryGetProperty("profile_kv", out var kv))
+                LastProfileKv = kv.GetString();
             if (cmd == "AUTH_CHALLENGE")
             {
                 nonce = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
@@ -91,6 +97,14 @@ public sealed class MockDarkLordServer : IAsyncDisposable
             {
                 await RpcFraming.WriteAsync(stream, new { id, ok = true, data = new { rebooting = true } }, null, ct);
                 if (CloseOnApplyAndReboot) return;
+            }
+            else if (cmd == "STATUS")
+            {
+                await RpcFraming.WriteAsync(stream, new { id, ok = true, data = new { daemon = "darklord", version = "1", authenticated = "true", profile_loaded = "false" } }, null, ct);
+            }
+            else if (cmd == "RUN_SELF_AUDIT")
+            {
+                await RpcFraming.WriteAsync(stream, new { id, ok = true, data = new { audit = "pending" } }, null, ct);
             }
             else if (cmd == "BACKUP_STREAM")
             {

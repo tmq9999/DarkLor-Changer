@@ -39,13 +39,15 @@ public class DarkLorApiTests
         using var http = new HttpClient { BaseAddress = server.BaseAddress };
         var dto = await http.GetFromJsonAsync<ApiResultDto>("/change?serial=ABC&factory_reset=true&sdk_mode=pin_a13");
         Assert.NotNull(dto);
-        Assert.True(dto!.Success);
+        // No backend wired: endpoint still parses flags, then reports unavailable.
         Assert.Equal("factory_reset", server.LastWipeMode);
         Assert.Equal("PinA13", server.LastSdkMode);
+        Assert.False(dto!.Success);
+        Assert.Equal("DEVICE_BACKEND_UNAVAILABLE", dto.Message);
     }
 
     [Fact]
-    public async Task SetSocks_ClearSocks_Audit_AndSetKeybox_EndToEnd()
+    public async Task Endpoints_WithoutBackend_ReportUnavailable_NotCanned()
     {
         await using var server = new DarkLorApiServer(0);
         await server.StartAsync();
@@ -53,9 +55,9 @@ public class DarkLorApiTests
         var socks = await http.GetFromJsonAsync<ApiResultDto>("/setsocks?serial=ABC&proxy=socks5://127.0.0.1:1080");
         var clear = await http.GetFromJsonAsync<ApiResultDto>("/clearsocks?serial=ABC");
         var audit = await http.GetFromJsonAsync<ApiResultDto>("/audit?serial=ABC");
-        Assert.True(socks!.Success);
-        Assert.True(clear!.Success);
-        Assert.True(audit!.Success);
+        Assert.Equal("DEVICE_BACKEND_UNAVAILABLE", socks!.Message);
+        Assert.Equal("DEVICE_BACKEND_UNAVAILABLE", clear!.Message);
+        Assert.Equal("DEVICE_BACKEND_UNAVAILABLE", audit!.Message);
         Assert.Equal("AUDIT", audit.Name);
     }
 }
