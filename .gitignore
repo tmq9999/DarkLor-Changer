@@ -28,3 +28,4 @@ __pycache__/
 # Isolated worktrees
 .worktrees/
 host/dist/
+host/appsettings.local.json
