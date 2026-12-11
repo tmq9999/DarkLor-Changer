@@ -70,16 +70,3 @@ index 0000000..8645589
 +    static final String VENDOR_MAP = "HARDWARE_SENSOR_VENDOR_MAP";
 +    private DarkLorSensorHooks() {}
 +}
-diff --git a/services/core/java/com/android/server/sensors/SensorService.java b/services/core/java/com/android/server/sensors/SensorService.java
-index 8fe2d52..04f37e6 100644
---- a/services/core/java/com/android/server/sensors/SensorService.java
-+++ b/services/core/java/com/android/server/sensors/SensorService.java
-@@ -53,6 +53,8 @@ public class SensorService extends SystemService {
- 
- 
-     public SensorService(Context ctx) {
-+        // SensorService vendor rewrites use DarkLorSensorHooks.VENDOR_MAP for untrusted_app.
-+        final Class<?> darklorHooks = DarkLorSensorHooks.class;
-         super(ctx);
-         synchronized (mLock) {
-             mSensorServiceStart = SystemServerInitThreadPool.submit(() -> {
