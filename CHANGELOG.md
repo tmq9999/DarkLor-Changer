@@ -1,0 +1,73 @@
+# Changelog
+
+All notable changes to DarkLor-Changer are documented here, newest first.
+Format loosely follows [Keep a Changelog](https://keepachangelog.com/); versions track host/ROM milestones, not marketing releases.
+
+## [Unreleased] — on-device validation (in progress)
+
+### In progress
+- Full ROM build (`mka bacon`) on the VPS — bootimage, audit app, daemon and all patchsets now compile; full signed zip + recovery pending.
+- First flash of SM-G965N (heimdall Download Mode) and end-to-end Change/Wipe/Audit validation on hardware.
+
+---
+
+## [0.2.0] — 2026-12-11 — host feature-complete, ROM compile-clean
+
+### Added (host)
+- **Live HTTP API** — all MiChanger-compat endpoints (`/test`, `/change`, `/changesimonly`, `/changelocationonly`, `/backuponly`, `/backup`, `/restore`, `/getlist`, `/setproxy`, `/clearproxy`, `/setsocks`, `/clearsocks`, `/getcarrier`, `/installapp`, `/updateintegrityfix`) plus DarkLor extensions (`/status`, `/wipe`, `/audit`, `/setkeybox`, `/setpif`, `/setbattery`) now drive the real daemon RPC wire instead of canned stubs.
+- **`DeviceBackend`** — serial → adb transport → HMAC-authenticated `DarkLorRpcClient` resolution with a per-device write mutex (`DeviceJobCoordinator`).
+- **`BackupManager` device integration** — `BACKUP_STREAM` pulled into atomic `.part → .tar.zst` archives with real `meta.json`; `RESTORE_STREAM` pushed back; legacy `mi_info.json` archives rejected.
+- **UI wiring** — every tab button now invokes live services via the `HostServices` composition root: device scan grid, Change with sdk/wipe mode, Backup/Restore, APK/XAPK install, script runner, self-audit, keybox/PIF loader, API server start/stop. Graceful read-only mode without a configured secret.
+- **Geo enrichment** — `/change?proxy=…` probes the proxy exit IP and rewrites profile location/timezone to match, so GPS doesn't contradict the network egress country.
+- **`PickCarrierByName`** carrier catalog lookup; `filter_carrier`/`custom_carrier` MiChanger formats parsed.
+- Wire-harness tests: mock daemon speaks the real flat wire protocol; API + backup + UI wiring proven end-to-end in tests (44/44 green).
+
+### Changed (host)
+- **API default port 8899** per spec (was 8080).
+- `AdbProcessTransport` resolves `Assets/adb.exe` relative to the exe (published layout) with repo-walk + PATH fallback.
+- Installer success detection now requires literal `Success` in adb output — ambiguous output no longer counts as success.
+
+### Fixed (host) — final-review fix pass
+- **Wire contract alignment**: daemon `ParseStringMap` only reads flat `"key":"value"` pairs — RPC payloads rewritten flat; `profile_kv` + `profile_json` now actually sent on `SET_PROFILE`/`APPLY_AND_REBOOT`; all 14 daemon commands implemented.
+- **profile.kv encoder** rewritten to the exact key names ROM patches consume (`BUILD_*`, `HARDWARE_*`, `NETWORK_*`, `LOCATION_*`, `TELEPHONY_<UPPER>`, `BATTERY_*`, `IDENTIFIERS_*`, `META_*`) — previously emitted wrong `HW_`/`TEL_`/`LOC_`/`NET_` prefixes nothing read.
+- Backup body streaming in bounded chunks (was full-buffer RAM copy with int overflow).
+- `ApplyAndReboot` no longer swallows daemon `ERR_*` responses (only transport errors tolerated); socket forward properly torn down before the reboot wait and re-authenticated after.
+- `DeviceManager.ScanDevicesAsync` actually parses `adb devices` (returned empty list).
+- `ProfileValidator` now gates every write path.
+- Proxy probe performs real SOCKS5/HTTP-CONNECT handshakes to resolve exit IP/geo.
+- Profile generator: real per-brand TAC table, geo→lat/lon/timezone/locale table, ICCID = `89`+MCCMNC+Luhn.
+
+### Fixed (ROM)
+- **daemon compiles on bionic**: `-fexceptions` + `libbase` in Android.bp; dropped `std::filesystem` (missing from bionic libc++) for POSIX `dirname`/`access`; sign-compare fix for `std::span::size_type`.
+- **audit-app jni_libs**: `libdarklor_audit_probe` now builds with an sdk variant (`sdk_version 29`, `c++_static`, `jni_headers`) and links `libmediandk` instead of platform-only `libmediadrm`.
+- **frameworks_native patch**: `extern "C"` on `darklor_gl_string` / `darklor_vulkan_override_props` declarations + definitions — C callers in libGLESv2/libvulkan hit mangled symbols otherwise.
+- **Widevine UUID** in `AuditCollector.java` corrected to the real scheme UUID (`edef8ba9-79d6-4ace-a3c8-27dcd51d21ed`) — was a 17-digit hex literal that didn't even compile.
+- **flash script rewritten for heimdall** — SM-G965N has no fastboot mode; flash flow is Download Mode → `heimdall flash --RECOVERY/--BOOT` → recovery `adb sideload` of the signed zip, gated on `flash.locked=0` and G965N bootloader+baseband.
+
+### Security
+- `host/appsettings.local.json` (live daemon HMAC secret) gitignored; never commit secrets.
+
+---
+
+## [0.1.0] — 2026-12-10/11 — MVP implementation (spec complete)
+
+### Added (ROM, 10/10 plan tasks)
+- **Shared contracts** — `profile-v1.schema.json`, `rpc-v1.md`, device/carrier catalogs.
+- **`darklord` daemon** — profile.kv SHA-256 codec + atomic writer; HMAC-SHA256 challenge/response RPC framing with peer-credential guard; wipe engine, TPROXY manager, tar+zstd backup stream.
+- **Vendor overlay** — `init.darklor.rc`, fail-closed proxy script, strict SELinux policy (`darklord` domain, socket + data file labels, neverallow rules for app domains).
+- **Layer 1/2 patchsets** — kernel 4.9.118 `/dev/darklor_ctl` driver (RCU-protected kstate, `/proc/misc` hidden from apps), cpuinfo/cmdline/uname/boot_id/wlan-mac/battery hooks; early-init property overlay, fstab fallback, bionic per-UID SDK callback, USB-configfs serial pinning.
+- **Layer 3 patchsets** — zygote EGL/GLES/Vulkan preload spoofing, deterministic Widevine device-unique-id rotation, Keystore2 StrongBox keybox hook.
+- **Layer 4 patchsets** — framework profile cache, telephony SIM/CellInfo synthesis, location micro-drift, wifi/BT names+MACs, SSAID per-package HMAC, sensor vendor strings, package hiding.
+- **`DarkLorAudit`** — unprivileged verification app probing all 5 layers as `untrusted_app` and reporting the pass/fail matrix.
+- **VPS pipeline** — verified LineageOS 20.0 star2lte local manifest, patch apply/revert scripts, signed build pipeline, flash runbook.
+- Validation: `repo sync` + `git apply --check` for all patchsets; `mka bootimage` green; 26 pytest + 4 ctest green.
+
+### Added (host, 8/8 plan tasks)
+- .NET 10 solution: `DarkLor.Core` (models, coherent profile generator/validator/kv-encoder, RPC client, device manager/coordinator, proxy probe, backup manager, audit comparator, PIF catalog), `DarkLor.Api` (localhost HTTP API superset), `DarkLor.Scrcpy` (embedded viewer, v2+ wire, FFmpeg software decode), `DarkLor.UI` (5-tab vi-VN/en-US WinForms), `DarkLor.Tests` (xunit + mock daemon harness).
+- MiChanger device/carrier catalogs imported and expanded with GPU/SoC/sensor/locale metadata.
+
+---
+
+### Notes on versioning
+- **0.x** — pre-production: validated on-device flashing and auditing are the gates to 1.0.
+- **1.0 target** — first SM-G965N flashed, Change/Wipe ≤ 30 s, 5-layer audit green, 48-hour stability soak.
