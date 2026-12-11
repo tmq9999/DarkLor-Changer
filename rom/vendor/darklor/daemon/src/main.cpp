@@ -92,8 +92,9 @@ std::string LoadSecret(const std::string& path) {
 
 
 void DebugLog(const char* msg) {
-    const int fd = ::open("/cache/darklor/darklord.log", O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
+    const int fd = ::open("/dev/kmsg", O_WRONLY | O_CLOEXEC);
     if (fd >= 0) {
+        (void)::write(fd, "<6>darklord: ", 15);
         (void)::write(fd, msg, std::strlen(msg));
         (void)::write(fd, "\n", 1);
         ::close(fd);
@@ -126,7 +127,7 @@ int Serve(const std::string& socket_path, const std::string& secret) {
         addr.sun_family = AF_UNIX;
         if (socket_path.size() >= sizeof(addr.sun_path)) return 1;
         std::strncpy(addr.sun_path, socket_path.c_str(), sizeof(addr.sun_path) - 1);
-        if (::bind(server, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0) { DebugLog("darklord: bind failed"); return 1; }
+        if (::bind(server, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0) { char b[96]; int n = std::snprintf(b, sizeof(b), "darklord: bind failed errno=%d", errno); if (n>0) DebugLog(b); return 1; }
         ::chmod(socket_path.c_str(), 0660);
         if (::listen(server, 16) != 0) { DebugLog("darklord: listen failed"); return 1; }
     }
@@ -147,16 +148,20 @@ int Serve(const std::string& socket_path, const std::string& secret) {
             continue;
         }
         darklor::RpcSession session(secret);
+        { char b[128]; int n = std::snprintf(b, sizeof(b), "darklord: client peer uid=%u pid=%u", cred.uid, cred.pid); if (n > 0) DebugLog(b); }
         if (!session.VerifyPeerUid(cred.uid)) {
+            DebugLog("darklord: peer rejected");
             ::close(client);
             continue;
         }
+        DebugLog("darklord: peer accepted");
 
         for (;;) {
             const auto frame = ReadFrame(client);
-            if (!frame.has_value()) break;
+            if (!frame.has_value()) { DebugLog("darklord: readframe nullopt"); break; }
             const auto request = darklor::DecodeRequest(*frame);
-            if (!request.has_value()) break;
+            if (!request.has_value()) { DebugLog("darklord: decode nullopt"); break; }
+            DebugLog("darklord: dispatching");
             const auto response = darklor::EncodeResponse(session.Dispatch(*request));
             if (!WriteAll(client, response.data(), response.size())) break;
         }

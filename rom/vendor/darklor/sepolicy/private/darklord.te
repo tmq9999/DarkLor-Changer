@@ -3,6 +3,7 @@ typeattribute darklord coredomain;
 init_daemon_domain(darklord)
 
 type_transition darklord socket_device:sock_file darklord_socket "darklord";
+allow darklord darklord_socket:unix_stream_socket { create listen accept read write getattr getopt setopt shutdown bind };
 allow darklord socket_device:dir rw_dir_perms;
 
 allow darklord darklor_auth_file:file r_file_perms;
