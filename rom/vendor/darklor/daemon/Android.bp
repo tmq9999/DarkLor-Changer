@@ -4,6 +4,7 @@ cc_binary {
         "src/atomic_io.cpp",
         "src/auth_hmac.cpp",
         "src/backup_stream.cpp",
+        "src/early_init.cpp",
         "src/main.cpp",
         "src/profile_kv.cpp",
         "src/rpc_protocol.cpp",

@@ -241,8 +241,10 @@ public sealed class DarkLorRpcClient : IAsyncDisposable
     private async Task<RpcResponse> SendAsync(string cmd, Dictionary<string, string> payload, Stream? streamBody, Stream? bodyDest, CancellationToken ct)
     {
         var id = $"h{Interlocked.Increment(ref _requestSeq):x8}";
+        // stream_bytes is mandatory on the daemon wire contract — DecodeRequest
+        // rejects frames missing it. Always send it, even zero.
         object header = streamBody == null
-            ? new { id, cmd, payload }
+            ? new { id, cmd, payload, stream_bytes = 0L }
             : new { id, cmd, payload, stream_bytes = streamBody.Length };
         await RpcFraming.WriteAsync(_stream!, header, streamBody, ct);
         return await RpcFraming.ReadAsync(_stream!, bodyDest, ct);

@@ -1,6 +1,7 @@
 #include "darklor/profile_kv.h"
 #include "darklor/darklor_num.h"
 #include "darklor/rpc_protocol.h"
+#include "darklor/early_init.h"
 
 #include <cerrno>
 #include <fcntl.h>
@@ -181,6 +182,11 @@ int main(int argc, char** argv) {
         } else if (arg == "--secret-file" && i + 1 < argc) {
             secret_path = argv[++i];
         } else if (arg == "--early-init") {
+            if (darklor::PushKernelStateFromProfile("/cache/darklor/profile.kv", "/dev/darklor_ctl")) {
+                DebugLog("darklord: kernel state pushed from profile");
+            } else {
+                DebugLog("darklord: early-init kernel push skipped (no profile or ctl)");
+            }
             return 0;
         }
     }

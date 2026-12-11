@@ -24,3 +24,5 @@ allow darklord proc_net:file read;
 allow darklord self:capability { dac_override dac_read_search };
 # /cache/darklor lives under the cache partition root — daemon must traverse it
 allow darklord cache_file:dir { search read getattr };
+# daemon triggers reboot after APPLY_AND_REBOOT
+set_prop(darklord, powerctl_prop)

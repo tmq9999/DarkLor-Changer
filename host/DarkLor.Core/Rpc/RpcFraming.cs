@@ -28,9 +28,17 @@ public sealed record RpcResponse(JsonDocument Header)
 
 public static class RpcFraming
 {
+    // The daemon's flat parser treats \uXXXX escapes as a literal '?' — default
+    // System.Text.Json escaping (+, non-ASCII, HTML chars) would corrupt profile.kv
+    // values and break its SHA256 checksum. Relaxed escaping keeps them raw.
+    private static readonly JsonSerializerOptions WriteOptions = new()
+    {
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+    };
+
     public static async Task WriteAsync(Stream stream, object header, Stream? body, CancellationToken ct)
     {
-        var json = JsonSerializer.SerializeToUtf8Bytes(header);
+        var json = JsonSerializer.SerializeToUtf8Bytes(header, WriteOptions);
         var prefix = new byte[4];
         BinaryPrimitives.WriteUInt32BigEndian(prefix, (uint)json.Length);
         await stream.WriteAsync(prefix, ct);

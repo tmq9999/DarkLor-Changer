@@ -51,8 +51,11 @@ std::vector<std::string> BuildWipePlan(const WipeSpec& spec, const std::vector<s
         Add(out, seen, std::string("pm clear ") + package);
     }
 
+    const bool deep_wipe = spec.mode == "deep" || spec.mode == "factory_reset";
+    if (deep_wipe) {
+        Add(out, seen, "rm -f /data/misc/keystore/persistent.sqlite*");
+    }
     for (const char* path : {
-             "rm -f /data/misc/keystore/persistent.sqlite*",
              "rm -rf /data/system/sync",
              "rm -f /data/system/users/0/accounts_*.db",
              "rm -rf /data/system/dropbox/*",

@@ -73,6 +73,18 @@ public static class ProfileKvEncoder
             ["IDENTIFIERS_ANDROID_ID_MODE"] = profile.Identifiers.AndroidIdMode,
             ["IDENTIFIERS_ANDROID_ID_SEED"] = profile.Identifiers.AndroidIdSeed,
 
+            // Kernel-tier state — consumed by darklord --early-init and pushed into
+            // /dev/darklor_ctl. The kernel substitutes these in /proc/cmdline,
+            // /proc/cpuinfo, /proc/version, boot_id, wlan0 address, battery sysfs.
+            ["KERNEL_CPU_MODEL_NAME"] = profile.Hardware.CpuModelName,
+            ["KERNEL_SOC_ID"] = profile.Hardware.SocId,
+            ["KERNEL_RELEASE"] = profile.Hardware.KernelRelease,
+            ["KERNEL_VERSION"] = profile.Hardware.KernelVersion,
+            ["KERNEL_BOOT_ID"] = profile.Meta.BootId,
+            ["KERNEL_WLAN_MAC"] = profile.Network.WifiMac,
+            ["KERNEL_MEM_TOTAL_MB"] = "3793",
+            ["KERNEL_CMDLINE"] = BuildCmdline(profile),
+
             ["META_PROFILE_ID"] = profile.Meta.ProfileId,
             ["META_WIDEVINE_SEED"] = profile.Meta.WidevineSeed,
         };
@@ -82,4 +94,14 @@ public static class ProfileKvEncoder
         var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(body))).ToLowerInvariant();
         return body + "SHA256=" + hash + "\n";
     }
+
+    // Locked-bootloader command line presented to app UIDs: verifiedbootstate green,
+    // flash locked, no Knox/debug flags, serial/bootloader/hardware of the spoofed device.
+    private static string BuildCmdline(ProfileV1 p) =>
+        "androidboot.verifiedbootstate=green androidboot.flash.locked=1 " +
+        "androidboot.vbmeta.device_state=locked androidboot.warranty_bit=0 " +
+        "androidboot.veritymode=enforcing androidboot.serialno=" + p.Hardware.SerialNo +
+        " androidboot.bootloader=" + p.Build.Bootloader +
+        " androidboot.hardware=" + p.Build.Hardware +
+        " androidboot.hardware.sku=0 androidboot.ddr_size=6G androidboot.emmc_checksum=0";
 }
