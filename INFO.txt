@@ -1,0 +1,1 @@
+ssh -i "C:\Users\tranm\.ssh\id_ed25519" root@95.111.192.204
