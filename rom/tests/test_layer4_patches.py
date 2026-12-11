@@ -1,0 +1,74 @@
+from pathlib import Path
+import re
+
+ROOT = Path(__file__).resolve().parents[1]
+PATCHES = ROOT / "patches"
+
+
+def _patch(*parts):
+    return (PATCHES / Path(*parts)).read_text(encoding="utf-8")
+
+
+def _all_layer4():
+    return "\n".join(p.read_text(encoding="utf-8") for p in [
+        PATCHES / "frameworks_base" / "0001-darklor-profile-cache-and-build-pif-sdk.patch",
+        PATCHES / "frameworks_base" / "0002-darklor-settings-adb-hide-and-ssaid.patch",
+        PATCHES / "frameworks_base" / "0003-darklor-location-gnss-wifi-bt.patch",
+        PATCHES / "frameworks_base" / "0004-darklor-sensors-battery-pm-hide.patch",
+        PATCHES / "frameworks_opt_telephony" / "0001-darklor-telephony-sim-cellinfo.patch",
+    ])
+
+
+def test_no_service_manager_darklor_registration():
+    all_patches = _all_layer4()
+    assert not re.search(r'ServiceManager\.addService\(["\']darklor', all_patches)
+    assert "com.android.internal.os.DarkLorProfileCache" in all_patches
+
+
+def test_build_pif_scoped_to_gms_unstable_and_sdk_never_elevated():
+    p = _patch("frameworks_base", "0001-darklor-profile-cache-and-build-pif-sdk.patch")
+    for needle in [
+        "DarkLorProfileCache", "ActivityThread", "com.google.android.gms.unstable",
+        "/cache/darklor/pif.json", "ro.build.version.sdk", "SDK_INT", "strict_match",
+        "downward_full", "upward_safe", "pin_a13", "Math.min(33",
+    ]:
+        assert needle in p
+    assert "SDK_INT > 33" not in p
+
+
+def test_settings_hides_adb_dev_mock_and_modes_ssaid():
+    p = _patch("frameworks_base", "0002-darklor-settings-adb-hide-and-ssaid.patch")
+    for needle in [
+        "SettingsProvider", "Binder.getCallingUid() >= Process.FIRST_APPLICATION_UID",
+        "adb_enabled", "adb_wifi_enabled", "development_settings_enabled", "mock_location",
+        "android_id", "per_package_hmac", "global_fixed", "HMAC",
+    ]:
+        assert needle in p
+
+
+def test_location_gnss_wifi_bluetooth_clears_mock_and_synthesizes_results():
+    p = _patch("frameworks_base", "0003-darklor-location-gnss-wifi-bt.patch")
+    for needle in [
+        "LocationManagerService", "setMock(false)", "isMock", "Gaussian", "GnssStatus",
+        "8", "14", "WifiServiceImpl", "getScanResults", "SSID", "BSSID", "MAC",
+        "BluetoothAdapter",
+    ]:
+        assert needle in p
+
+
+def test_sensors_battery_and_package_manager_hide_surfaces():
+    p = _patch("frameworks_base", "0004-darklor-sensors-battery-pm-hide.patch")
+    for needle in [
+        "SensorService", "BatteryService", "PackageManagerService", "untrusted_app",
+        "org.lineageos.", "com.android.adbkeyboard", "com.darklor.audit", "vendor",
+    ]:
+        assert needle in p
+
+
+def test_telephony_synthesizes_sim_and_lte_cell_without_physical_sim():
+    p = _patch("frameworks_opt_telephony", "0001-darklor-telephony-sim-cellinfo.patch")
+    for needle in [
+        "SIM_STATE_READY", "IMEI0", "IMEI1", "MEID", "IMSI", "ICCID", "EID",
+        "Line1Number", "MCC", "MNC", "CountryIso", "CellInfoLte", "no physical SIM",
+    ]:
+        assert needle in p

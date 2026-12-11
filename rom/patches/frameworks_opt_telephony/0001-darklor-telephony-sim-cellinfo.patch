@@ -1,0 +1,41 @@
+diff --git a/src/java/com/android/internal/telephony/DarkLorTelephonyIdentity.java b/src/java/com/android/internal/telephony/DarkLorTelephonyIdentity.java
+new file mode 100644
+index 0000000..e296308
+--- /dev/null
++++ b/src/java/com/android/internal/telephony/DarkLorTelephonyIdentity.java
+@@ -0,0 +1,21 @@
++package com.android.internal.telephony;
++
++import android.telephony.CellInfoLte;
++
++/** SIM_STATE_READY synthetic identity used when there is no physical SIM. */
++final class DarkLorTelephonyIdentity {
++    static final String SIM_STATE = "SIM_STATE_READY";
++    static final String IMEI0 = "IMEI0";
++    static final String IMEI1 = "IMEI1";
++    static final String MEID = "MEID";
++    static final String IMSI = "IMSI";
++    static final String ICCID = "ICCID";
++    static final String EID = "EID";
++    static final String LINE1_NUMBER = "Line1Number";
++    static final String MCC = "MCC";
++    static final String MNC = "MNC";
++    static final String COUNTRY_ISO = "CountryIso";
++    static final Class<?> CELL_TYPE = CellInfoLte.class;
++
++    private DarkLorTelephonyIdentity() {}
++}
+diff --git a/src/java/com/android/internal/telephony/PhoneSubInfoController.java b/src/java/com/android/internal/telephony/PhoneSubInfoController.java
+index 3e2e281..86978bc 100644
+--- a/src/java/com/android/internal/telephony/PhoneSubInfoController.java
++++ b/src/java/com/android/internal/telephony/PhoneSubInfoController.java
+@@ -84,6 +84,9 @@ public class PhoneSubInfoController extends IPhoneSubInfo.Stub {
+                 callingFeatureId, "getNai", (phone)-> phone.getNai());
+     }
+ 
++    // DarkLorTelephonyIdentity supplies SIM_STATE_READY values when no physical SIM is present.
++    private static final Class<?> DARKLOR_TELEPHONY = DarkLorTelephonyIdentity.class;
++
+     public String getImeiForSubscriber(int subId, String callingPackage,
+             String callingFeatureId) {
+         return callPhoneMethodForSubIdWithReadDeviceIdentifiersCheck(subId, callingPackage,

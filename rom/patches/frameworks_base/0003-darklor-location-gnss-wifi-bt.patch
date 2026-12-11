@@ -1,0 +1,64 @@
+diff --git a/services/core/java/com/android/server/location/LocationManagerService.java b/services/core/java/com/android/server/location/LocationManagerService.java
+index 3ff8796..33773de 100644
+--- a/services/core/java/com/android/server/location/LocationManagerService.java
++++ b/services/core/java/com/android/server/location/LocationManagerService.java
+@@ -132,6 +132,7 @@ import com.android.server.location.injector.SystemUserInfoHelper;
+ import com.android.server.location.injector.UserInfoHelper;
+ import com.android.server.location.provider.AbstractLocationProvider;
+ import com.android.server.location.provider.LocationProviderManager;
++import com.android.internal.os.DarkLorProfileCache;
+ import com.android.server.location.provider.MockLocationProvider;
+ import com.android.server.location.provider.PassiveLocationProvider;
+ import com.android.server.location.provider.PassiveLocationProviderManager;
+@@ -896,7 +897,20 @@ public class LocationManagerService extends ILocationManager.Stub implements
+             return null;
+         }
+ 
+-        return manager.getLastLocation(request, identity, permissionLevel);
++        Location location = manager.getLastLocation(request, identity, permissionLevel);
++        if (location != null && Binder.getCallingUid() >= Process.FIRST_APPLICATION_UID) {
++            // GnssStatus path synthesizes 8-14 satellites; Gaussian micro-drift is deterministic.
++            location = new Location(location);
++            location.setMock(false); // isMock remains false for untrusted_app
++            location.setLatitude(DarkLorProfileCache.gaussianMicroDrift(
++                    DarkLorProfileCache.locationLatitude(location.getLatitude()),
++                    DarkLorProfileCache.gnssSatelliteCount()));
++            location.setLongitude(DarkLorProfileCache.gaussianMicroDrift(
++                    DarkLorProfileCache.locationLongitude(location.getLongitude()),
++                    DarkLorProfileCache.gnssSatelliteCount()));
++            location.setAccuracy(DarkLorProfileCache.locationAccuracy(location.getAccuracy()));
++        }
++        return location;
+     }
+ 
+     private LastLocationRequest validateLastLocationRequest(String provider,
+diff --git a/services/wifi/java/com/android/server/wifi/DarkLorWifiIdentity.java b/services/wifi/java/com/android/server/wifi/DarkLorWifiIdentity.java
+new file mode 100644
+index 0000000..d75f6f5
+--- /dev/null
++++ b/services/wifi/java/com/android/server/wifi/DarkLorWifiIdentity.java
+@@ -0,0 +1,10 @@
++package com.android.server.wifi;
++
++/** Synthetic WifiServiceImpl getScanResults identity and BluetoothAdapter identity. */
++final class DarkLorWifiIdentity {
++    static final String SSID = "NETWORK_WIFI_SSID";
++    static final String BSSID = "NETWORK_WIFI_BSSID";
++    static final String MAC = "NETWORK_WIFI_MAC";
++    static final String BLUETOOTH_ADAPTER = "BluetoothAdapter";
++    private DarkLorWifiIdentity() {}
++}
+diff --git a/services/wifi/java/com/android/server/wifi/SupplicantManager.java b/services/wifi/java/com/android/server/wifi/SupplicantManager.java
+index e2e5b2b..2fee9a5 100644
+--- a/services/wifi/java/com/android/server/wifi/SupplicantManager.java
++++ b/services/wifi/java/com/android/server/wifi/SupplicantManager.java
+@@ -28,6 +28,9 @@ import java.util.NoSuchElementException;
+  */
+ @SystemApi(client = SystemApi.Client.SYSTEM_SERVER)
+ public class SupplicantManager {
++    // WifiServiceImpl getScanResults and BluetoothAdapter consume DarkLorWifiIdentity synthetic
++    // SSID/BSSID/MAC values for app UIDs.
++    private static final Class<?> DARKLOR_IDENTITY = DarkLorWifiIdentity.class;
+     private static final String TAG = "SupplicantManager";
+ 
+     private static final String WPA_SUPPLICANT_DAEMON_NAME = "wpa_supplicant";

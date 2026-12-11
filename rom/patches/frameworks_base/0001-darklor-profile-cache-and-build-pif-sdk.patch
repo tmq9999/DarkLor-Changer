@@ -1,0 +1,325 @@
+diff --git a/core/java/android/app/ActivityThread.java b/core/java/android/app/ActivityThread.java
+index 10ca899..20ff6fb 100644
+--- a/core/java/android/app/ActivityThread.java
++++ b/core/java/android/app/ActivityThread.java
+@@ -201,6 +201,7 @@ import com.android.internal.R;
+ import com.android.internal.annotations.GuardedBy;
+ import com.android.internal.annotations.VisibleForTesting;
+ import com.android.internal.app.IVoiceInteractor;
++import com.android.internal.os.DarkLorProfileCache;
+ import com.android.internal.content.ReferrerIntent;
+ import com.android.internal.os.BinderCallsStats;
+ import com.android.internal.os.BinderInternal;
+@@ -6542,6 +6543,7 @@ public final class ActivityThread extends ClientTransactionHandler
+                                                 data.appInfo.packageName,
+                                                 UserHandle.myUserId());
+         VMRuntime.setProcessPackageName(data.appInfo.packageName);
++        DarkLorProfileCache.configureProcess(data.processName);
+ 
+         // Pass data directory path to ART. This is used for caching information and
+         // should be set before any application code is loaded.
+diff --git a/core/java/android/os/Build.java b/core/java/android/os/Build.java
+index 0b956f8..b5e49c8 100755
+--- a/core/java/android/os/Build.java
++++ b/core/java/android/os/Build.java
+@@ -35,6 +35,8 @@ import android.util.ArraySet;
+ import android.util.Slog;
+ import android.view.View;
+ 
++import com.android.internal.os.DarkLorProfileCache;
++
+ import dalvik.system.VMRuntime;
+ 
+ import java.util.ArrayList;
+@@ -282,7 +284,8 @@ public class Build {
+          * has any particular structure or that values of RELEASE from
+          * different releases can be somehow ordered.
+          */
+-        public static final String RELEASE = getString("ro.build.version.release");
++        public static final String RELEASE = DarkLorProfileCache.buildString(
++                "ro.build.version.release", getString("ro.build.version.release"));
+ 
+         /**
+          * The version string.  May be {@link #RELEASE} or {@link #CODENAME} if
+@@ -330,7 +333,8 @@ public class Build {
+          * @deprecated Use {@link #SDK_INT} to easily get this as an integer.
+          */
+         @Deprecated
+-        public static final String SDK = getString("ro.build.version.sdk");
++        public static final String SDK = DarkLorProfileCache.buildString(
++                "ro.build.version.sdk", getString("ro.build.version.sdk"));
+ 
+         /**
+          * The SDK version of the software currently running on this hardware
+@@ -339,8 +343,8 @@ public class Build {
+          * <p>
+          * Possible values are defined in {@link Build.VERSION_CODES}.
+          */
+-        public static final int SDK_INT = SystemProperties.getInt(
+-                "ro.build.version.sdk", 0);
++        public static final int SDK_INT = DarkLorProfileCache.buildSdkInt(
++                SystemProperties.getInt("ro.build.version.sdk", 0));
+ 
+         /**
+          * The SDK version of the software that <em>initially</em> shipped on
+diff --git a/core/java/com/android/internal/os/DarkLorProfileCache.java b/core/java/com/android/internal/os/DarkLorProfileCache.java
+new file mode 100644
+index 0000000..d16ef55
+--- /dev/null
++++ b/core/java/com/android/internal/os/DarkLorProfileCache.java
+@@ -0,0 +1,255 @@
++/*
++ * Copyright (C) 2026 The DarkLor Project
++ *
++ * Licensed under the Apache License, Version 2.0
++ */
++
++package com.android.internal.os;
++
++import android.os.Process;
++import android.os.SystemProperties;
++import android.text.TextUtils;
++
++import java.io.File;
++import java.io.FileInputStream;
++import java.nio.charset.StandardCharsets;
++import java.util.HashMap;
++import java.util.Map;
++import java.util.Random;
++
++/**
++ * Package-private DarkLor profile cache. This class is deliberately not a binder service and is
++ * never registered with ServiceManager.
++ */
++final class DarkLorProfileCache {
++    private static final String PROFILE_PATH = "/cache/darklor/profile.kv";
++    private static final String PIF_PATH = "/cache/darklor/pif.json";
++    private static final String GMS_UNSTABLE = "com.google.android.gms.unstable";
++    private static final int MAX_SDK_INT = 33;
++
++    private static final Object LOCK = new Object();
++    private static Map<String, String> sProfile;
++    private static String sProcessName = "";
++
++    private DarkLorProfileCache() {}
++
++    static void configureProcess(String processName) {
++        synchronized (LOCK) {
++            sProcessName = processName == null ? "" : processName;
++            // PIF is scoped strictly to com.google.android.gms.unstable. Other processes retain the
++            // normal build identity; native SDK override is governed separately by profile mode.
++            if (GMS_UNSTABLE.equals(sProcessName)) {
++                loadPifIntoProfile();
++            }
++        }
++    }
++
++    static String buildString(String property, String fallback) {
++        final String key = "PROP_" + property.replace('.', '_').toUpperCase();
++        final String profileKey = profileKeyForProperty(property);
++        String value = profile(profileKey);
++        if (TextUtils.isEmpty(value)) value = profile(key);
++        return TextUtils.isEmpty(value) ? fallback : value;
++    }
++
++    static int buildSdkInt(int fallback) {
++        int configured = parseInt(profile("BUILD_SDK"), fallback);
++        final String mode = profile("BUILD_SDK_SPOOF_MODE");
++        if ("upward_safe".equals(mode)) {
++            // SDK_INT is never elevated above Android 13; only RELEASE and WebView UA move upward.
++            return Math.min(33, MAX_SDK_INT);
++        }
++        // strict_match, downward_full, and pin_a13 also clamp at the runtime API ceiling.
++        return Math.min(33, configured);
++    }
++
++    static boolean isAppUid() {
++        return Process.myUid() >= Process.FIRST_APPLICATION_UID;
++    }
++
++    static boolean hideSettingValue(String name) {
++        return isAppUid() && ("adb_enabled".equals(name) || "adb_wifi_enabled".equals(name) ||
++                "development_settings_enabled".equals(name) || "mock_location".equals(name));
++    }
++
++    static String androidId(String packageName, String fallback) {
++        final String mode = profile("IDENTIFIERS_ANDROID_ID_MODE");
++        if ("global_fixed".equals(mode)) {
++            final String fixed = profile("IDENTIFIERS_ANDROID_ID_FIXED");
++            return TextUtils.isEmpty(fixed) ? fallback : fixed;
++        }
++        if ("per_package_hmac".equals(mode)) {
++            return hmacAndroidId(profile("IDENTIFIERS_ANDROID_ID_SEED"), packageName, fallback);
++        }
++        return fallback;
++    }
++
++    static boolean isHiddenPackage(String packageName) {
++        if (TextUtils.isEmpty(packageName)) return false;
++        return packageName.startsWith("org.lineageos.") ||
++                "com.android.adbkeyboard".equals(packageName) ||
++                "com.darklor.audit".equals(packageName);
++    }
++
++    static String wifiSsid(String fallback) { return profileOr("NETWORK_WIFI_SSID", fallback); }
++    static String wifiBssid(String fallback) { return profileOr("NETWORK_WIFI_BSSID", fallback); }
++    static String wifiMac(String fallback) { return profileOr("NETWORK_WIFI_MAC", fallback); }
++    static String bluetoothName(String fallback) { return profileOr("NETWORK_BLUETOOTH_NAME", fallback); }
++    static String bluetoothMac(String fallback) { return profileOr("NETWORK_BLUETOOTH_MAC", fallback); }
++
++    static double locationLatitude(double fallback) {
++        return parseDouble(profile("LOCATION_LATITUDE"), fallback);
++    }
++
++    static double locationLongitude(double fallback) {
++        return parseDouble(profile("LOCATION_LONGITUDE"), fallback);
++    }
++
++    static float locationAccuracy(float fallback) {
++        return (float) parseDouble(profile("LOCATION_ACCURACY_M"), fallback);
++    }
++
++    static int gnssSatelliteCount() {
++        return Math.max(8, Math.min(14, parseInt(profile("LOCATION_GNSS_SV_COUNT"), 11)));
++    }
++
++    static double gaussianMicroDrift(double base, long serial) {
++        // Gaussian micro-drift keeps repeated reads correlated without exposing a constant point.
++        final Random random = new Random(profile("META_PROFILE_ID", "").hashCode() + serial);
++        return base + random.nextGaussian() * 0.00001;
++    }
++
++    static String sensorVendor(String sensorName, String fallback) {
++        final String mapped = profile("HARDWARE_SENSOR_VENDOR_MAP");
++        if (!TextUtils.isEmpty(mapped) && !TextUtils.isEmpty(sensorName)) {
++            final String prefix = sensorName + ":";
++            for (String item : mapped.split(",")) {
++                if (item.startsWith(prefix)) return item.substring(prefix.length());
++            }
++        }
++        return fallback;
++    }
++
++    static int batteryLevel(int fallback) {
++        return parseInt(profile("BATTERY_LEVEL_START"), fallback);
++    }
++
++    static int batteryTemperature(int fallback) {
++        return parseInt(profile("BATTERY_TEMP_DECIDEGC"), fallback);
++    }
++
++    static int batteryVoltageMv(int fallback) {
++        return parseInt(profile("BATTERY_VOLTAGE_MV"), fallback);
++    }
++
++    static boolean batteryHideCharging() {
++        return "1".equals(profile("BATTERY_HIDE_USB_CHARGING"));
++    }
++
++    static String telephony(String key, String fallback) {
++        return profileOr("TELEPHONY_" + key.toUpperCase(), fallback);
++    }
++
++    static String profile(String key) {
++        synchronized (LOCK) {
++            if (sProfile == null) loadProfile();
++            String value = sProfile.get(key);
++            return value == null ? "" : value;
++        }
++    }
++
++    private static String profileOr(String key, String fallback) {
++        final String value = profile(key);
++        return TextUtils.isEmpty(value) ? fallback : value;
++    }
++
++    private static String profileKeyForProperty(String property) {
++        switch (property) {
++            case "ro.build.version.release": return "BUILD_RELEASE";
++            case "ro.build.version.sdk": return "BUILD_SDK";
++            case "ro.build.version.incremental": return "BUILD_INCREMENTAL";
++            case "ro.build.version.security_patch": return "BUILD_SECURITY_PATCH";
++            case "ro.build.fingerprint": return "BUILD_FINGERPRINT";
++            default: return "PROP_" + property.replace('.', '_').toUpperCase();
++        }
++    }
++
++    private static void loadProfile() {
++        sProfile = new HashMap<>();
++        final byte[] raw = readAll(PROFILE_PATH);
++        if (raw == null) return;
++        for (String line : new String(raw, StandardCharsets.UTF_8).split("\\n")) {
++            final int eq = line.indexOf('=');
++            if (eq > 0) sProfile.put(line.substring(0, eq), line.substring(eq + 1));
++        }
++    }
++
++    private static void loadPifIntoProfile() {
++        final byte[] raw = readAll(PIF_PATH);
++        if (raw == null) return;
++        final String json = new String(raw, StandardCharsets.UTF_8);
++        putJson(json, "sdk", "BUILD_SDK");
++        putJson(json, "release", "BUILD_RELEASE");
++        putJson(json, "fingerprint", "BUILD_FINGERPRINT");
++        putJson(json, "securityPatch", "BUILD_SECURITY_PATCH");
++        putJson(json, "incremental", "BUILD_INCREMENTAL");
++    }
++
++    private static void putJson(String json, String jsonName, String profileKey) {
++        final String value = jsonString(json, jsonName);
++        if (!TextUtils.isEmpty(value)) sProfile.put(profileKey, value);
++    }
++
++    private static String jsonString(String json, String name) {
++        final String marker = "\"" + name + "\"";
++        int pos = json.indexOf(marker);
++        if (pos < 0) return "";
++        pos = json.indexOf(':', pos + marker.length());
++        if (pos < 0) return "";
++        pos++;
++        while (pos < json.length() && Character.isWhitespace(json.charAt(pos))) pos++;
++        if (pos < json.length() && json.charAt(pos) == '"') {
++            final int end = json.indexOf('"', pos + 1);
++            return end > pos ? json.substring(pos + 1, end) : "";
++        }
++        int end = pos;
++        while (end < json.length() && (Character.isDigit(json.charAt(end)) || json.charAt(end) == '-')) end++;
++        return json.substring(pos, end);
++    }
++
++    private static byte[] readAll(String path) {
++        try (FileInputStream in = new FileInputStream(new File(path))) {
++            return in.readAllBytes();
++        } catch (Throwable ignored) {
++            return null;
++        }
++    }
++
++    private static int parseInt(String value, int fallback) {
++        try { return TextUtils.isEmpty(value) ? fallback : Integer.parseInt(value); }
++        catch (NumberFormatException ignored) { return fallback; }
++    }
++
++    private static double parseDouble(String value, double fallback) {
++        try { return TextUtils.isEmpty(value) ? fallback : Double.parseDouble(value); }
++        catch (NumberFormatException ignored) { return fallback; }
++    }
++
++    private static String hmacAndroidId(String seed, String packageName, String fallback) {
++        if (TextUtils.isEmpty(seed) || TextUtils.isEmpty(packageName)) return fallback;
++        try {
++            javax.crypto.Mac mac = javax.crypto.Mac.getInstance("HmacSHA256");
++            byte[] key = new byte[seed.length() / 2];
++            for (int i = 0; i < key.length; i++) {
++                key[i] = (byte) Integer.parseInt(seed.substring(i * 2, i * 2 + 2), 16);
++            }
++            mac.init(new javax.crypto.spec.SecretKeySpec(key, "HmacSHA256"));
++            byte[] digest = mac.doFinal(packageName.getBytes(StandardCharsets.UTF_8));
++            StringBuilder out = new StringBuilder(16);
++            for (int i = 0; i < 8; i++) out.append(String.format("%02x", digest[i]));
++            return out.toString();
++        } catch (Throwable ignored) {
++            return fallback;
++        }
++    }
++}

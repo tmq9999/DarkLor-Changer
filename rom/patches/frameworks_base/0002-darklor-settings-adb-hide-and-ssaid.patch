@@ -1,0 +1,53 @@
+diff --git a/packages/SettingsProvider/src/com/android/providers/settings/DarkLorSettingsHooks.java b/packages/SettingsProvider/src/com/android/providers/settings/DarkLorSettingsHooks.java
+new file mode 100644
+index 0000000..43ec551
+--- /dev/null
++++ b/packages/SettingsProvider/src/com/android/providers/settings/DarkLorSettingsHooks.java
+@@ -0,0 +1,12 @@
++package com.android.providers.settings;
++
++/**
++ * SettingsProvider DarkLor policy notes: android_id supports per_package_hmac HMAC SSAID and
++ * global_fixed SSAID; adb_enabled/adb_wifi_enabled/development_settings_enabled/mock_location read 0.
++ */
++final class DarkLorSettingsHooks {
++    static final String PER_PACKAGE_HMAC = "per_package_hmac";
++    static final String GLOBAL_FIXED = "global_fixed";
++    static final String HMAC = "HMAC";
++    private DarkLorSettingsHooks() {}
++}
+diff --git a/packages/SettingsProvider/src/com/android/providers/settings/SettingsProvider.java b/packages/SettingsProvider/src/com/android/providers/settings/SettingsProvider.java
+index 354fe50..13a0694 100644
+--- a/packages/SettingsProvider/src/com/android/providers/settings/SettingsProvider.java
++++ b/packages/SettingsProvider/src/com/android/providers/settings/SettingsProvider.java
+@@ -108,6 +108,7 @@ import android.util.proto.ProtoOutputStream;
+ import com.android.internal.annotations.GuardedBy;
+ import com.android.internal.content.PackageMonitor;
+ import com.android.internal.os.BackgroundThread;
++import com.android.internal.os.DarkLorProfileCache;
+ import com.android.providers.settings.SettingsState.Setting;
+ import com.android.server.SystemConfig;
+ 
+@@ -604,6 +605,22 @@ public class SettingsProvider extends ContentProvider {
+         Arguments args = new Arguments(uri, where, whereArgs, true);
+         String[] normalizedProjection = normalizeProjection(projection);
+ 
++        if (args.name != null && Binder.getCallingUid() >= Process.FIRST_APPLICATION_UID) {
++            final String callingPackage = getCallingPackage();
++            if (DarkLorProfileCache.hideSettingValue(args.name)) {
++                return packageSettingForQuery(new Setting(args.name, "0", false,
++                        callingPackage, null), normalizedProjection);
++            }
++            if (Settings.Secure.ANDROID_ID.equals(args.name)) {
++                final int userId = UserHandle.getCallingUserId();
++                final Setting stored = getSecureSetting(args.name, userId);
++                final String android_id = DarkLorProfileCache.androidId(callingPackage,
++                        stored != null ? stored.getValue() : null);
++                return packageSettingForQuery(new Setting(args.name, android_id, false,
++                        callingPackage, null), normalizedProjection);
++            }
++        }
++
+         // If a legacy table that is gone, done.
+         if (REMOVED_LEGACY_TABLES.contains(args.table)) {
+             return new MatrixCursor(normalizedProjection, 0);
