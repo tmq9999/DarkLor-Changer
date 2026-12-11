@@ -2,7 +2,7 @@
 
 #include <cerrno>
 #include <fcntl.h>
-#include <filesystem>
+#include <libgen.h>
 #include <string>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -31,8 +31,8 @@ bool WriteAll(int fd, std::string_view data) {
 }  // namespace
 
 bool AtomicWriteFile(const std::string& path, std::string_view data, mode_t mode) {
-    const std::filesystem::path target(path);
-    const std::filesystem::path parent = target.has_parent_path() ? target.parent_path() : std::filesystem::path(".");
+    std::string dirbuf(path);
+    const std::string parent = ::dirname(dirbuf.data());
     const std::string tmp_path = path + ".tmp";
 
     const int fd = ::open(tmp_path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, mode);

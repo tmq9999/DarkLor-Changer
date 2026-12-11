@@ -18,7 +18,9 @@ cc_binary {
         "-Wextra",
         "-Werror",
         "-std=c++20",
+        "-fexceptions",
     ],
+    shared_libs: ["libbase"],
     stl: "libc++_static",
     compile_multilib: "64",
 }

@@ -6,12 +6,13 @@
 #include "darklor/tproxy_manager.h"
 #include "darklor/wipe_engine.h"
 
+#include <android-base/properties.h>
+
 #include <algorithm>
 #include <array>
 #include <cerrno>
 #include <cstring>
 #include <fcntl.h>
-#include <filesystem>
 #include <random>
 #include <sys/random.h>
 #include <unistd.h>
@@ -319,7 +320,7 @@ std::optional<RpcRequest> DecodeRequest(std::span<const uint8_t> frame) {
         return std::nullopt;
     }
     const auto stream_bytes = JsonGetUint(*header, "stream_bytes");
-    if (!stream_bytes.has_value() || *stream_bytes > kRpcMaxStreamBytes || consumed + *stream_bytes != frame.size()) {
+    if (!stream_bytes.has_value() || *stream_bytes > kRpcMaxStreamBytes || consumed + *stream_bytes != static_cast<size_t>(frame.size())) {
         return std::nullopt;
     }
     auto id = JsonGetString(*header, "id");
@@ -348,7 +349,7 @@ std::optional<RpcResponse> DecodeResponse(std::span<const uint8_t> frame) {
         return std::nullopt;
     }
     const auto stream_bytes = JsonGetUint(*header, "stream_bytes");
-    if (!stream_bytes.has_value() || *stream_bytes > kRpcMaxStreamBytes || consumed + *stream_bytes != frame.size()) {
+    if (!stream_bytes.has_value() || *stream_bytes > kRpcMaxStreamBytes || consumed + *stream_bytes != static_cast<size_t>(frame.size())) {
         return std::nullopt;
     }
     auto id = JsonGetString(*header, "id");
@@ -442,7 +443,7 @@ RpcResponse RpcSession::Dispatch(const RpcRequest& request) {
         response.data["daemon"] = "darklord";
         response.data["version"] = "1";
         response.data["authenticated"] = "true";
-        response.data["profile_loaded"] = std::filesystem::exists("/cache/darklor/profile.kv") ? "true" : "false";
+        response.data["profile_loaded"] = ::access("/cache/darklor/profile.kv", F_OK) == 0 ? "true" : "false";
     } else if (request.cmd == "SET_PROFILE") {
         const std::string kv = PayloadValue(request, "profile_kv");
         const auto parsed = ParseAndVerifyProfileKv(kv);
