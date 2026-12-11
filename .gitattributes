@@ -1,0 +1,8 @@
+# ROM-side files must stay LF — checkpolicy/ndk/bash break on CRLF.
+rom/** text eol=lf
+shared/** text eol=lf
+*.sh text eol=lf
+*.te text eol=lf
+*.bp text eol=lf
+*.mk text eol=lf
+*.patch text eol=lf
