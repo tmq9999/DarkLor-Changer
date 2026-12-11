@@ -107,9 +107,12 @@ int Serve(const std::string& socket_path, const std::string& secret) {
     // unlink+recreate it with whatever type_transition yields, and adbd's
     // connect rules are written for the labeled socket.
     int server = -1;
+    bool need_listen = false;
     const char* env = ::getenv("ANDROID_SOCKET_darklord");
     if (env != nullptr) {
         server = static_cast<int>(darklor::ParseUlong(env, 0));
+        // init binds but does NOT listen on handed-down sockets — we must listen.
+        need_listen = true;
         { char b[160]; int n = std::snprintf(b, sizeof(b), "darklord: env='%s' fd=%d", env, server); if (n > 0) { b[n < 160 ? n : 159] = 0; DebugLog(b); } }
     } else {
         DebugLog("darklord: no ANDROID_SOCKET env, self-binding");
@@ -128,6 +131,7 @@ int Serve(const std::string& socket_path, const std::string& secret) {
         if (::listen(server, 16) != 0) { DebugLog("darklord: listen failed"); return 1; }
     }
 
+    if (need_listen && ::listen(server, 16) != 0) { DebugLog("darklord: listen failed on env fd"); return 1; }
     DebugLog("darklord: entering accept loop");
     for (;;) {
         const int client = ::accept4(server, nullptr, nullptr, SOCK_CLOEXEC);
