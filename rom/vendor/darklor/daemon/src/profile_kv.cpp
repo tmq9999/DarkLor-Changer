@@ -1,5 +1,7 @@
 #include "darklor/profile_kv.h"
 
+#include "darklor/darklor_num.h"
+
 #include "darklor/sha256.h"
 
 #include <cctype>
@@ -33,8 +35,8 @@ bool HexEquals(std::string_view a, std::string_view b) {
     }
     uint8_t diff = 0;
     for (size_t i = 0; i < a.size(); ++i) {
-        diff |= static_cast<uint8_t>(std::tolower(static_cast<unsigned char>(a[i])) ^
-                                     std::tolower(static_cast<unsigned char>(b[i])));
+        diff |= static_cast<uint8_t>(LowerAscii(static_cast<char>(a[i])) ^
+                                     LowerAscii(static_cast<char>(b[i])));
     }
     return diff == 0;
 }

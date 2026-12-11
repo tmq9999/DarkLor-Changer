@@ -44,4 +44,18 @@ inline std::string LongToString(long v) {
     return std::string(buf, static_cast<size_t>(len));
 }
 
+// ctype replacements — std::tolower/isspace/isdigit from <cctype> instantiate
+// the ctype<char> locale facet, which bionic static libc++ does not ship.
+inline char LowerAscii(char c) {
+    return (c >= 'A' && c <= 'Z') ? static_cast<char>(c + 32) : c;
+}
+
+inline bool IsSpaceAscii(char c) {
+    return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v';
+}
+
+inline bool IsDigitAscii(char c) {
+    return c >= '0' && c <= '9';
+}
+
 }  // namespace darklor

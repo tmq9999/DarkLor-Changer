@@ -3,10 +3,9 @@
 #include "darklor/rpc_protocol.h"
 
 #include <cerrno>
+#include <fcntl.h>
 #include <csignal>
 #include <cstring>
-#include <fstream>
-#include <iostream>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -76,8 +75,15 @@ std::optional<std::vector<uint8_t>> ReadFrame(int fd) {
 }
 
 std::string LoadSecret(const std::string& path) {
-    std::ifstream in(path, std::ios::binary);
-    std::string secret((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    // POSIX read — no iostreams: bionic static libc++ has no locale facets,
+    // and every std::ifstream read goes through std::locale::use_facet.
+    const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return {};
+    char buf[256];
+    const ssize_t n = ::read(fd, buf, sizeof(buf) - 1);
+    ::close(fd);
+    if (n <= 0) return {};
+    std::string secret(buf, static_cast<size_t>(n));
     while (!secret.empty() && (secret.back() == '\n' || secret.back() == '\r' || secret.back() == ' ' || secret.back() == '\t')) {
         secret.pop_back();
     }
@@ -146,7 +152,8 @@ int main(int argc, char** argv) {
     }
     const std::string secret = LoadSecret(secret_path);
     if (secret.empty()) {
-        std::cerr << "darklord: missing or invalid secret file: " << secret_path << '\n';
+        static const char msg[] = "darklord: missing or invalid secret file\n";
+        (void)::write(STDERR_FILENO, msg, sizeof(msg) - 1);
         return 1;
     }
     return Serve(socket_path, secret);

@@ -123,9 +123,9 @@ std::optional<uint64_t> JsonGetUint(std::string_view json, std::string_view key)
         return std::nullopt;
     }
     ++pos;
-    while (pos < json.size() && std::isspace(static_cast<unsigned char>(json[pos]))) ++pos;
+    while (pos < json.size() && IsSpaceAscii(json[pos])) ++pos;
     size_t end = pos;
-    while (end < json.size() && std::isdigit(static_cast<unsigned char>(json[end]))) ++end;
+    while (end < json.size() && IsDigitAscii(json[end])) ++end;
     if (end == pos) {
         return std::nullopt;
     }
@@ -170,7 +170,7 @@ std::map<std::string, std::string> ParseStringMap(std::string_view object) {
     }
     ++pos;
     while (pos < object.size()) {
-        while (pos < object.size() && std::isspace(static_cast<unsigned char>(object[pos]))) ++pos;
+        while (pos < object.size() && IsSpaceAscii(object[pos])) ++pos;
         if (pos >= object.size() || object[pos] == '}') break;
         if (object[pos] != '"') break;
         const size_t key_start = ++pos;
