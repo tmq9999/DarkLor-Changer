@@ -1,3 +1,4 @@
+using DarkLor.Core;
 using DarkLor.UI.Localization;
 using DarkLor.UI.Tabs;
 
@@ -9,7 +10,9 @@ public class MainForm : Form
 
     public int TabCount => _tabs.TabPages.Count;
 
-    public MainForm()
+    public MainForm() : this(null) { }
+
+    public MainForm(HostServices? services)
     {
         Text = "DarkLor Changer";
         Width = 1100;
@@ -17,11 +20,11 @@ public class MainForm : Form
         StartPosition = FormStartPosition.CenterScreen;
 
         _tabs = new TabControl { Dock = DockStyle.Fill };
-        _tabs.TabPages.Add(MakePage("Tab_Devices", new DevicesChangeTab()));
-        _tabs.TabPages.Add(MakePage("Tab_Backup", new BackupRestoreTab()));
-        _tabs.TabPages.Add(MakePage("Tab_Integrity", new IntegrityAuditTab()));
-        _tabs.TabPages.Add(MakePage("Tab_Apps", new AppsScriptsTab()));
-        _tabs.TabPages.Add(MakePage("Tab_Api", new ApiSettingsTab()));
+        _tabs.TabPages.Add(MakePage("Tab_Devices", new DevicesChangeTab(services)));
+        _tabs.TabPages.Add(MakePage("Tab_Backup", new BackupRestoreTab(services)));
+        _tabs.TabPages.Add(MakePage("Tab_Integrity", new IntegrityAuditTab(services)));
+        _tabs.TabPages.Add(MakePage("Tab_Apps", new AppsScriptsTab(services)));
+        _tabs.TabPages.Add(MakePage("Tab_Api", new ApiSettingsTab(services)));
         Controls.Add(_tabs);
     }
 

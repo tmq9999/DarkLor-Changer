@@ -27,6 +27,8 @@ public static class Strings
         ["Lbl_ApiStatus"] = ("API chưa chạy", "API stopped"),
         ["Msg_Ready"] = ("Sẵn sàng", "Ready"),
         ["Msg_DeviceBusy"] = ("Thiết bị đang bận", "Device busy"),
+        ["Btn_Refresh"] = ("Làm mới", "Refresh"),
+        ["Lbl_ApiRunning"] = ("API đang chạy", "API running"),
     };
 
     public static string Get(string key, string culture)
