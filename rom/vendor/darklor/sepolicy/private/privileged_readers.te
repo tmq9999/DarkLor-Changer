@@ -5,6 +5,6 @@ allow system_server darklor_data_file:dir r_dir_perms;
 allow keystore darklor_data_file:file r_file_perms;
 allow keystore darklor_data_file:dir r_dir_perms;
 allow mediadrmserver darklor_data_file:file r_file_perms;
-allow hal_drm_widevine darklor_data_file:file r_file_perms;
+allow hal_drm darklor_data_file:file r_file_perms;
 allow wificond darklor_data_file:file r_file_perms;
 allow bluetooth darklor_data_file:file r_file_perms;
