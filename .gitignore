@@ -24,3 +24,6 @@ obj/
 __pycache__/
 *.py[cod]
 .pytest_cache/
+
+# Isolated worktrees
+.worktrees/
