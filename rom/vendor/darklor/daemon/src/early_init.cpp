@@ -1,0 +1,140 @@
+#include "darklor/early_init.h"
+
+#include "darklor/profile_kv.h"
+#include "darklor/darklor_num.h"
+
+#include <cerrno>
+#include <cstdint>
+#include <cstring>
+#include <fcntl.h>
+#include <string>
+#include <string_view>
+#include <sys/ioctl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+namespace darklor {
+namespace {
+
+// Mirror of include/uapi/linux/darklor_ctl.h — kept local so the daemon does
+// not depend on kernel headers at build time.
+struct KState {
+    uint32_t version;
+    uint32_t valid;
+    uint32_t mem_total_mb;
+    uint32_t battery_flags;
+    int32_t battery_level_start;
+    int32_t battery_drain_decipct_hour;
+    int32_t battery_temp_decidegc;
+    int32_t battery_voltage_mv;
+    uint8_t boot_id[16];
+    uint8_t wlan_mac[6];
+    uint8_t reserved[2];
+    char cmdline[1024];
+    char cpu_hardware[128];
+    char cpu_model_name[128];
+    char soc_id[128];
+    char kernel_release[128];
+    char kernel_version[128];
+};
+
+// _IOW('D', 0x1, struct KState) = _IOC_WRITE<<30 | 1716<<16 | 'D'<<8 | 0x1
+constexpr unsigned long kIocSetState = 0x46b44401UL;
+
+void CopyStr(char* dst, size_t dst_size, std::string_view src) {
+    if (dst_size == 0) return;
+    const size_t n = src.size() < dst_size - 1 ? src.size() : dst_size - 1;
+    if (n > 0) std::memcpy(dst, src.data(), n);
+    dst[n] = '\0';
+}
+
+bool ParseHexByte(std::string_view sv, size_t at, uint8_t* out) {
+    auto hex = [](char c) -> int {
+        if (c >= '0' && c <= '9') return c - '0';
+        if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+        if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+        return -1;
+    };
+    if (at + 1 >= sv.size()) return false;
+    const int hi = hex(sv[at]);
+    const int lo = hex(sv[at + 1]);
+    if (hi < 0 || lo < 0) return false;
+    *out = static_cast<uint8_t>((hi << 4) | lo);
+    return true;
+}
+
+bool ParseMac(std::string_view sv, uint8_t out[6]) {
+    // "aa:bb:cc:dd:ee:ff"
+    if (sv.size() < 17) return false;
+    for (int i = 0; i < 6; ++i) {
+        if (!ParseHexByte(sv, static_cast<size_t>(i * 3), &out[i])) return false;
+    }
+    return true;
+}
+
+bool ParseUuidBytes(std::string_view sv, uint8_t out[16]) {
+    // "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" -> 16 bytes
+    size_t src = 0, dst = 0;
+    while (src < sv.size() && dst < 16) {
+        if (sv[src] == '-') { ++src; continue; }
+        if (!ParseHexByte(sv, src, &out[dst])) return false;
+        src += 2;
+        ++dst;
+    }
+    return dst == 16;
+}
+
+int ParseBatteryFlag(std::string_view key, const std::map<std::string, std::string>& kv) {
+    const auto it = kv.find(std::string(key));
+    if (it == kv.end()) return 0;
+    return it->second == "1" ? 1 : 0;
+}
+
+}  // namespace
+
+bool PushKernelStateFromProfile(const char* kv_path, const char* ctl_path) {
+    const int kfd = ::open(kv_path, O_RDONLY | O_CLOEXEC);
+    if (kfd < 0) return false;
+    std::string raw;
+    raw.resize(128 * 1024);
+    const ssize_t n = ::read(kfd, raw.data(), raw.size());
+    ::close(kfd);
+    if (n <= 0) return false;
+    raw.resize(static_cast<size_t>(n));
+    const auto kv = ParseAndVerifyProfileKv(raw);
+    if (!kv.has_value()) return false;
+
+    KState st{};
+    st.version = 1;
+    st.valid = 1;
+
+    const auto get = [&](const char* k) -> std::string_view {
+        const auto it = kv->find(std::string(k));
+        return it == kv->end() ? std::string_view{} : std::string_view(it->second);
+    };
+
+    CopyStr(st.cmdline, sizeof(st.cmdline), get("KERNEL_CMDLINE"));
+    CopyStr(st.cpu_hardware, sizeof(st.cpu_hardware), get("HARDWARE_CPU_HARDWARE"));
+    CopyStr(st.cpu_model_name, sizeof(st.cpu_model_name), get("KERNEL_CPU_MODEL_NAME"));
+    CopyStr(st.soc_id, sizeof(st.soc_id), get("KERNEL_SOC_ID"));
+    CopyStr(st.kernel_release, sizeof(st.kernel_release), get("KERNEL_RELEASE"));
+    CopyStr(st.kernel_version, sizeof(st.kernel_version), get("KERNEL_VERSION"));
+
+    st.mem_total_mb = static_cast<uint32_t>(ParseUlong(get("KERNEL_MEM_TOTAL_MB"), 0));
+    st.battery_flags = static_cast<uint32_t>(ParseBatteryFlag("BATTERY_HIDE_USB_CHARGING", *kv));
+    st.battery_level_start = static_cast<int32_t>(ParseUlong(get("BATTERY_LEVEL_START"), 0));
+    st.battery_drain_decipct_hour = static_cast<int32_t>(ParseUlong(get("BATTERY_DRAIN_DECIPCT_HOUR"), 0));
+    st.battery_temp_decidegc = static_cast<int32_t>(ParseUlong(get("BATTERY_TEMP_DECIDEGC"), 0));
+    st.battery_voltage_mv = static_cast<int32_t>(ParseUlong(get("BATTERY_VOLTAGE_MV"), 0));
+
+    ParseUuidBytes(get("KERNEL_BOOT_ID"), st.boot_id);
+    ParseMac(get("KERNEL_WLAN_MAC"), st.wlan_mac);
+
+    const int cfd = ::open(ctl_path, O_WRONLY | O_CLOEXEC);
+    if (cfd < 0) return false;
+    const int rc = ::ioctl(cfd, static_cast<unsigned long>(kIocSetState), &st);
+    ::close(cfd);
+    return rc == 0;
+}
+
+}  // namespace darklor
