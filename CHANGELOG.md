@@ -5,8 +5,12 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/); versions
 
 ## [Unreleased] — on-device validation (in progress)
 
+### Build complete (2026-12-11)
+- Full ROM build green: `#### build completed successfully ####` — boot.img, recovery.img, system.img (1.67 GB), vendor.img all production-signed with private release-keys.
+- 16 build-blocking issues fixed: sepolicy types/attrs/neverallows (8), framework Java visibility/inner-class/super-first (4), daemon bionic compile (3), rust let-else (1), git-lfs webview prebuilts (1), key password re-encoding (1).
+- Images downloaded to host; flashing SM-G965N via heimdall Download Mode is next.
+
 ### In progress
-- Full ROM build (`mka bacon`) on the VPS — bootimage, audit app, daemon and all patchsets now compile; full signed zip + recovery pending.
 - First flash of SM-G965N (heimdall Download Mode) and end-to-end Change/Wipe/Audit validation on hardware.
 
 ---
