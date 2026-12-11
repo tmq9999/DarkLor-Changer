@@ -35,7 +35,9 @@ index 354fe50..13a0694 100644
 +        if (args.name != null && Binder.getCallingUid() >= Process.FIRST_APPLICATION_UID) {
 +            final String callingPackage = getCallingPackage();
 +            if (DarkLorProfileCache.hideSettingValue(args.name)) {
-+                return packageSettingForQuery(new Setting(args.name, "0", false,
++                final int uid0 = UserHandle.getCallingUserId();
++                final SettingsState state0 = mSettingsRegistry.getSettingsLocked(SETTINGS_TYPE_SECURE, uid0);
++                return packageSettingForQuery(state0.new Setting(args.name, "0", false,
 +                        callingPackage, null), normalizedProjection);
 +            }
 +            if (Settings.Secure.ANDROID_ID.equals(args.name)) {
@@ -43,7 +45,8 @@ index 354fe50..13a0694 100644
 +                final Setting stored = getSecureSetting(args.name, userId);
 +                final String android_id = DarkLorProfileCache.androidId(callingPackage,
 +                        stored != null ? stored.getValue() : null);
-+                return packageSettingForQuery(new Setting(args.name, android_id, false,
++                final SettingsState stateId = mSettingsRegistry.getSettingsLocked(SETTINGS_TYPE_SECURE, userId);
++                return packageSettingForQuery(stateId.new Setting(args.name, android_id, false,
 +                        callingPackage, null), normalizedProjection);
 +            }
 +        }
