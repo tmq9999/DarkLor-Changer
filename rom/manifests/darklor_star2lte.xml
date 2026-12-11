@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<manifest>
+  <remote name="lineage" fetch="https://github.com/LineageOS" revision="lineage-20" />
+  <remote name="themuppets" fetch="https://github.com/TheMuppets" revision="lineage-20" />
+  <project name="android_device_samsung_star2lte" path="device/samsung/star2lte" remote="lineage" revision="lineage-20" />
+  <project name="android_device_samsung_exynos9810-common" path="device/samsung/exynos9810-common" remote="lineage" revision="lineage-20" />
+  <project name="android_kernel_samsung_exynos9810" path="kernel/samsung/exynos9810" remote="lineage" revision="lineage-20" />
+  <project name="android_device_samsung_slsi_sepolicy" path="device/samsung_slsi/sepolicy" remote="lineage" revision="lineage-20" />
+  <project name="android_hardware_samsung" path="hardware/samsung" remote="lineage" revision="lineage-20" />
+  <project name="proprietary_vendor_samsung_star2lte" path="vendor/samsung/star2lte" remote="themuppets" revision="lineage-20" />
+  <project name="proprietary_vendor_samsung_exynos9810-common" path="vendor/samsung/exynos9810-common" remote="themuppets" revision="lineage-20" />
+</manifest>
