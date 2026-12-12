@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <array>
 #include <cerrno>
+#include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
 #include <random>
@@ -297,6 +298,20 @@ bool TriggerReboot() {
 #endif
 }
 
+// Writes /cache/recovery/command with --wipe_data then reboots into recovery.
+// The recovery executes the wipe automatically and reboots straight into the OS —
+// a fully unattended change+format cycle, no manual recovery interaction.
+bool TriggerRecoveryWipe() {
+#ifdef __ANDROID__
+    if (!AtomicWriteFile("/cache/recovery/command", "--wipe_data\n", 0644)) {
+        return false;
+    }
+    return android::base::SetProperty("sys.powerctl", "reboot,recovery");
+#else
+    return true;
+#endif
+}
+
 bool IsKnownCommand(std::string_view cmd) {
     static constexpr std::string_view kCommands[] = {
         "STATUS", "SET_PROFILE", "WIPE_CLEAN", "APPLY_AND_REBOOT", "HOT_UPDATE_SIM",
@@ -471,7 +486,18 @@ RpcResponse RpcSession::Dispatch(const RpcRequest& request) {
                     return Error(request, "ERR_BAD_PAYLOAD");
                 }
             }
-            response.data["rebooting"] = TriggerReboot() ? "true" : "false";
+            // Execute the wipe plan commands (pm clear / rm) best-effort as root.
+            size_t executed = 0;
+            for (const auto& cmd : plan) {
+                if (cmd.rfind("pm ", 0) == 0 || cmd.rfind("rm ", 0) == 0) {
+                    if (::system(cmd.c_str()) != -1) ++executed;
+                }
+            }
+            response.data["executed_actions"] = U64ToString(executed);
+            // Always finish through recovery --wipe_data: device crypto state changes
+            // with the new profile, so userdata must be reformatted — and the recovery
+            // does it unattended then boots straight into the OS.
+            response.data["rebooting"] = TriggerRecoveryWipe() ? "true" : "false";
         }
     } else if (request.cmd == "SET_PROXY") {
         ProxySpec proxy;
