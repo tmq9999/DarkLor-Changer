@@ -1,4 +1,5 @@
 using DarkLor.Core;
+using DarkLor.Core.Devices;
 using DarkLor.UI.Localization;
 
 namespace DarkLor.UI.Tabs;
@@ -7,6 +8,11 @@ namespace DarkLor.UI.Tabs;
 public class IntegrityAuditTab : UserControl
 {
     private readonly HostServices? _services;
+    private readonly Label _statusLabel;
+
+    public string StatusText => _statusLabel.Text;
+    public OperationResult? LastResult { get; private set; }
+    public OperationOutcome? LastOutcome => LastResult?.Outcome;
 
     public IntegrityAuditTab() : this(null) { }
 
@@ -27,13 +33,15 @@ public class IntegrityAuditTab : UserControl
         foreach (var layer in new[] { "1 build_props", "2 settings", "3 telephony", "4 runtime_services", "5 hardware_signalling" })
             grid.Rows.Add(layer, "—", "—", "—");
 
-        var panel = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 48 };
+        var panel = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 52, AutoScroll = true, WrapContents = false };
         var auditBtn = new Button { Text = Strings.Get("Btn_Audit"), Width = 170 };
         auditBtn.Click += async (_, _) => await AuditAsync();
         var pifBtn = new Button { Text = Strings.Get("Btn_LoadPif"), Width = 150 };
         pifBtn.Click += async (_, _) => await LoadPifAsync();
+        _statusLabel = new Label { Text = Strings.Get("Msg_Ready"), AutoSize = true, Margin = new Padding(10, 8, 2, 2), ForeColor = Color.DarkSlateGray };
         panel.Controls.Add(auditBtn);
         panel.Controls.Add(pifBtn);
+        panel.Controls.Add(_statusLabel);
 
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 2 };
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
@@ -43,16 +51,28 @@ public class IntegrityAuditTab : UserControl
         Controls.Add(layout);
     }
 
-    private async Task AuditAsync()
+    public async Task<OperationResult?> AuditAsync(string? serialOverride = null, CancellationToken ct = default)
     {
-        if (_services == null) return;
-        var serial = (await _services.DeviceManager.ScanDevicesAsync()).FirstOrDefault();
-        if (serial == null) return;
-        await _services.Backend.WriteAsync(serial, "audit", async (client, ct) =>
+        if (_services == null) return null;
+        var serial = serialOverride ?? (await _services.DeviceManager.ScanDevicesAsync(ct)).FirstOrDefault();
+        if (serial == null) return null;
+
+        var result = await _services.Backend.RunSelfAuditAsync(serial, ct);
+        LastResult = result;
+        _statusLabel.Text = result.Outcome switch
         {
-            var audit = await client.RunSelfAuditAsync(ct);
-            if (audit == null) throw new InvalidOperationException("no audit result");
-        }, CancellationToken.None);
+            OperationOutcome.Verified => Strings.Get("Outcome_Verified"),
+            OperationOutcome.Unverified => $"{Strings.Get("Outcome_Unverified")} ({result.ErrorCode ?? "AUDIT_PENDING"})",
+            OperationOutcome.Accepted => $"{Strings.Get("Outcome_Accepted")} ({Strings.Get("Outcome_Unverified")})",
+            _ => $"{Strings.Get("Outcome_Failed")}: {result.ErrorCode ?? result.Message}",
+        };
+        _statusLabel.ForeColor = result.Outcome switch
+        {
+            OperationOutcome.Verified => Color.DarkGreen,
+            OperationOutcome.Unverified or OperationOutcome.Accepted => Color.DarkOrange,
+            _ => Color.Firebrick,
+        };
+        return result;
     }
 
     private async Task LoadPifAsync()
@@ -63,7 +83,7 @@ public class IntegrityAuditTab : UserControl
         var serial = (await _services.DeviceManager.ScanDevicesAsync()).FirstOrDefault();
         if (serial == null) return;
         var ext = Path.GetExtension(dlg.FileName).ToLowerInvariant();
-        await _services.Backend.WriteAsync(serial, "loadpif", async (client, ct) =>
+        var result = await _services.Backend.ExecuteWriteAsync(serial, "loadpif", async (client, ct) =>
         {
             if (ext == ".xml")
             {
@@ -75,5 +95,13 @@ public class IntegrityAuditTab : UserControl
                 await client.SetPifAsync(await File.ReadAllTextAsync(dlg.FileName, ct), ct);
             }
         }, CancellationToken.None);
+        LastResult = result;
+        _statusLabel.Text = result.Outcome switch
+        {
+            OperationOutcome.Verified => Strings.Get("Outcome_Verified"),
+            OperationOutcome.Accepted => Strings.Get("Outcome_Accepted"),
+            OperationOutcome.Unverified => Strings.Get("Outcome_Unverified"),
+            _ => $"{Strings.Get("Outcome_Failed")}: {result.ErrorCode ?? result.Message}",
+        };
     }
 }

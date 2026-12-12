@@ -16,6 +16,14 @@ public class BackupAndAuditTests
         await Assert.ThrowsAsync<IOException>(() => manager.BackupAsync("SERIAL", new BackupOptions("bad", new ThrowingStream()), CancellationToken.None));
         Assert.Empty(Directory.GetFiles(dir, "*.part"));
         Assert.Empty(Directory.GetFiles(dir, "*.tar.zst"));
+
+        // Existing archive must be preserved intact if a later backup fails mid-transfer.
+        var existing = Path.Combine(dir, "keep.tar.zst");
+        var original = new byte[] { 10, 20, 30, 40 };
+        await File.WriteAllBytesAsync(existing, original);
+        await Assert.ThrowsAsync<IOException>(() => manager.BackupAsync("SERIAL", new BackupOptions("keep", new ThrowingStream()), CancellationToken.None));
+        Assert.Empty(Directory.GetFiles(dir, "*.part"));
+        Assert.Equal(original, await File.ReadAllBytesAsync(existing));
     }
 
     [Fact]
