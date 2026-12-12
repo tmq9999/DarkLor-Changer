@@ -1,7 +1,16 @@
 on fs
     mkdir /cache/darklor 0711 root root
+    mkdir /cache/darklor/ks 0770 root keystore
     restorecon_recursive /cache/darklor
     exec_start darklor_early_init
+
+on post-fs
+    chmod 0771 /cache
+    chmod 0711 /cache/darklor
+    mkdir /cache/darklor/ks 0770 root keystore
+    chown root keystore /cache/darklor/ks
+    chmod 0770 /cache/darklor/ks
+    restorecon_recursive /cache/darklor
 
 on post-fs-data
     darklor_pending_wipe

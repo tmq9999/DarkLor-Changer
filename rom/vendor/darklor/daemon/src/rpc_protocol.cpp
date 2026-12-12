@@ -512,7 +512,7 @@ RpcResponse RpcSession::Dispatch(const RpcRequest& request) {
     } else if (request.cmd == "SET_PROFILE") {
         const std::string kv = PayloadValue(request, "profile_kv");
         const auto parsed = ParseAndVerifyProfileKv(kv);
-        if (!parsed || !AtomicWriteFile(CachePath("profile.kv"), kv, 0640) ||
+        if (!parsed || !AtomicWriteFile(CachePath("profile.kv"), kv, 0644) ||
             (!PayloadValue(request, "profile_json").empty() &&
              !AtomicWriteFile(CachePath("profile.json"), PayloadValue(request, "profile_json"), 0600))) {
             return Error(request, "ERR_IO");
@@ -561,9 +561,9 @@ RpcResponse RpcSession::Dispatch(const RpcRequest& request) {
                 }
             }
 
-            // 2. Atomically persist profile.kv, profile.json, proxy.conf, and boot-wipe marker.
+            // 2. Atomically persist profile.kv (0644), profile.json (0600), proxy.conf (0600), and wipe markers.
             const std::string kv_path = CachePath("profile.kv");
-            if (!kv.empty() && !AtomicWriteFile(kv_path, kv, 0640)) {
+            if (!kv.empty() && !AtomicWriteFile(kv_path, kv, 0644)) {
                 return Error(request, "ERR_IO");
             }
             if (!json.empty() && !AtomicWriteFile(CachePath("profile.json"), json, 0600)) {
@@ -590,9 +590,19 @@ RpcResponse RpcSession::Dispatch(const RpcRequest& request) {
             response.data["pending_boot_wipe"] = "true";
 
             const bool pending_keystore_wipe = (spec.mode == "deep" || spec.mode == "factory_reset");
-            const std::string ks_marker = CachePath(".pending_keystore_wipe");
+            const std::string ks_dir = CachePath("ks");
+            const std::string ks_marker = CachePath("ks/pending_wipe");
             if (pending_keystore_wipe) {
-                if (!AtomicWriteFile(ks_marker, "1\n", 0640)) {
+                if (::mkdir(ks_dir.c_str(), 0770) != 0 && errno != EEXIST) {
+                    return Error(request, "ERR_IO");
+                }
+#ifdef __ANDROID__
+                (void)::chown(ks_dir.c_str(), 0, 1017);  // AID_KEYSTORE
+#endif
+                if (::chmod(ks_dir.c_str(), 0770) != 0) {
+                    return Error(request, "ERR_IO");
+                }
+                if (!AtomicWriteFile(ks_marker, "1\n", 0644)) {
                     return Error(request, "ERR_IO");
                 }
             } else if (::unlink(ks_marker.c_str()) != 0 && errno != ENOENT) {
@@ -658,13 +668,13 @@ RpcResponse RpcSession::Dispatch(const RpcRequest& request) {
     } else if (request.cmd == "SET_KEYBOX") {
         if (request.stream.empty() ||
             !AtomicWriteFile(CachePath("keybox.xml"),
-                             std::string_view(reinterpret_cast<const char*>(request.stream.data()), request.stream.size()), 0640)) {
+                             std::string_view(reinterpret_cast<const char*>(request.stream.data()), request.stream.size()), 0644)) {
             return Error(request, "ERR_BAD_PAYLOAD");
         }
         response.data["installed"] = "true";
     } else if (request.cmd == "SET_PIF") {
         const std::string json = PayloadValue(request, "pif_json");
-        if (json.empty() || !AtomicWriteFile(CachePath("pif.json"), json, 0640)) {
+        if (json.empty() || !AtomicWriteFile(CachePath("pif.json"), json, 0644)) {
             return Error(request, "ERR_BAD_PAYLOAD");
         }
         response.data["installed"] = "true";

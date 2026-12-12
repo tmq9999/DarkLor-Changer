@@ -8,7 +8,7 @@ allow darklord socket_device:dir rw_dir_perms;
 
 allow darklord darklor_auth_file:file r_file_perms;
 allow darklord darklor_data_file:file create_file_perms;
-allow darklord darklor_data_file:dir rw_dir_perms;
+allow darklord darklor_data_file:dir create_dir_perms;
 allow darklord darklor_ctl_device:chr_file rw_file_perms;
 allow darklord darklord_socket:sock_file create_file_perms;
 allow darklord self:unix_stream_socket { create_socket_perms listen accept read write getattr getopt setopt shutdown };
@@ -21,7 +21,7 @@ allow darklord port:udp_socket name_bind;
 allow darklord netd:unix_stream_socket connectto;
 allow darklord proc_net:file read;
 # root control daemon crosses DAC boundaries for /data wipe + /cache management
-allow darklord self:global_capability_class_set { dac_override dac_read_search sys_admin net_admin };
+allow darklord self:global_capability_class_set { dac_override dac_read_search chown fowner sys_admin net_admin };
 # /cache/darklor lives under the cache partition root — daemon must traverse it
 allow darklord cache_file:dir { search read getattr };
 

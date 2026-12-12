@@ -46,7 +46,8 @@ def test_keystore2_patch_enforces_virtual_strongbox_and_no_unlocked_tee_fallback
 def test_keystore2_patch_handles_pending_keystore_wipe_before_db_open():
     p = _patch("system_security_keystore2", "0001-keystore2-virtual-strongbox-and-keybox-attest.patch")
     assert "keystore2/src/keystore2_main.rs" in p
-    assert "/cache/darklor/.pending_keystore_wipe" in p
+    assert "/cache/darklor/ks/pending_wipe" in p
+    assert "std::fs::remove_file(DARKLOR_PENDING_KEYSTORE_WIPE)" in p
     for db_name in (
         "persistent.sqlite",
         "persistent.sqlite-wal",
@@ -54,4 +55,5 @@ def test_keystore2_patch_handles_pending_keystore_wipe_before_db_open():
         "persistent.sqlite-journal",
     ):
         assert db_name in p
-    assert p.index("/cache/darklor/.pending_keystore_wipe") < p.index("IdRotationState::new(db_path)")
+    assert p.index("/cache/darklor/ks/pending_wipe") < p.index("IdRotationState::new(db_path)")
+    assert p.index("persistent.sqlite-journal") < p.index("std::fs::remove_file(DARKLOR_PENDING_KEYSTORE_WIPE)")

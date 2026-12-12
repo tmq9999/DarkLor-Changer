@@ -190,7 +190,9 @@ def test_system_core_patch_defines_darklor_pending_wipe_builtin():
     assert "do_darklor_pending_wipe" in added
     assert '"darklor_pending_wipe"' in added
     assert "/cache/darklor/.pending_sys_wipe" in added
-    assert "/cache/darklor/.pending_keystore_wipe" in added
+    # Keystore marker & DB wipe belong exclusively to keystore2 (avoid async post-fs-data race).
+    assert ".pending_keystore_wipe" not in added
+    assert "ks/pending_wipe" not in added
     assert "S_ISREG" in added
     assert "PLOG(WARNING)" in added
     assert "errors=" in added

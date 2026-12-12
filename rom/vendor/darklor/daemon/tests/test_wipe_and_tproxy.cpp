@@ -180,7 +180,8 @@ void TestRpcApplyAndRebootNeverWipesFbeOrSystemRoots() {
               apply_pos < sync_pos && sync_pos < usleep_pos && usleep_pos < reboot_pos,
           "APPLY_AND_REBOOT calls ::sync() and ::usleep(250000) before TriggerReboot()");
     Check(src.find(".pending_sys_wipe") != std::string::npos, "writes .pending_sys_wipe marker");
-    Check(src.find(".pending_keystore_wipe") != std::string::npos, "writes .pending_keystore_wipe marker");
+    Check(src.find("ks/pending_wipe") != std::string::npos, "writes ks/pending_wipe marker");
+    Check(src.find("0644") != std::string::npos, "shared profile/keybox/pif/marker readable by privileged readers");
     Check(src.find("timezone_applied") != std::string::npos && src.find("locale_applied") != std::string::npos,
           "surfaces timezone_applied and locale_applied");
     Check(src.find("failed_actions") != std::string::npos && src.find("pending_boot_wipe") != std::string::npos,
@@ -422,8 +423,9 @@ void TestApplyAndRebootPreWriteValidationPreservesExistingProfileAndWritesPendin
     Check(ReadTextFile(cache_dir + "/profile.kv") == orig_kv, "rejected wipe mode preserves profile.kv");
 
     // 4. Valid standard APPLY_AND_REBOOT writes profile/proxy/.pending_sys_wipe and clears stale keystore marker.
-    Check(darklor::AtomicWriteFile(cache_dir + "/.pending_keystore_wipe", "1\n", 0640),
-          "seed stale .pending_keystore_wipe");
+    Check(MakeDirs(cache_dir + "/ks"), "create sandbox ks dir");
+    Check(darklor::AtomicWriteFile(cache_dir + "/ks/pending_wipe", "1\n", 0644),
+          "seed stale ks/pending_wipe");
     darklor::RpcRequest std_req = bad_port;
     std_req.id = "p4s";
     std_req.payload["port"] = "1080";
@@ -432,12 +434,13 @@ void TestApplyAndRebootPreWriteValidationPreservesExistingProfileAndWritesPendin
     Check(rps.ok, "valid standard APPLY_AND_REBOOT succeeds");
     Check(ReadTextFile(cache_dir + "/.pending_sys_wipe") == "standard\n",
           "standard APPLY_AND_REBOOT writes .pending_sys_wipe");
-    Check(!PathExists(cache_dir + "/.pending_keystore_wipe"),
-          "standard APPLY_AND_REBOOT removes stale .pending_keystore_wipe");
+    Check(!PathExists(cache_dir + "/ks/pending_wipe"),
+          "standard APPLY_AND_REBOOT removes stale ks/pending_wipe");
     Check(rps.data.count("pending_keystore_wipe") == 1 && rps.data.at("pending_keystore_wipe") == "false",
           "standard response reports pending_keystore_wipe=false");
 
-    // 5. Valid deep APPLY_AND_REBOOT atomically writes profile.kv, profile.json, proxy.conf, and both markers.
+    // 5. Valid deep APPLY_AND_REBOOT atomically writes profile.kv (0644), profile.json (0600),
+    //    proxy.conf (0600), and ks/pending_wipe (0644 inside 0770 ks dir).
     darklor::RpcRequest ok_req = bad_port;
     ok_req.id = "p4";
     ok_req.payload["port"] = "1080";
@@ -450,8 +453,23 @@ void TestApplyAndRebootPreWriteValidationPreservesExistingProfileAndWritesPendin
           "valid APPLY_AND_REBOOT writes proxy.conf");
     Check(ReadTextFile(cache_dir + "/.pending_sys_wipe") == "deep\n",
           "valid APPLY_AND_REBOOT writes .pending_sys_wipe mode marker");
-    Check(ReadTextFile(cache_dir + "/.pending_keystore_wipe") == "1\n",
-          "deep APPLY_AND_REBOOT writes .pending_keystore_wipe marker");
+    Check(ReadTextFile(cache_dir + "/ks/pending_wipe") == "1\n",
+          "deep APPLY_AND_REBOOT writes ks/pending_wipe marker");
+    struct stat st_kv{};
+    struct stat st_json{};
+    struct stat st_proxy{};
+    struct stat st_ks_dir{};
+    struct stat st_ks_file{};
+    Check(::lstat((cache_dir + "/profile.kv").c_str(), &st_kv) == 0 && (st_kv.st_mode & 0777) == 0644,
+          "profile.kv written with mode 0644");
+    Check(::lstat((cache_dir + "/profile.json").c_str(), &st_json) == 0 && (st_json.st_mode & 0777) == 0600,
+          "profile.json written with mode 0600");
+    Check(::lstat((cache_dir + "/proxy.conf").c_str(), &st_proxy) == 0 && (st_proxy.st_mode & 0777) == 0600,
+          "proxy.conf written with mode 0600");
+    Check(::lstat((cache_dir + "/ks").c_str(), &st_ks_dir) == 0 && (st_ks_dir.st_mode & 0777) == 0770,
+          "ks marker dir has mode 0770");
+    Check(::lstat((cache_dir + "/ks/pending_wipe").c_str(), &st_ks_file) == 0 && (st_ks_file.st_mode & 0777) == 0644,
+          "ks/pending_wipe written with mode 0644");
     Check(rp4.data.count("pending_boot_wipe") == 1 && rp4.data.at("pending_boot_wipe") == "true",
           "response reports pending_boot_wipe=true");
     Check(rp4.data.count("pending_keystore_wipe") == 1 && rp4.data.at("pending_keystore_wipe") == "true",

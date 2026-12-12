@@ -74,10 +74,25 @@ def test_darklord_te_grants_safe_wipe_pm_and_timezone_without_neverallow_violati
 def test_init_te_allows_unlinking_pending_wipe_marker():
     init_te = (BASE / "sepolicy/private/init.te").read_text(encoding="utf-8")
     assert "darklor_data_file:file" in init_te and "unlink" in init_te
-    assert "darklor_data_file:dir" in init_te and "rw_dir_perms" in init_te
+    assert "darklor_data_file:dir" in init_te and "create_dir_perms" in init_te
 
 
 def test_privileged_readers_allows_keystore_cache_dir_search():
     pr_te = (BASE / "sepolicy/private/privileged_readers.te").read_text(encoding="utf-8")
     assert "allow keystore cache_file:dir search;" in pr_te
-    assert "allow keystore darklor_data_file:file r_file_perms;" in pr_te
+    assert "allow keystore darklor_data_file:file { r_file_perms unlink };" in pr_te
+    assert "allow keystore darklor_data_file:dir { search read open getattr write remove_name };" in pr_te
+
+
+def test_init_rc_sets_cache_and_keystore_marker_permissions_before_late_fs():
+    rc = (BASE / "init/init.darklor.rc").read_text(encoding="utf-8")
+    for snippet in (
+        "on post-fs",
+        "chmod 0771 /cache",
+        "chmod 0711 /cache/darklor",
+        "mkdir /cache/darklor/ks 0770 root keystore",
+        "chown root keystore /cache/darklor/ks",
+        "chmod 0770 /cache/darklor/ks",
+    ):
+        assert snippet in rc, f"missing init.darklor.rc permission directive: {snippet}"
+    assert rc.index("on post-fs\n") < rc.index("on post-fs-data\n")
