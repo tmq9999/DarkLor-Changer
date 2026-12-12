@@ -302,7 +302,7 @@ std::string PayloadValue(const RpcRequest& request, std::string_view key, std::s
 // Writes /cache/recovery/command with --wipe_data then reboots into recovery.
 // The recovery executes the wipe automatically and reboots straight into the OS —
 // a fully unattended change+format cycle, no manual recovery interaction.
-bool TriggerRecoveryWipe() {
+[[maybe_unused]] bool TriggerRecoveryWipe() {
 #ifdef __ANDROID__
     if (!AtomicWriteFile("/cache/recovery/command", "--wipe_data\n", 0644)) {
         return false;
@@ -500,8 +500,13 @@ RpcResponse RpcSession::Dispatch(const RpcRequest& request) {
             // Deleting all of /data/* except /cache preserves the new profile while
             // removing every trace of the old identity. FBE re-keys on next boot
             // because nothing remains to decrypt, so no "data corrupt" recovery loop.
+            // Wipe every trace of the previous identity EXCEPT the FBE/keystore
+            // crypto context — deleting that is what made userdata undecryptable
+            // and dropped us into "Can't load Android system" recovery.
+            // /data/misc (vold/FBE metadata) and /data/misc/keystore (master key)
+            // are deliberately preserved so the partition still mounts cleanly.
             static const char* const kDataWipePrefixes[] = {
-                "/data/data/", "/data/system/", "/data/misc/", "/data/user/",
+                "/data/data/", "/data/system/", "/data/user/",
                 "/data/user_de/", "/data/app/", "/data/dalvik-cache/",
                 "/data/local/", "/data/property/", "/data/tombstones/",
                 "/data/vendor/", "/data/backup/", "/data/ss/",
