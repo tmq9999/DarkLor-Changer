@@ -166,6 +166,15 @@ def test_bionic_patch_spoofs_hardware_serial_and_sdk_allowlist_per_uid():
     assert "darklor_apply_prop_override" in added
     assert "sdk = 33;" not in added
 
+    # Guard against mid-token truncation in native_sdk_prop_packages and process_name
+    pkg_buf = re.search(r"char\s+native_sdk_prop_packages\[(\d+)\]", added)
+    assert pkg_buf and int(pkg_buf.group(1)) >= 4096
+    proc_buf = re.search(r"char\s+process_name\[(\d+)\]", added)
+    assert proc_buf and int(proc_buf.group(1)) >= 512
+    assert "value_size >= out_size" in added or "value_size < out_size" in added
+    assert "strrchr(" in added or "comma" in added
+    assert "memchr(out, '\\0'" in added
+
 
 def test_device_common_patch_pins_fstab_directly_in_init_rc():
     common = _patch("device_samsung_exynos9810-common", "0001-darklor-usb-pinned-serial-and-init.patch")

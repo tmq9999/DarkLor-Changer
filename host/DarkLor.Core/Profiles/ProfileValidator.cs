@@ -14,6 +14,14 @@ public static class ProfileValidator
         if (profile.Location.Latitude is < -90 or > 90) errors.Add("latitude out of range");
         if (!IsMac(profile.Network.WifiMac)) errors.Add("mac invalid");
         if (profile.Network.WifiSsid.Contains('\n') || profile.Network.WifiSsid.Contains('\r')) errors.Add("newline injection");
+        try
+        {
+            _ = ProfileKvEncoder.Encode(profile);
+        }
+        catch (ArgumentException ex)
+        {
+            errors.Add(ex.Message);
+        }
         return new(errors.Count == 0, errors);
     }
 

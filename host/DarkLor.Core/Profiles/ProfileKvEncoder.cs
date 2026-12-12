@@ -10,11 +10,61 @@ namespace DarkLor.Core.Profiles;
 // NETWORK_*, LOCATION_*, TELEPHONY_<UPPER>, BATTERY_*, IDENTIFIERS_*, META_*).
 public static class ProfileKvEncoder
 {
+    public const int MaxProfileKvBytes = 65536;
+
     private static string Inv(double v) => v.ToString("0.######", System.Globalization.CultureInfo.InvariantCulture);
 
     private static void AddIfNotEmpty(IDictionary<string, string> kv, string key, string? value)
     {
         if (!string.IsNullOrWhiteSpace(value)) kv[key] = value;
+    }
+
+    private static bool IsValidKey(string key)
+    {
+        if (string.IsNullOrEmpty(key) || key.Length > 128 || key == "SHA256") return false;
+        foreach (var c in key)
+        {
+            var valid = (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c is '_' or '.' or '-';
+            if (!valid) return false;
+        }
+        return true;
+    }
+
+    private static void ValidateEntry(string key, string value)
+    {
+        if (!IsValidKey(key))
+            throw new ArgumentException($"Invalid profile.kv key '{key}'.");
+        if (value == null)
+            throw new ArgumentException($"Null value for profile.kv key '{key}'.");
+        foreach (var c in value)
+        {
+            if (c is '\r' or '\n' or '\0')
+                throw new ArgumentException($"Newline or NUL character is forbidden in profile.kv key '{key}' (newline injection).");
+            if (c < 0x20 || c > 0x7E)
+                throw new ArgumentException($"Non-ASCII or control character in profile.kv key '{key}' is not allowed.");
+        }
+        if (key != "KERNEL_CMDLINE" && value.Contains('='))
+            throw new ArgumentException($"Character '=' is forbidden in profile.kv key '{key}'.");
+    }
+
+    private static string EncodeNativeSdkPropPackages(IReadOnlyList<string>? packages)
+    {
+        if (packages is not { Count: > 0 }) return string.Empty;
+        var valid = new List<string>(packages.Count);
+        foreach (var pkg in packages)
+        {
+            if (string.IsNullOrWhiteSpace(pkg))
+                throw new ArgumentException("NativeSdkPropPackages entries must not be empty.");
+            foreach (var c in pkg)
+            {
+                if (c is '\r' or '\n' or '\0')
+                    throw new ArgumentException("Newline or NUL character is forbidden in NativeSdkPropPackages (newline injection).");
+                if (c < 0x21 || c > 0x7E || c is ',' or '=')
+                    throw new ArgumentException($"Invalid character '{c}' in NativeSdkPropPackages entry '{pkg}'.");
+            }
+            valid.Add(pkg);
+        }
+        return string.Join(',', valid);
     }
 
     public static string Encode(ProfileV1 profile)
@@ -101,16 +151,19 @@ public static class ProfileKvEncoder
         AddIfNotEmpty(kv, "BUILD_PLATFORM", profile.Build.Platform);
         AddIfNotEmpty(kv, "BUILD_SOC_MANUFACTURER", profile.Build.SocManufacturer);
         AddIfNotEmpty(kv, "BUILD_SOC_MODEL", profile.Build.SocModel);
-        if (profile.Build.NativeSdkPropPackages is { Count: > 0 } nativePkgs)
-        {
-            var joined = string.Join(',', nativePkgs.Where(p => !string.IsNullOrWhiteSpace(p)));
-            AddIfNotEmpty(kv, "BUILD_NATIVE_SDK_PROP_PACKAGES", joined);
-        }
+        AddIfNotEmpty(kv, "BUILD_NATIVE_SDK_PROP_PACKAGES", EncodeNativeSdkPropPackages(profile.Build.NativeSdkPropPackages));
         var bodyBuilder = new StringBuilder();
-        foreach (var (key, value) in kv) bodyBuilder.Append(key).Append('=').Append(value).Append('\n');
+        foreach (var (key, value) in kv)
+        {
+            ValidateEntry(key, value);
+            bodyBuilder.Append(key).Append('=').Append(value).Append('\n');
+        }
         var body = bodyBuilder.ToString();
         var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(body))).ToLowerInvariant();
-        return body + "SHA256=" + hash + "\n";
+        var output = body + "SHA256=" + hash + "\n";
+        if (Encoding.UTF8.GetByteCount(output) > MaxProfileKvBytes)
+            throw new ArgumentException($"Encoded profile.kv exceeds {MaxProfileKvBytes} bytes.");
+        return output;
     }
 
     // Locked-bootloader command line presented to app UIDs: verifiedbootstate green,

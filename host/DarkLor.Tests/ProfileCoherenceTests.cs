@@ -135,6 +135,33 @@ public class ProfileCoherenceTests
         Assert.True(Encoding.UTF8.GetByteCount(encoded) <= 65536);
     }
 
+    [Fact]
+    public void KvEncoder_RejectsInjectionCharacters_NonAscii_AndOversizedPayloads()
+    {
+        var baseProfile = ProfileV1.CreateSample();
+
+        // Newline / CR / NUL / '=' / non-ASCII in extended BUILD_* fields
+        var newlineInBuildId = baseProfile with { Build = baseProfile.Build with { BuildId = "AP3A\nBUILD_HARDWARE=evil" } };
+        var crInHost = baseProfile with { Build = baseProfile.Build with { Host = "host\rname" } };
+        var nulInFlavor = baseProfile with { Build = baseProfile.Build with { Flavor = "flavor\0bad" } };
+        var equalsInPlatform = baseProfile with { Build = baseProfile.Build with { Platform = "sun=evil" } };
+        var nonAsciiInSoc = baseProfile with { Build = baseProfile.Build with { SocModel = "Sm8750\u00e9" } };
+        var commaInPkg = baseProfile with { Build = baseProfile.Build with { NativeSdkPropPackages = ["com.a,com.b"] } };
+        var newlineInPkg = baseProfile with { Build = baseProfile.Build with { NativeSdkPropPackages = ["com.a\nBUILD_SDK=35"] } };
+
+        foreach (var bad in new[] { newlineInBuildId, crInHost, nulInFlavor, equalsInPlatform, nonAsciiInSoc, commaInPkg, newlineInPkg })
+        {
+            Assert.Throws<ArgumentException>(() => ProfileKvEncoder.Encode(bad));
+            Assert.False(ProfileValidator.Validate(bad).IsValid);
+        }
+
+        // Exceeding 65536 UTF-8 bytes including trailing SHA256=<64-hex>\n
+        var hugePackages = Enumerable.Range(0, 3000).Select(i => $"com.example.longpackagename.pkg{i:D4}").ToArray();
+        var oversized = baseProfile with { Build = baseProfile.Build with { NativeSdkPropPackages = hugePackages } };
+        Assert.Throws<ArgumentException>(() => ProfileKvEncoder.Encode(oversized));
+        Assert.False(ProfileValidator.Validate(oversized).IsValid);
+    }
+
     private static bool LuhnValid(string digits)
     {
         int sum = 0;
