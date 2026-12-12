@@ -71,6 +71,24 @@ def test_darklord_te_grants_safe_wipe_pm_and_timezone_without_neverallow_violati
     assert not re.search(r"system_data_file:file\b", te)
 
 
+def test_darklord_te_grants_tproxy_audit_and_storage_symlink_rules():
+    te = (BASE / "sepolicy/private/darklord.te").read_text(encoding="utf-8")
+    for required in (
+        "net_domain(darklord)",
+        "net_raw",
+        "net_admin",
+        "netlink_route_socket",
+        "nlmsg_write",
+        "darklord_exec:file rx_file_perms",
+        "activity_service:service_manager find",
+        "allow system_server darklord:fifo_file { getattr write };",
+        "allow darklord { storage_file mnt_user_file }:lnk_file r_file_perms;",
+        "proc_net:file { open read getattr }",
+    ):
+        assert required in te, f"missing required operational darklord.te rule: {required}"
+    assert "create_stream_socket_perms" not in te
+
+
 def test_init_te_allows_unlinking_pending_wipe_marker():
     init_te = (BASE / "sepolicy/private/init.te").read_text(encoding="utf-8")
     assert "darklor_data_file:file" in init_te and "unlink" in init_te
