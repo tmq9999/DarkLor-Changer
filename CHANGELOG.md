@@ -3,6 +3,29 @@
 All notable changes to DarkLor-Changer are documented here, newest first.
 Format loosely follows [Keep a Changelog](https://keepachangelog.com/); versions track host/ROM milestones, not marketing releases.
 
+## [Unreleased] — Change-bootloop remediation & signed 4-partition ROM (`darklor.20261212.1150`)
+
+### Fixed (ROM — RC-1 through RC-5, RC-7)
+- **RC-1 (`init` / `bionic` / `exynos9810-common`)**: Stopped overwriting global `ro.hardware` in `init` (which broke `init.${ro.hardware}.rc`, `fstab.${ro.hardware}`, and `libhardware`); moved `ro.hardware`, `ro.boot.hardware`, `ro.boot.serialno`, and downward/allowlisted `ro.build.version.sdk` spoofing strictly to per-UID `bionic` (`UID >= 10000`), expanded `init` overlay to all 7 partition scopes, and pinned `/vendor/etc/fstab.samsungexynos9810` + `${ro.boot.serialno}` in USB configfs.
+- **RC-2 (`darklord` wipe engine & SELinux)**: Removed destructive `rm -rf /data/{user,user_de,data,app,vendor,property}/*` wildcard and `::system()` calls; implemented POSIX `wipe_engine` (`pm clear`/`pm uninstall` via `fork`/`execv` + `setpgid` timeout), `init` `do_darklor_pending_wipe` (`on post-fs-data`), race-free `keystore2` marker wipe (`/cache/darklor/ks/pending_wipe`), `/cache` DAC `0771` + `0644` readable files, `binder_call(system_server, darklord)`, and `system_server darklord:fifo_file { getattr write }` (`secilc rc=0`, 0 `neverallow` violations).
+- **RC-4 (Zygote preload & GPU/Vulkan)**: Wired `ZygoteInit.preload()` to preload `DarkLorProfileCache` + `pif.json` before privilege drop (zero `untrusted_app` reads of `/cache/darklor/*`), preloaded `darklor_gpu` + `libvulkan` globals in Zygote with page-isolated `mprotect`, intercepted `vkGetPhysicalDeviceProperties`, `vkGetPhysicalDeviceProperties2`, and `vkGetPhysicalDeviceProperties2KHR` in `vulkan::api::GetInstanceProcAddr` (closing Mali-G72 leak), and added `cache_file:dir search` for coredomain privileged readers.
+- **RC-5 (Layer 4 real hooks)**: Replaced no-op stubs with real hooks in Telephony (`PhoneSubInfoController`, `SubscriptionController`, `TelephonyManager`, `ServiceState`, `EuiccManager`), Location/GNSS (`LocationManagerService`, `LocationProviderManager`, `GnssStatusProvider`), Sensors (`Sensor`, `SystemSensorManager`), PackageManager (`ComputerEngine`, `PackageManagerService`), SettingsProvider (`0002` repaired with `Binder.getCallingUid()`), and added Android 13 APEX patches for `packages/modules/Wifi` and `packages/modules/Bluetooth`.
+- **RC-7 (VPS build pipeline & packaging)**: Updated `rom/scripts/{apply_patches.sh,revert_patches.sh,build_vps.sh}` for all 19 patches across 13 repos + matching 4-partition Odin tars (`boot.tar`, `recovery.tar`, `system.tar`, `vendor.tar`, `AP_DarkLor.tar`) + `darklor-20.0-star2lte-signed.zip`; fixed `audit-app` NDK `sdk_version: "29"` / `libmediandk`, `keystore2` patch hunk count, and `ServiceState` `@hide` javadoc for `veridex`.
+
+### Fixed (Daemon & Windows `.NET 10` Host — RC-6 & Stabilization T1/T2/T4)
+- **Daemon operational handlers**: Wired real `SET_PROXY`/`CLEAR_PROXY` (`hev-socks5-tproxy` + `iptables`/`ip6tables` TPROXY via `fork`/`execv`), atomic `0644` `HOT_UPDATE_SIM`/`HOT_UPDATE_LOCATION`/`SET_BATTERY`, real `RUN_SELF_AUDIT` (`com.darklor.audit/.AuditReceiver`), and `STATUS` identity readback fields (`profile_id`, `model`, `brand`, `fingerprint`, `proxy_active`, `keybox_present`, `pif_present`).
+- **T1 Fail-closed Backup/Restore**: `BACKUP_STREAM` and `RESTORE_STREAM` explicitly return `BACKUP_UNAVAILABLE`/`RESTORE_UNAVAILABLE`; host rejects 0-byte, truncated, or unverified streams, preserves existing archive hashes without `.part` leftovers, and aborts `/backup?then_change=true` with 0 change commands.
+- **T2 Hardware Test Isolation**: Moved `LiveChangeTest` and `KvDumpTest` out of `host/DarkLor.Tests` into standalone `host/DarkLor.DeviceTests` outside `DarkLorChanger.sln`; default `dotnet test` touches zero ADB devices or secret files.
+- **T4 Honest `OperationOutcome` & Real UI/API Change**: Added `OperationOutcome` (`Accepted`, `Unverified`, `Verified`, `Failed`) across `DeviceBackend`, `DarkLorApiServer`, and WinForms tabs (no auto-retry on write timeout; UI shows `Chưa xác minh` / `Unverified` until post-reboot readback matches); replaced hardcoded `ProfileV1.CreateSample()` in `DevicesChangeTab` with `ProfileCoherenceGenerator.Generate`, added `sdk_mode` propagation to `/change`, and added `LOCATION_TIMEZONE`/`LOCATION_LOCALE` + snake_case `BUILD_SDK_SPOOF_MODE` to `ProfileKvEncoder`.
+
+### Verified
+- Host `.NET 10`: `dotnet test host/DarkLorChanger.sln` **64/64 passed**; `DarkLor.UI` + `DarkLor.Api` Release build & `win-x64` publish 0 warnings, 0 errors.
+- Python suite: `pytest` **49/49 passed**.
+- Daemon C++ suite on VPS: `CTest` (`-Wall -Wextra -Werror`) **5/5 passed**; `m4` + `checkpolicy` + `secilc` `rc=0`.
+- Signed 4-partition ROM build `darklor.20261212.1150` (`user`/`release-keys`, matching `SYSTEM`/`VENDOR` date `Sat Dec 12 11:50:21 UTC 2026`): 11/11 artifacts downloaded to `host/Assets/flash/` and verified SHA-256 byte-for-byte. **Pending: physical SM-G965N Odin flash + 3x consecutive Change hardware gate.**
+
+---
+
 ## [Unreleased] — on-device validation (in progress)
 
 ### Build complete (2026-12-11)
