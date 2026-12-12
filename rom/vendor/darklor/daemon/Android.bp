@@ -6,6 +6,7 @@ cc_binary {
         "src/backup_stream.cpp",
         "src/early_init.cpp",
         "src/main.cpp",
+        "src/process_exec.cpp",
         "src/profile_kv.cpp",
         "src/rpc_protocol.cpp",
         "src/sha256.cpp",

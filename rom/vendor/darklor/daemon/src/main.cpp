@@ -96,9 +96,10 @@ void DebugLog(const char* msg) {
     const int fd = ::open("/dev/kmsg", O_WRONLY | O_CLOEXEC);
     if (fd >= 0) {
         static constexpr char kPrefix[] = "<6>darklord: ";
-        (void)::write(fd, kPrefix, sizeof(kPrefix) - 1);
-        (void)::write(fd, msg, std::strlen(msg));
-        (void)::write(fd, "\n", 1);
+        (void)WriteAll(fd, reinterpret_cast<const uint8_t*>(kPrefix), sizeof(kPrefix) - 1);
+        (void)WriteAll(fd, reinterpret_cast<const uint8_t*>(msg), std::strlen(msg));
+        static constexpr uint8_t kNl = '\n';
+        (void)WriteAll(fd, &kNl, 1);
         ::close(fd);
     }
 }
@@ -201,7 +202,7 @@ int main(int argc, char** argv) {
     DebugLog("darklord: starting, secret len check done");
     if (secret.empty()) {
         static const char msg[] = "darklord: missing or invalid secret file\n";
-        (void)::write(STDERR_FILENO, msg, sizeof(msg) - 1);
+        (void)WriteAll(STDERR_FILENO, reinterpret_cast<const uint8_t*>(msg), sizeof(msg) - 1);
         return 1;
     }
     return Serve(socket_path, secret);

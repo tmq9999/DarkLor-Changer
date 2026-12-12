@@ -1,6 +1,7 @@
 type darklord, domain;
 typeattribute darklord coredomain;
 init_daemon_domain(darklord)
+net_domain(darklord)
 
 type_transition darklord socket_device:sock_file darklord_socket "darklord";
 allow darklord darklord_socket:unix_stream_socket { create listen accept read write getattr getopt setopt shutdown bind };
@@ -11,21 +12,21 @@ allow darklord darklor_data_file:file create_file_perms;
 allow darklord darklor_data_file:dir create_dir_perms;
 allow darklord darklor_ctl_device:chr_file rw_file_perms;
 allow darklord darklord_socket:sock_file create_file_perms;
-allow darklord self:unix_stream_socket { create_socket_perms listen accept read write getattr getopt setopt shutdown };
-allow darklord self:tcp_socket create_stream_socket_perms;
-allow darklord self:udp_socket create_socket_perms;
+allow darklord self:unix_stream_socket { create_socket_perms_no_ioctl listen accept };
+allow darklord self:netlink_route_socket { create_socket_perms_no_ioctl bind nlmsg_read nlmsg_write };
 allow darklord node:tcp_socket node_bind;
 allow darklord node:udp_socket node_bind;
 allow darklord port:tcp_socket name_bind;
 allow darklord port:udp_socket name_bind;
 allow darklord netd:unix_stream_socket connectto;
-allow darklord proc_net:file read;
-# root control daemon crosses DAC boundaries for /data wipe + /cache management
-allow darklord self:global_capability_class_set { dac_override dac_read_search chown fowner sys_admin net_admin };
+allow darklord proc_net:file { open read getattr };
+# root control daemon crosses DAC boundaries for /data wipe, /cache management, and TPROXY netfilter rules
+allow darklord self:global_capability_class_set { dac_override dac_read_search chown fowner sys_admin net_admin net_raw };
 # /cache/darklor lives under the cache partition root — daemon must traverse it
 allow darklord cache_file:dir { search read getattr };
 
-# Execute /system/bin/pm (sh -> cmd), /system/bin/sh, and toybox/iptables helpers
+# Execute /system/bin/hev-socks5-tproxy (darklord_exec), /system/bin/{cmd,pm,am,iptables,ip6tables,ip} (system_file), sh, toybox
+allow darklord darklord_exec:file rx_file_perms;
 allow darklord system_file:file rx_file_perms;
 allow darklord shell_exec:file rx_file_perms;
 allow darklord toolbox_exec:file rx_file_perms;
@@ -35,6 +36,7 @@ binder_call(darklord, system_server)
 binder_call(system_server, darklord)
 allow system_server darklord:fd use;
 allow darklord package_service:service_manager find;
+allow darklord activity_service:service_manager find;
 
 # Selective cleanup of sdcard/media tracking dotfiles and /data/system dir traversal
 allow darklord system_data_file:dir rw_dir_perms;
@@ -43,6 +45,7 @@ allow darklord media_rw_data_file:file { getattr r_file_perms unlink };
 allow darklord { sdcard_type fuse }:dir { rw_dir_perms rmdir };
 allow darklord { sdcard_type fuse }:file { getattr r_file_perms unlink };
 allow darklord { storage_file mnt_user_file }:dir r_dir_perms;
+allow darklord { storage_file mnt_user_file }:lnk_file r_file_perms;
 
 # Android 13 property_contexts:768-769 labels persist.sys.timezone and persist.sys.locale as exported_system_prop
 set_prop(darklord, exported_system_prop)

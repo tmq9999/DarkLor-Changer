@@ -22,6 +22,7 @@ static constexpr const char* kDefaultResetPackages[] = {
     "com.google.android.gsf",
     "com.android.vending",
     "com.android.webview",
+    "com.google.android.webview",
     "com.android.providers.media",
 };
 
@@ -347,6 +348,7 @@ bool RunCommandWithTimeout(const char* exe_path, char* const argv[], int timeout
         return false;
     }
     if (pid == 0) {
+        (void)::setpgid(0, 0);
         const int devnull = ::open("/dev/null", O_RDWR);
         if (devnull >= 0) {
             (void)::dup2(devnull, STDIN_FILENO);
@@ -382,6 +384,7 @@ bool RunCommandWithTimeout(const char* exe_path, char* const argv[], int timeout
         ::clock_gettime(CLOCK_MONOTONIC, &now);
         const long long now_ns = static_cast<long long>(now.tv_sec) * 1000000000LL + now.tv_nsec;
         if (now_ns >= deadline_ns) {
+            (void)::kill(-pid, SIGKILL);
             (void)::kill(pid, SIGKILL);
             while (::waitpid(pid, &status, 0) < 0 && errno == EINTR) {
             }

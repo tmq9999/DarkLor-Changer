@@ -10,6 +10,7 @@ add_library(darklor_core STATIC
     src/auth_hmac.cpp
     src/backup_stream.cpp
     src/early_init.cpp
+    src/process_exec.cpp
     src/profile_kv.cpp
     src/rpc_protocol.cpp
     src/sha256.cpp
@@ -34,6 +35,8 @@ add_darklor_test(test_rpc_auth tests/test_rpc_auth.cpp)
 add_darklor_test(test_wipe_and_tproxy tests/test_wipe_and_tproxy.cpp)
 target_compile_definitions(test_wipe_and_tproxy PRIVATE DARKLOR_DAEMON_SRC_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 add_darklor_test(test_widevine_hmac tests/test_widevine_hmac.cpp)
+add_darklor_test(test_daemon_ops tests/test_daemon_ops.cpp)
+target_compile_definitions(test_daemon_ops PRIVATE DARKLOR_DAEMON_SRC_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 
 add_executable(darklord src/main.cpp)
 target_link_libraries(darklord PRIVATE darklor_core)
