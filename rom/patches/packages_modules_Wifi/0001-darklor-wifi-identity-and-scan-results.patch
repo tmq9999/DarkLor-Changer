@@ -1,0 +1,363 @@
+diff --git a/framework/java/android/net/wifi/DarkLorWifiBridge.java b/framework/java/android/net/wifi/DarkLorWifiBridge.java
+new file mode 100644
+index 0000000..73ca471
+--- /dev/null
++++ b/framework/java/android/net/wifi/DarkLorWifiBridge.java
+@@ -0,0 +1,78 @@
++package android.net.wifi;
++
++import android.annotation.SuppressLint;
++import android.os.Process;
++import android.text.TextUtils;
++
++import java.lang.reflect.Method;
++
++/**
++ * Package-private reflection bridge from framework-wifi (module_current) to bootclasspath
++ * com.android.internal.os.DarkLorProfileCache. Never touches disk; reads only Zygote-preloaded
++ * NETWORK_WIFI_SSID, NETWORK_WIFI_BSSID, and NETWORK_WIFI_MAC values.
++ */
++final class DarkLorWifiBridge {
++    private static final int PER_USER_RANGE = 100000;
++    private static final Method sWifiSsid;
++    private static final Method sWifiBssid;
++    private static final Method sWifiMac;
++
++    static {
++        Method ssid = null;
++        Method bssid = null;
++        Method mac = null;
++        try {
++            @SuppressLint("PrivateApi")
++            final Class<?> cacheClass =
++                    Class.forName("com.android.internal.os.DarkLorProfileCache");
++            ssid = cacheClass.getMethod("wifiSsid", String.class);
++            bssid = cacheClass.getMethod("wifiBssid", String.class);
++            mac = cacheClass.getMethod("wifiMac", String.class);
++        } catch (Throwable ignored) {
++        }
++        sWifiSsid = ssid;
++        sWifiBssid = bssid;
++        sWifiMac = mac;
++    }
++
++    private DarkLorWifiBridge() {}
++
++    static boolean isAppUid(int uid) {
++        return uid >= Process.FIRST_APPLICATION_UID
++                && (uid % PER_USER_RANGE) >= Process.FIRST_APPLICATION_UID;
++    }
++
++    static String wifiSsid(String fallback) {
++        return invokeString(sWifiSsid, fallback);
++    }
++
++    static String wifiBssid(String fallback) {
++        return invokeString(sWifiBssid, fallback);
++    }
++
++    static String wifiMac(String fallback) {
++        return invokeString(sWifiMac, fallback);
++    }
++
++    static String formatQuotedSsid(String raw) {
++        if (TextUtils.isEmpty(raw)) {
++            return raw;
++        }
++        if (raw.length() >= 2 && raw.startsWith("\"") && raw.endsWith("\"")) {
++            return raw;
++        }
++        return "\"" + raw + "\"";
++    }
++
++    private static String invokeString(Method method, String fallback) {
++        if (method == null) {
++            return fallback;
++        }
++        try {
++            final Object value = method.invoke(null, fallback);
++            return value instanceof String ? (String) value : fallback;
++        } catch (Throwable ignored) {
++            return fallback;
++        }
++    }
++}
+diff --git a/framework/java/android/net/wifi/WifiInfo.java b/framework/java/android/net/wifi/WifiInfo.java
+index 30b326c..79c405f 100644
+--- a/framework/java/android/net/wifi/WifiInfo.java
++++ b/framework/java/android/net/wifi/WifiInfo.java
+@@ -38,6 +38,7 @@ import android.net.TransportInfo;
+ import android.os.Build;
+ import android.os.Parcel;
+ import android.os.Parcelable;
++import android.os.Process;
+ import android.telephony.SubscriptionManager;
+ import android.text.TextUtils;
+ 
+@@ -757,6 +758,12 @@ public class WifiInfo implements TransportInfo, Parcelable {
+      * @return the SSID.
+      */
+     public String getSSID() {
++        if (DarkLorWifiBridge.isAppUid(Process.myUid())) {
++            final String spoofSsid = DarkLorWifiBridge.wifiSsid("");
++            if (!TextUtils.isEmpty(spoofSsid)) {
++                return DarkLorWifiBridge.formatQuotedSsid(spoofSsid);
++            }
++        }
+         if (mWifiSsid != null) {
+             String ssidString = mWifiSsid.toString();
+             if (!TextUtils.isEmpty(ssidString)) {
+@@ -769,6 +776,12 @@ public class WifiInfo implements TransportInfo, Parcelable {
+     /** @hide */
+     @UnsupportedAppUsage
+     public WifiSsid getWifiSsid() {
++        if (DarkLorWifiBridge.isAppUid(Process.myUid())) {
++            final String spoofSsid = DarkLorWifiBridge.wifiSsid("");
++            if (!TextUtils.isEmpty(spoofSsid)) {
++                return WifiSsid.fromUtf8Text(spoofSsid);
++            }
++        }
+         return mWifiSsid;
+     }
+ 
+@@ -860,6 +873,12 @@ public class WifiInfo implements TransportInfo, Parcelable {
+      * @return the BSSID, in the form of a six-byte MAC address: {@code XX:XX:XX:XX:XX:XX}
+      */
+     public String getBSSID() {
++        if (DarkLorWifiBridge.isAppUid(Process.myUid())) {
++            final String spoofBssid = DarkLorWifiBridge.wifiBssid("");
++            if (!TextUtils.isEmpty(spoofBssid)) {
++                return spoofBssid;
++            }
++        }
+         return mBSSID;
+     }
+ 
+@@ -1085,6 +1104,12 @@ public class WifiInfo implements TransportInfo, Parcelable {
+      * {@link android.Manifest.permission#ACCESS_FINE_LOCATION}.
+      */
+     public String getMacAddress() {
++        if (DarkLorWifiBridge.isAppUid(Process.myUid())) {
++            final String spoofMac = DarkLorWifiBridge.wifiMac("");
++            if (!TextUtils.isEmpty(spoofMac)) {
++                return spoofMac;
++            }
++        }
+         return mMacAddress;
+     }
+ 
+diff --git a/service/java/com/android/server/wifi/DarkLorWifiServiceBridge.java b/service/java/com/android/server/wifi/DarkLorWifiServiceBridge.java
+new file mode 100644
+index 0000000..843b95c
+--- /dev/null
++++ b/service/java/com/android/server/wifi/DarkLorWifiServiceBridge.java
+@@ -0,0 +1,168 @@
++package com.android.server.wifi;
++
++import android.annotation.SuppressLint;
++import android.net.wifi.ScanResult;
++import android.net.wifi.WifiInfo;
++import android.net.wifi.WifiSsid;
++import android.os.Process;
++import android.os.SystemClock;
++import android.text.TextUtils;
++
++import java.lang.reflect.Method;
++import java.nio.charset.StandardCharsets;
++import java.util.ArrayList;
++import java.util.List;
++import java.util.Locale;
++
++/**
++ * Package-private reflection bridge from service-wifi (system_server_current) to bootclasspath
++ * com.android.internal.os.DarkLorProfileCache. Supplies spoofed WifiInfo (NETWORK_WIFI_SSID,
++ * NETWORK_WIFI_BSSID, NETWORK_WIFI_MAC) and synthetic ScanResults hiding real nearby APs.
++ */
++final class DarkLorWifiServiceBridge {
++    private static final int PER_USER_RANGE = 100000;
++    private static final String DEFAULT_CAPABILITIES = "[WPA2-PSK-CCMP][RSN-PSK-CCMP][ESS]";
++    private static final Method sWifiSsid;
++    private static final Method sWifiBssid;
++    private static final Method sWifiMac;
++    private static final Method sWifiScanEnabled;
++    private static final Method sProfile;
++
++    static {
++        Method ssid = null;
++        Method bssid = null;
++        Method mac = null;
++        Method scanEnabled = null;
++        Method profile = null;
++        try {
++            @SuppressLint("PrivateApi")
++            final Class<?> cacheClass =
++                    Class.forName("com.android.internal.os.DarkLorProfileCache");
++            ssid = cacheClass.getMethod("wifiSsid", String.class);
++            bssid = cacheClass.getMethod("wifiBssid", String.class);
++            mac = cacheClass.getMethod("wifiMac", String.class);
++            scanEnabled = cacheClass.getMethod("wifiScanSyntheticEnabled");
++            profile = cacheClass.getMethod("profile", String.class);
++        } catch (Throwable ignored) {
++        }
++        sWifiSsid = ssid;
++        sWifiBssid = bssid;
++        sWifiMac = mac;
++        sWifiScanEnabled = scanEnabled;
++        sProfile = profile;
++    }
++
++    private DarkLorWifiServiceBridge() {}
++
++    static boolean isAppUid(int uid) {
++        return uid >= Process.FIRST_APPLICATION_UID
++                && (uid % PER_USER_RANGE) >= Process.FIRST_APPLICATION_UID;
++    }
++
++    static boolean wifiScanSyntheticEnabled() {
++        if (sWifiScanEnabled == null) {
++            return false;
++        }
++        try {
++            final Object value = sWifiScanEnabled.invoke(null);
++            return value instanceof Boolean && ((Boolean) value).booleanValue();
++        } catch (Throwable ignored) {
++            return false;
++        }
++    }
++
++    static void applyToWifiInfo(WifiInfo info) {
++        if (info == null) {
++            return;
++        }
++        final String ssid = invokeString(sWifiSsid, "");
++        if (!TextUtils.isEmpty(ssid)) {
++            info.setSSID(WifiSsid.fromBytes(ssid.getBytes(StandardCharsets.UTF_8)));
++        }
++        final String bssid = invokeString(sWifiBssid, "");
++        if (!TextUtils.isEmpty(bssid)) {
++            info.setBSSID(bssid);
++        }
++        final String mac = invokeString(sWifiMac, "");
++        if (!TextUtils.isEmpty(mac)) {
++            info.setMacAddress(mac);
++        }
++    }
++
++    static List<ScanResult> buildSyntheticScanResults() {
++        final List<ScanResult> results = new ArrayList<>(3);
++        final String primarySsid = invokeString(sWifiSsid, "HomeWifi-5G");
++        final String primaryBssid = invokeString(sWifiBssid, "02:1a:2b:3c:4d:5e");
++        final long nowUs = SystemClock.elapsedRealtimeNanos() / 1000L;
++        results.add(createScanResult(primarySsid, primaryBssid, -52, 5180,
++                ScanResult.CHANNEL_WIDTH_80MHZ, nowUs));
++
++        final int seed = Math.abs((invokeProfile("META_PROFILE_ID") + primaryBssid).hashCode());
++        results.add(createScanResult(
++                "NETGEAR-" + String.format(Locale.US, "%02d", (seed % 89) + 10),
++                deriveNeighborBssid(seed, 1),
++                -68 - (seed % 11),
++                2437,
++                ScanResult.CHANNEL_WIDTH_20MHZ,
++                nowUs));
++        results.add(createScanResult(
++                "TP-Link_" + String.format(Locale.US, "%04X", (seed >>> 4) & 0xFFFF),
++                deriveNeighborBssid(seed, 2),
++                -75 - ((seed >>> 3) % 10),
++                5220,
++                ScanResult.CHANNEL_WIDTH_40MHZ,
++                nowUs));
++        return results;
++    }
++
++    private static ScanResult createScanResult(String ssid, String bssid, int levelDbm,
++            int frequencyMhz, int channelWidth, long timestampUs) {
++        final ScanResult sr = new ScanResult();
++        sr.setWifiSsid(WifiSsid.fromBytes(ssid.getBytes(StandardCharsets.UTF_8)));
++        sr.BSSID = bssid;
++        sr.capabilities = DEFAULT_CAPABILITIES;
++        sr.level = levelDbm;
++        sr.frequency = frequencyMhz;
++        sr.channelWidth = channelWidth;
++        sr.centerFreq0 = frequencyMhz;
++        sr.centerFreq1 = 0;
++        sr.timestamp = timestampUs;
++        return sr;
++    }
++
++    private static String deriveNeighborBssid(int seed, int salt) {
++        final int h = seed ^ (salt * 0x9e3779b9);
++        final int b0 = ((h & 0xFE) | 0x02) & 0xFF;
++        final int b1 = (h >>> 8) & 0xFF;
++        final int b2 = (h >>> 16) & 0xFF;
++        final int b3 = (h >>> 24) & 0xFF;
++        final int b4 = ((h >>> 5) ^ (salt * 37)) & 0xFF;
++        final int b5 = ((h >>> 11) ^ (salt * 73)) & 0xFF;
++        return String.format(Locale.US, "%02x:%02x:%02x:%02x:%02x:%02x",
++                b0, b1, b2, b3, b4, b5);
++    }
++
++    private static String invokeString(Method method, String fallback) {
++        if (method == null) {
++            return fallback;
++        }
++        try {
++            final Object value = method.invoke(null, fallback);
++            return value instanceof String ? (String) value : fallback;
++        } catch (Throwable ignored) {
++            return fallback;
++        }
++    }
++
++    private static String invokeProfile(String key) {
++        if (sProfile == null) {
++            return "";
++        }
++        try {
++            final Object value = sProfile.invoke(null, key);
++            return value instanceof String ? (String) value : "";
++        } catch (Throwable ignored) {
++            return "";
++        }
++    }
++}
+diff --git a/service/java/com/android/server/wifi/WifiServiceImpl.java b/service/java/com/android/server/wifi/WifiServiceImpl.java
+index f8757b4..1df40e6 100644
+--- a/service/java/com/android/server/wifi/WifiServiceImpl.java
++++ b/service/java/com/android/server/wifi/WifiServiceImpl.java
+@@ -4013,7 +4013,11 @@ public class WifiServiceImpl extends BaseWifiService {
+                     Log.v(TAG, "Keeping REDACT_FOR_ACCESS_FINE_LOCATION:" + ignored);
+                 }
+             }
+-            return wifiInfo.makeCopy(redactions);
++            WifiInfo result = wifiInfo.makeCopy(redactions);
++            if (DarkLorWifiServiceBridge.isAppUid(uid)) {
++                DarkLorWifiServiceBridge.applyToWifiInfo(result);
++            }
++            return result;
+         } finally {
+             Binder.restoreCallingIdentity(ident);
+         }
+@@ -4035,6 +4039,10 @@ public class WifiServiceImpl extends BaseWifiService {
+         try {
+             mWifiPermissionsUtil.enforceCanAccessScanResults(callingPackage, callingFeatureId,
+                     uid, null);
++            if (DarkLorWifiServiceBridge.isAppUid(uid)
++                    && DarkLorWifiServiceBridge.wifiScanSyntheticEnabled()) {
++                return DarkLorWifiServiceBridge.buildSyntheticScanResults();
++            }
+             List<ScanResult> scanResults = mWifiThreadRunner.call(
+                     mScanRequestProxy::getScanResults, Collections.emptyList());
+             return scanResults;
+@@ -4068,6 +4076,12 @@ public class WifiServiceImpl extends BaseWifiService {
+ 
+             return mWifiThreadRunner.call(
+                     () -> {
++                        if (DarkLorWifiServiceBridge.isAppUid(uid)
++                                && DarkLorWifiServiceBridge.wifiScanSyntheticEnabled()) {
++                            return mWifiNetworkSuggestionsManager.getMatchingScanResults(
++                                    networkSuggestions,
++                                    DarkLorWifiServiceBridge.buildSyntheticScanResults());
++                        }
+                         if (!ScanResultUtil.validateScanResultList(scanResults)) {
+                             return mWifiNetworkSuggestionsManager.getMatchingScanResults(
+                                     networkSuggestions, mScanRequestProxy.getScanResults());

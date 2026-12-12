@@ -134,3 +134,157 @@ def test_build_java_hooks_all_identity_fields_and_serial():
         "getRadioVersion()",
     ):
         assert field_hook in build_diff, f"missing Build.java hook: {field_hook}"
+
+
+def test_layer4_has_zero_stub_class_fields_and_no_app_disk_reads():
+    layer4_patches = [
+        ("frameworks_base", "0002-darklor-settings-adb-hide-and-ssaid.patch"),
+        ("frameworks_base", "0003-darklor-location-gnss-wifi-bt.patch"),
+        ("frameworks_base", "0004-darklor-sensors-battery-pm-hide.patch"),
+        ("frameworks_opt_telephony", "0001-darklor-telephony-sim-cellinfo.patch"),
+        ("packages_modules_Wifi", "0001-darklor-wifi-identity-and-scan-results.patch"),
+        ("packages_modules_Bluetooth", "0001-darklor-bluetooth-identity.patch"),
+    ]
+    for parts in layer4_patches:
+        p = _patch(*parts)
+        assert not re.search(r"static\s+final\s+Class<\?>", p), f"stub Class<?> field found in {parts}"
+        assert "/cache/darklor" not in p, f"direct /cache/darklor access found in {parts}"
+        assert "FileInputStream" not in p, f"direct FileInputStream found in {parts}"
+
+
+def test_settings_provider_hooks_call_and_query_paths_with_caller_uid():
+    p = _patch("frameworks_base", "0002-darklor-settings-adb-hide-and-ssaid.patch")
+    for needle in (
+        "mSettingsRegistry.getSettingLocked(SETTINGS_TYPE_GLOBAL",
+        "mSettingsRegistry.getSettingLocked(SETTINGS_TYPE_SECURE",
+        "mascaradeSsaidSetting(",
+        "DarkLorSettingsHooks.isCallerAppUid()",
+        "DarkLorSettingsHooks.isHiddenSetting(name)",
+        "DarkLorSettingsHooks.resolveAndroidId(",
+        "DarkLorSettingsHooks.spoofSettingValue(",
+        "DarkLorProfileCache.androidId(",
+        "IDENTIFIERS_ANDROID_ID_MODE",
+        "IDENTIFIERS_ANDROID_ID_SEED",
+    ):
+        assert needle in p, f"missing SettingsProvider hook: {needle}"
+    # SettingsProvider runs as system_server (UID 1000), so calling Process.myUid()-based
+    # DarkLorProfileCache.hideSettingValue() there would always evaluate false.
+    assert "DarkLorProfileCache.hideSettingValue(" not in p
+
+
+def test_location_gnss_and_telephony_framework_hooks_are_real():
+    p = _patch("frameworks_base", "0003-darklor-location-gnss-wifi-bt.patch")
+    assert "SupplicantManager.java" not in p
+    assert "DarkLorWifiIdentity.java" not in p
+    for needle in (
+        "LocationManagerService.java",
+        "LocationProviderManager.java",
+        "GnssStatusProvider.java",
+        "buildSpoofedLocation(",
+        "hasProfileLocation()",
+        "scheduleDarkLorSyntheticPulseLocked()",
+        "buildSyntheticGnssStatus()",
+        "GnssStatus.Builder",
+        "listener.onSvStatusChanged(",
+        "DarkLorProfileCache.gaussianMicroDrift(",
+        "DarkLorProfileCache.locationAltitude(",
+        "out.setMock(false)",
+        "TelephonyManager.java",
+        "ServiceState.java",
+        "EuiccManager.java",
+        "buildDarkLorCellInfoLte()",
+        "DarkLorProfileCache.telephony(\"IMEI0\"",
+        "DarkLorProfileCache.telephony(\"IMEI1\"",
+        "DarkLorProfileCache.telephony(\"MEID\"",
+        "DarkLorProfileCache.telephony(\"IMSI\"",
+        "DarkLorProfileCache.telephony(\"ICCID\"",
+        "DarkLorProfileCache.telephony(\"EID\"",
+        "DarkLorProfileCache.telephony(\"LINE1NUMBER\"",
+        "DarkLorProfileCache.telephony(\"OPERATOR_NAME\"",
+        "DarkLorProfileCache.telephony(\"OPERATOR_NUMERIC\"",
+        "DarkLorProfileCache.telephony(\"COUNTRY_ISO\"",
+        "DarkLorProfileCache.telephony(\"NETWORK_TYPE\"",
+        "return SIM_STATE_READY;",
+    ):
+        assert needle in p, f"missing Location/GNSS/Telephony hook: {needle}"
+
+
+def test_sensors_battery_and_computer_engine_pm_hooks_are_real():
+    p = _patch("frameworks_base", "0004-darklor-sensors-battery-pm-hide.patch")
+    assert "DarkLorSensorHooks.java" not in p
+    for needle in (
+        "core/java/android/hardware/Sensor.java",
+        "core/java/android/hardware/SystemSensorManager.java",
+        "applyDarkLorSpoof()",
+        "resolveDarkLorVendor()",
+        "DarkLorProfileCache.sensorVendor(",
+        "Process.myUid() < Process.FIRST_APPLICATION_UID",
+        "mVendor = mapped;",
+        "BatteryService.java",
+        "DarkLorProfileCache.batteryLevel(",
+        "DarkLorProfileCache.batteryTemperature(",
+        "DarkLorProfileCache.batteryVoltageMv(",
+        "DarkLorProfileCache.batteryHideCharging()",
+        "ComputerEngine.java",
+        "DarkLorProfileCache.isHiddenPackage(ps.getPackageName())",
+        "DarkLorProfileCache.isHiddenPackage(info.activityInfo.packageName)",
+        "PackageManagerService.java",
+    ):
+        assert needle in p, f"missing Sensor/Battery/PM hook: {needle}"
+
+
+def test_opt_telephony_hooks_phone_sub_info_and_subscription_controller():
+    p = _patch("frameworks_opt_telephony", "0001-darklor-telephony-sim-cellinfo.patch")
+    for needle in (
+        "PhoneSubInfoController.java",
+        "SubscriptionController.java",
+        "DarkLorTelephonyIdentity.java",
+        "DarkLorProfileCache.telephony(",
+        "getDeviceIdForPhone(",
+        "getImeiForSubscriber(",
+        '"getSubscriberIdForSubscriber"',
+        "DarkLorTelephonyIdentity.imsi(",
+        "getIccSerialNumberForSubscriber(",
+        "getLine1NumberForSubscriber(",
+        "getMsisdnForSubscriber(",
+        "getActiveSubscriptionInfoList(",
+        "getSimStateForSlotIndex(",
+        "buildSyntheticSubscriptionInfoList()",
+        "buildSyntheticCellInfoLte()",
+        "TelephonyManager.SIM_STATE_READY",
+    ):
+        assert needle in p, f"missing opt/telephony hook: {needle}"
+
+
+def test_packages_modules_wifi_and_bluetooth_real_hooks():
+    wifi = _patch("packages_modules_Wifi", "0001-darklor-wifi-identity-and-scan-results.patch")
+    for needle in (
+        "framework/java/android/net/wifi/WifiInfo.java",
+        "framework/java/android/net/wifi/DarkLorWifiBridge.java",
+        "service/java/com/android/server/wifi/WifiServiceImpl.java",
+        "service/java/com/android/server/wifi/DarkLorWifiServiceBridge.java",
+        "com.android.internal.os.DarkLorProfileCache",
+        "DarkLorWifiBridge.wifiSsid(",
+        "DarkLorWifiBridge.wifiBssid(",
+        "DarkLorWifiBridge.wifiMac(",
+        "DarkLorWifiServiceBridge.applyToWifiInfo(",
+        "DarkLorWifiServiceBridge.buildSyntheticScanResults()",
+        "getScanResults(",
+        "getMatchingScanResults(",
+    ):
+        assert needle in wifi, f"missing Wifi module hook: {needle}"
+
+    bt = _patch("packages_modules_Bluetooth", "0001-darklor-bluetooth-identity.patch")
+    for needle in (
+        "framework/java/android/bluetooth/BluetoothAdapter.java",
+        "framework/java/android/bluetooth/DarkLorBluetoothBridge.java",
+        "service/java/com/android/server/bluetooth/BluetoothManagerService.java",
+        "service/java/com/android/server/bluetooth/DarkLorBluetoothServiceBridge.java",
+        "com.android.internal.os.DarkLorProfileCache",
+        "DarkLorBluetoothBridge.bluetoothMac(",
+        "DarkLorBluetoothBridge.bluetoothName(",
+        "DarkLorBluetoothServiceBridge.bluetoothMac(",
+        "DarkLorBluetoothServiceBridge.bluetoothName(",
+    ):
+        assert needle in bt, f"missing Bluetooth module hook: {needle}"
+
