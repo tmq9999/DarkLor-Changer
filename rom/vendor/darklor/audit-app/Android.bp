@@ -13,7 +13,9 @@ android_app {
 
 cc_library_shared {
     name: "libdarklor_audit_probe",
+    sdk_version: "29",
+    stl: "c++_static",
     srcs: ["jni/native_probe.cpp"],
-    shared_libs: ["liblog", "libnativewindow", "libEGL", "libGLESv2", "libvulkan", "libmediadrm"],
+    shared_libs: ["liblog", "libnativewindow", "libEGL", "libGLESv2", "libvulkan", "libmediandk"],
     cflags: ["-Wall", "-Werror"],
 }

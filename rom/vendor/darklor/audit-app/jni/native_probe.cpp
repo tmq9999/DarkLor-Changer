@@ -8,7 +8,7 @@
 #include <unistd.h>
 #include <GLES2/gl2.h>
 #include <vulkan/vulkan.h>
-#include <media/drm/DrmAPI.h>
+#include <media/NdkMediaDrm.h>
 // glGetString and vkGetPhysicalDeviceProperties are probed through public API surfaces.
 
 static std::string readFile(const char* p){std::ifstream f(p);std::stringstream s;s<<f.rdbuf();return s.str();}
