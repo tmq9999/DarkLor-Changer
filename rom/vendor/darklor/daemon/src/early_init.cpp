@@ -38,8 +38,10 @@ struct KState {
     char kernel_version[128];
 };
 
-// _IOW('D', 0x1, struct KState) = _IOC_WRITE<<30 | 1716<<16 | 'D'<<8 | 0x1
-constexpr unsigned long kIocSetState = 0x46b44401UL;
+// _IOW('D', 0x1, struct darklor_kstate_uapi) with the real sizeof 1720
+// (4x u32 + 4x s32 + 16 + 6 + 2 + 1024 + 5*128 = 1720, not 1716).
+// Verified against the kernel uapi header: DARKLOR_IOC_SET_STATE = 0x46b84401.
+constexpr unsigned long kIocSetState = 0x46b84401UL;
 
 void CopyStr(char* dst, size_t dst_size, std::string_view src) {
     if (dst_size == 0) return;
@@ -160,8 +162,13 @@ const char* PushKernelStateDiagnose(const char* kv_path, const char* ctl_path) {
     st.version = 1;
     st.valid = 1;
     const int rc = ::ioctl(cfd, static_cast<unsigned long>(kIocSetState), &st);
+    const int saved_errno = errno;
     ::close(cfd);
-    return rc == 0 ? "ok" : "ioctl";
+    if (rc == 0) return "ok";
+    // encode errno into the stage string so the host sees the exact failure
+    static char stagebuf[32];
+    std::snprintf(stagebuf, sizeof(stagebuf), "ioctl_e%d", saved_errno);
+    return stagebuf;
 }
 
 }  // namespace darklor
