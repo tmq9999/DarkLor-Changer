@@ -20,11 +20,14 @@ public sealed class DarkLorApiServer : IAsyncDisposable
     private readonly BackupManager? _backupManager;
     private readonly ProfileCoherenceGenerator _generator;
     private readonly CatalogRepository _catalog;
-    private readonly DarkLor.Core.Proxy.ProxyGeoService _geoService = new();
+    private readonly ProxyGeoService _geoService = new();
     private WebApplication? _app;
     public Uri BaseAddress { get; private set; } = new("http://127.0.0.1:0");
     public string? LastWipeMode { get; private set; }
     public string? LastSdkMode { get; private set; }
+    public ProfileV1? LastGeneratedProfile { get; private set; }
+    public OperationOutcome? LastOutcome { get; private set; }
+    public TimeSpan BootTimeout { get; set; } = TimeSpan.FromMinutes(3);
 
     public DarkLorApiServer(int port, DeviceBackend? backend = null, CatalogRepository? catalog = null, BackupManager? backupManager = null)
     {
@@ -37,8 +40,23 @@ public sealed class DarkLorApiServer : IAsyncDisposable
 
     private static string Serial(HttpRequest req) => req.Query["serial"].ToString();
 
-    private static ApiResultDto Ok(string name, string msg, Stopwatch sw) => new(name, true, msg, sw.ElapsedMilliseconds);
-    private static ApiResultDto Fail(string name, string msg, Stopwatch sw) => new(name, false, msg, sw.ElapsedMilliseconds);
+    private static ApiResultDto Ok(string name, string msg, Stopwatch sw, string outcome = "verified")
+        => new(name, true, msg, sw.ElapsedMilliseconds, outcome);
+
+    private static ApiResultDto Fail(string name, string msg, Stopwatch sw, string outcome = "failed")
+        => new(name, false, msg, sw.ElapsedMilliseconds, outcome);
+
+    private ApiResultDto FromOutcome(string name, OperationResult result, Stopwatch sw, string? verifiedMessageOverride = null)
+    {
+        LastOutcome = result.Outcome;
+        return result.Outcome switch
+        {
+            OperationOutcome.Verified => new ApiResultDto(name, true, verifiedMessageOverride ?? "VERIFIED", sw.ElapsedMilliseconds, "verified"),
+            OperationOutcome.Accepted => new ApiResultDto(name, true, "ACCEPTED", sw.ElapsedMilliseconds, "accepted"),
+            OperationOutcome.Unverified => new ApiResultDto(name, false, $"UNVERIFIED:{result.ErrorCode ?? "NO_PROOF"}", sw.ElapsedMilliseconds, "unverified"),
+            _ => new ApiResultDto(name, false, result.ErrorCode ?? result.Message, sw.ElapsedMilliseconds, "failed"),
+        };
+    }
 
     public async Task StartAsync()
     {
@@ -52,7 +70,7 @@ public sealed class DarkLorApiServer : IAsyncDisposable
 
     private void MapRoutes(WebApplication app)
     {
-        app.MapGet("/test", () => new ApiResultDto("TEST", true, "OK", 1));
+        app.MapGet("/test", () => new ApiResultDto("TEST", true, "OK", 1, "verified"));
         app.MapGet("/status", StatusEndpoint);
         app.MapGet("/change", ChangeEndpoint);
         app.MapGet("/changesimonly", ChangeSimOnlyEndpoint);
@@ -61,17 +79,13 @@ public sealed class DarkLorApiServer : IAsyncDisposable
         app.MapGet("/clearproxy", (HttpRequest req) => WriteOp(req, "CLEARPROXY", (client, ct) => client.ClearProxyAsync(ct)));
         app.MapGet("/setsocks", SetSocksEndpoint);
         app.MapGet("/clearsocks", (HttpRequest req) => WriteOp(req, "CLEARSOCKS", (client, ct) => client.ClearProxyAsync(ct)));
-        app.MapGet("/audit", (HttpRequest req) => WriteOp(req, "AUDIT", async (client, ct) =>
-        {
-            var audit = await client.RunSelfAuditAsync(ct);
-            if (audit == null) throw new InvalidOperationException("no audit result");
-        }));
+        app.MapGet("/audit", AuditEndpoint);
         app.MapGet("/setpif", (HttpRequest req) => WriteOp(req, "SETPIF", (client, ct) =>
             client.SetPifAsync(req.Query["json"].ToString(), ct)));
         app.MapGet("/setkeybox", (HttpRequest req) => WriteOp(req, "SETKEYBOX", async (client, ct) =>
         {
             var path = req.Query["file"].ToString();
-            if (!File.Exists(path)) throw new InvalidOperationException("KEYBOX_FILE_NOT_FOUND");
+            if (!File.Exists(path)) throw new FileNotFoundException("KEYBOX_FILE_NOT_FOUND", path);
             await using var fs = File.OpenRead(path);
             await client.SetKeyboxAsync(fs, ct);
         }));
@@ -114,11 +128,32 @@ public sealed class DarkLorApiServer : IAsyncDisposable
         var sw = Stopwatch.StartNew();
         if (string.IsNullOrWhiteSpace(Serial(req))) { await res.WriteAsJsonAsync(Fail("STATUS", "MISSING_SERIAL", sw)); return; }
         if (_backend == null) { await res.WriteAsJsonAsync(Fail("STATUS", "DEVICE_BACKEND_UNAVAILABLE", sw)); return; }
-        var status = await _backend.StatusAsync(Serial(req), req.HttpContext.RequestAborted);
-        if (req.Query["raw"] == "true")
-            await res.WriteAsJsonAsync(status);
-        else
-            await res.WriteAsJsonAsync(Ok("STATUS", string.Join(",", status.Select(p => $"{p.Key}={p.Value}")), sw));
+        try
+        {
+            var status = await _backend.StatusAsync(Serial(req), req.HttpContext.RequestAborted);
+            if (req.Query["raw"] == "true")
+                await res.WriteAsJsonAsync(status);
+            else
+                await res.WriteAsJsonAsync(Ok("STATUS", string.Join(",", status.Select(p => $"{p.Key}={p.Value}")), sw));
+        }
+        catch (DarkLorRpcException ex)
+        {
+            await res.WriteAsJsonAsync(Fail("STATUS", ex.ErrorCode, sw));
+        }
+        catch (Exception ex)
+        {
+            await res.WriteAsJsonAsync(Fail("STATUS", ex.Message, sw));
+        }
+    }
+
+    private async Task<ApiResultDto> AuditEndpoint(HttpRequest req)
+    {
+        var sw = Stopwatch.StartNew();
+        var serial = Serial(req);
+        if (string.IsNullOrWhiteSpace(serial)) return Fail("AUDIT", "MISSING_SERIAL", sw);
+        if (_backend == null) return Fail("AUDIT", "DEVICE_BACKEND_UNAVAILABLE", sw);
+        var result = await _backend.RunSelfAuditAsync(serial, req.HttpContext.RequestAborted);
+        return FromOutcome("AUDIT", result, sw);
     }
 
     private async Task<ApiResultDto> ChangeEndpoint(HttpRequest req)
@@ -126,8 +161,26 @@ public sealed class DarkLorApiServer : IAsyncDisposable
         var sw = Stopwatch.StartNew();
         var serial = Serial(req);
         if (string.IsNullOrWhiteSpace(serial)) return Fail("CHANGE", "MISSING_SERIAL", sw);
-        LastWipeMode = req.Query["factory_reset"] == "true" ? "factory_reset" : "standard";
-        LastSdkMode = req.Query["sdk_mode"] == "pin_a13" ? "PinA13" : "StrictMatch";
+
+        var requestedWipe = NullIfEmpty(req.Query["wipe_mode"]);
+        LastWipeMode = req.Query["factory_reset"] == "true"
+            ? "factory_reset"
+            : (requestedWipe is "lite" or "standard" or "deep" or "factory_reset" ? requestedWipe : "standard");
+
+        var sdkModeRaw = NullIfEmpty(req.Query["sdk_mode"]);
+        SdkSpoofMode? parsedSdkMode = null;
+        if (sdkModeRaw != null)
+        {
+            if (!ProfileCoherenceGenerator.TryParseSdkSpoofMode(sdkModeRaw, out var parsed))
+                return Fail("CHANGE", "INVALID_SDK_MODE", sw);
+            parsedSdkMode = parsed;
+            LastSdkMode = parsed.ToString();
+        }
+        else
+        {
+            LastSdkMode = "StrictMatch";
+        }
+
         if (_backend == null) return Fail("CHANGE", "DEVICE_BACKEND_UNAVAILABLE", sw);
 
         var filter = new ProfileFilter
@@ -135,6 +188,7 @@ public sealed class DarkLorApiServer : IAsyncDisposable
             Brand = NullIfEmpty(req.Query["filter_brand"]),
             Model = NullIfEmpty(req.Query["filter_model"]),
             Os = NullIfEmpty(req.Query["filter_os"]),
+            SdkSpoofMode = parsedSdkMode,
             CountryIso = FirstNonEmpty(req.Query["filter_country"], "us")!,
             CarrierFilter = ParseCarrierFilter(req.Query["filter_carrier"]),
             CustomCarrier = NullIfEmpty(req.Query["custom_carrier"]),
@@ -142,6 +196,9 @@ public sealed class DarkLorApiServer : IAsyncDisposable
             Lon = ParseDouble(req.Query["long"]),
         };
         var profile = _generator.Generate(filter);
+        LastGeneratedProfile = profile;
+        LastSdkMode = profile.Build.SdkSpoofMode.ToString();
+
         // Optional inline proxy: probe it, enrich location to match exit geo, apply in same reboot.
         var proxyRaw = FirstNonEmpty(req.Query["proxy"], req.Query["socks"]);
         ProxySpec? proxySpec = null;
@@ -150,6 +207,7 @@ public sealed class DarkLorApiServer : IAsyncDisposable
         {
             var probe = await _geoService.ProbeAndResolveAsync(proxyRaw!, TimeSpan.FromSeconds(4), req.HttpContext.RequestAborted);
             profile = ProxyGeoService.EnrichFromProbe(profile, probe);
+            LastGeneratedProfile = profile;
             proxySpec = ParseProxy(proxyRaw, "socks5");
             if (proxySpec != null) action = ProxyAction.Replace;
         }
@@ -210,8 +268,12 @@ public sealed class DarkLorApiServer : IAsyncDisposable
         {
             var name = NullIfEmpty(req.Query["filename"]);
             var packages = SplitCsv(req.Query["packages"]);
-            var path = await _backupManager.BackupFromDeviceAsync(serial, new DeviceBackupRequest(name, packages.Count > 0 ? packages : null), req.HttpContext.RequestAborted);
-            return Ok("BACKUPONLY", Path.GetFileName(path), sw);
+            var result = await _backupManager.BackupFromDeviceOutcomeAsync(
+                serial,
+                new DeviceBackupRequest(name, packages.Count > 0 ? packages : null),
+                req.HttpContext.RequestAborted);
+            var fileName = result.Evidence != null && result.Evidence.TryGetValue("file", out var f) ? f : Path.GetFileName(result.Message);
+            return FromOutcome("BACKUPONLY", result, sw, verifiedMessageOverride: fileName);
         }
         catch (Exception ex) { return Fail("BACKUPONLY", ex.Message, sw); }
     }
@@ -219,8 +281,10 @@ public sealed class DarkLorApiServer : IAsyncDisposable
     private async Task<ApiResultDto> BackupEndpoint(HttpRequest req)
     {
         // MiChanger /backup = backup only then (optionally) change.
+        // Fail closed: then_change MUST abort with 0 change commands sent unless backup is Verified.
         var result = await BackupOnlyEndpoint(req);
-        if (!result.Success) return result with { Name = "BACKUP" };
+        if (!result.Success || !string.Equals(result.Outcome, "verified", StringComparison.OrdinalIgnoreCase))
+            return result with { Name = "BACKUP" };
         if (req.Query["then_change"] == "true")
             return await ChangeEndpoint(req) with { Name = "BACKUP" };
         return result with { Name = "BACKUP" };
@@ -231,16 +295,16 @@ public sealed class DarkLorApiServer : IAsyncDisposable
         var sw = Stopwatch.StartNew();
         var serial = Serial(req);
         if (string.IsNullOrWhiteSpace(serial)) return Fail("RESTORE", "MISSING_SERIAL", sw);
-        if (_backupManager == null) return Fail("RESTORE", "BACKUP_UNAVAILABLE", sw);
+        if (_backupManager == null) return Fail("RESTORE", "RESTORE_UNAVAILABLE", sw);
         try
         {
             var path = req.Query["filename"].ToString();
             if (string.IsNullOrWhiteSpace(path)) return Fail("RESTORE", "MISSING_FILENAME", sw);
             if (!Path.IsPathRooted(path))
                 path = Path.Combine(_backupManager.RootDir, path);
-            if (!File.Exists(path)) return Fail("RESTORE", "FILE_NOT_FOUND", sw);
-            await _backupManager.RestoreToDeviceAsync(serial, path, req.HttpContext.RequestAborted);
-            return Ok("RESTORE", "OK", sw);
+            if (!File.Exists(path) && !Directory.Exists(path)) return Fail("RESTORE", "FILE_NOT_FOUND", sw);
+            var result = await _backupManager.RestoreToDeviceOutcomeAsync(serial, path, req.HttpContext.RequestAborted);
+            return FromOutcome("RESTORE", result, sw);
         }
         catch (Exception ex) { return Fail("RESTORE", ex.Message, sw); }
     }
@@ -293,12 +357,12 @@ public sealed class DarkLorApiServer : IAsyncDisposable
     {
         try
         {
-            var result = await _backend!.WriteAsync(serial, "change", async (client, ct2) =>
-                await client.ApplyAndRebootAsync(profile, wipe, action, proxySpec, TimeSpan.FromMinutes(3), ct2), ct);
-            return result.Accepted ? Ok("CHANGE", "OK", sw) : Fail("CHANGE", result.ErrorCode ?? "ERROR", sw);
+            var result = await _backend!.ChangeAndVerifyAsync(serial, profile, wipe, action, proxySpec, BootTimeout, null, ct);
+            return FromOutcome("CHANGE", result, sw);
         }
         catch (Exception ex)
         {
+            LastOutcome = OperationOutcome.Failed;
             return Fail("CHANGE", ex.Message, sw);
         }
     }
@@ -311,11 +375,12 @@ public sealed class DarkLorApiServer : IAsyncDisposable
         if (_backend == null) return Fail(name, "DEVICE_BACKEND_UNAVAILABLE", sw);
         try
         {
-            var result = await _backend.WriteAsync(serial, name, work, req.HttpContext.RequestAborted);
-            return result.Accepted ? Ok(name, "OK", sw) : Fail(name, result.ErrorCode ?? "ERROR", sw);
+            var result = await _backend.ExecuteWriteAsync(serial, name, work, req.HttpContext.RequestAborted);
+            return FromOutcome(name, result, sw);
         }
         catch (Exception ex)
         {
+            LastOutcome = OperationOutcome.Failed;
             return Fail(name, ex.Message, sw);
         }
     }

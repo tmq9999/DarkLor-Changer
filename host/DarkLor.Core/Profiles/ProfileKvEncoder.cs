@@ -16,7 +16,11 @@ public static class ProfileKvEncoder
 
     private static void AddIfNotEmpty(IDictionary<string, string> kv, string key, string? value)
     {
-        if (!string.IsNullOrWhiteSpace(value)) kv[key] = value;
+        if (string.IsNullOrEmpty(value)) return;
+        // Validate before whitespace skipping so "\n", "\r", "\t", or "\0" are rejected instead of ignored.
+        ValidateEntry(key, value);
+        if (string.IsNullOrWhiteSpace(value)) return;
+        kv[key] = value;
     }
 
     private static bool IsValidKey(string key)
@@ -82,7 +86,7 @@ public static class ProfileKvEncoder
             ["BUILD_BASEBAND"] = profile.Build.Baseband,
             ["BUILD_RELEASE"] = profile.Build.Release,
             ["BUILD_SDK"] = profile.Build.Sdk.ToString(),
-            ["BUILD_SDK_SPOOF_MODE"] = profile.Build.SdkSpoofMode.ToString().ToLowerInvariant(),
+            ["BUILD_SDK_SPOOF_MODE"] = ProfileCoherenceGenerator.FormatSdkSpoofMode(profile.Build.SdkSpoofMode),
             ["BUILD_SECURITY_PATCH"] = profile.Build.SecurityPatch,
             ["BUILD_INCREMENTAL"] = profile.Build.Incremental,
             ["BUILD_DESCRIPTION"] = profile.Build.Description,
@@ -143,6 +147,8 @@ public static class ProfileKvEncoder
             ["META_PROFILE_ID"] = profile.Meta.ProfileId,
             ["META_WIDEVINE_SEED"] = profile.Meta.WidevineSeed,
         };
+        AddIfNotEmpty(kv, "LOCATION_TIMEZONE", profile.Location.Timezone);
+        AddIfNotEmpty(kv, "LOCATION_LOCALE", profile.Location.Locale);
         AddIfNotEmpty(kv, "BUILD_ID", profile.Build.BuildId);
         AddIfNotEmpty(kv, "BUILD_FLAVOR", profile.Build.Flavor);
         AddIfNotEmpty(kv, "BUILD_HOST", profile.Build.Host);

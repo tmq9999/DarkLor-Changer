@@ -10,7 +10,8 @@ public sealed record RpcResponse(JsonDocument Header)
     public string? Data(string key)
     {
         if (!Header.RootElement.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Object) return null;
-        return data.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+        if (!data.TryGetProperty(key, out var v)) return null;
+        return ElementToString(v);
     }
 
     public IReadOnlyDictionary<string, string> DataAll()
@@ -18,10 +19,21 @@ public sealed record RpcResponse(JsonDocument Header)
         var map = new Dictionary<string, string>(StringComparer.Ordinal);
         if (Header.RootElement.TryGetProperty("data", out var data) && data.ValueKind == JsonValueKind.Object)
             foreach (var prop in data.EnumerateObject())
-                if (prop.Value.ValueKind == JsonValueKind.String)
-                    map[prop.Name] = prop.Value.GetString()!;
+            {
+                var s = ElementToString(prop.Value);
+                if (s != null) map[prop.Name] = s;
+            }
         return map;
     }
+
+    private static string? ElementToString(JsonElement v) => v.ValueKind switch
+    {
+        JsonValueKind.String => v.GetString(),
+        JsonValueKind.True => "true",
+        JsonValueKind.False => "false",
+        JsonValueKind.Number => v.GetRawText(),
+        _ => null,
+    };
 
     public long StreamBytes => Header.RootElement.TryGetProperty("stream_bytes", out var sb) ? sb.GetInt64() : 0;
 }

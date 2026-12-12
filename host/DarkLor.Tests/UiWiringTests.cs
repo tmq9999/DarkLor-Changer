@@ -1,22 +1,38 @@
-using DarkLor.Api;
 using DarkLor.Core;
 using DarkLor.Core.Adb;
-using DarkLor.Core.Backup;
 using DarkLor.Core.Devices;
 using DarkLor.Core.Models;
 using DarkLor.Tests.Harness;
-using DarkLor.UI;
+using DarkLor.UI.Localization;
 using DarkLor.UI.Tabs;
 using Xunit;
 
 namespace DarkLor.Tests;
 
-// UI wiring: tab buttons must invoke real host services (device scan, change,
-// backup, install, API lifecycle) — verified against the mock daemon + fake adb.
+// UI wiring: tab buttons invoke real host services and surface honest OperationOutcome
+// states (Verified vs Unverified "Chưa xác minh" vs Failed), distinct generated profiles,
+// per-step progress, and disabled unverified backup/restore buttons.
 [Collection("STA")]
 public class UiWiringTests
 {
     private const string Secret = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
+
+    // WindowsFormsSynchronizationContext.AutoInstall is [ThreadStatic]: disable it on the
+    // exact calling thread before constructing WinForms Controls on pumpless xUnit threads
+    // so subsequent awaits never deadlock waiting for a Win32 message loop.
+    private static T CreateHeadless<T>(Func<T> factory)
+    {
+        var prev = WindowsFormsSynchronizationContext.AutoInstall;
+        WindowsFormsSynchronizationContext.AutoInstall = false;
+        try
+        {
+            return factory();
+        }
+        finally
+        {
+            WindowsFormsSynchronizationContext.AutoInstall = prev;
+        }
+    }
 
     private static (HostServices services, FakeAdb transport) MakeServices(int port, string backupDir)
     {
@@ -44,10 +60,139 @@ public class UiWiringTests
         var dir = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString());
         var (services, transport) = MakeServices(0, dir);
         transport.DevicesOutput = "List of devices attached\nR28M100001A\tdevice\nemulator-5554\toffline\n";
-        var tab = new DevicesChangeTab(services);
+        using var tab = CreateHeadless(() => new DevicesChangeTab(services));
         await tab.RefreshDevicesAsync();
         Assert.Single(tab.DeviceRows);
         Assert.Equal("R28M100001A", tab.DeviceRows[0]);
+    }
+
+    [Fact]
+    public async Task DevicesChangeTab_Change_GeneratesDistinctCoherentProfiles_HonorsCombos_AndVerifiesReadback()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString());
+        await using var daemon = new MockDarkLordServer(Secret) { CloseOnApplyAndReboot = true };
+        await daemon.StartAsync();
+        var (services, transport) = MakeServices(daemon.Port, dir);
+        transport.DevicesOutput = "List of devices attached\nDEV_UI_1\tdevice\n";
+
+        var prevCulture = Strings.CurrentCulture;
+        Strings.CurrentCulture = "vi-VN";
+        try
+        {
+            using var tab = CreateHeadless(() => new DevicesChangeTab(services));
+            await tab.RefreshDevicesAsync();
+            tab.SelectedSdkMode = "upward_safe";
+            tab.SelectedWipeMode = "deep";
+
+            var first = await tab.ChangeAsync();
+            Assert.NotNull(first);
+            Assert.Equal(OperationOutcome.Verified, first!.Outcome);
+            var p1 = tab.LastGeneratedProfile;
+            Assert.NotNull(p1);
+            Assert.NotEqual("SAMPLE123", p1!.Hardware.SerialNo);
+            Assert.Equal(SdkSpoofMode.UpwardSafe, p1.Build.SdkSpoofMode);
+            Assert.Equal("deep", daemon.LastWipeMode);
+            Assert.Contains("BUILD_SDK_SPOOF_MODE=upward_safe\n", daemon.LastProfileKv ?? "");
+            Assert.Contains(tab.ProgressLog, s => s.StartsWith("generate_profile:", StringComparison.Ordinal));
+            Assert.Contains(tab.ProgressLog, s => s.StartsWith("apply_reboot:", StringComparison.Ordinal));
+            Assert.Contains(tab.ProgressLog, s => s.StartsWith("verify_status:", StringComparison.Ordinal));
+            Assert.Contains(tab.ProgressLog, s => s.StartsWith("verify_early_init:", StringComparison.Ordinal));
+            Assert.Contains(tab.ProgressLog, s => s.StartsWith("verify_identity:", StringComparison.Ordinal));
+            Assert.Equal(Strings.Get("Outcome_Verified", "vi-VN"), tab.LastStatusText);
+
+            // Second consecutive change with pin_a13 + lite produces a distinct coherent profile.
+            tab.SelectedSdkMode = "pin_a13";
+            tab.SelectedWipeMode = "lite";
+            var second = await tab.ChangeAsync();
+            Assert.NotNull(second);
+            Assert.Equal(OperationOutcome.Verified, second!.Outcome);
+            var p2 = tab.LastGeneratedProfile;
+            Assert.NotNull(p2);
+            Assert.Equal(SdkSpoofMode.PinA13, p2!.Build.SdkSpoofMode);
+            Assert.Equal("lite", daemon.LastWipeMode);
+            Assert.NotEqual(p1.Meta.ProfileId, p2.Meta.ProfileId);
+            Assert.NotEqual(p1.Telephony.Imei0, p2.Telephony.Imei0);
+            Assert.NotEqual(p1.Hardware.SerialNo, p2.Hardware.SerialNo);
+        }
+        finally
+        {
+            Strings.CurrentCulture = prevCulture;
+        }
+    }
+
+    [Fact]
+    public async Task DevicesChangeTab_ShowsUnverifiedInVietnameseAndEnglish_NeverClaimsVerifiedWithoutProof()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString());
+        await using var daemon = new MockDarkLordServer(Secret)
+        {
+            CloseOnApplyAndReboot = true,
+            EarlyInitPushed = false,
+            EarlyInitStage = "open_ctl",
+        };
+        await daemon.StartAsync();
+        var (services, transport) = MakeServices(daemon.Port, dir);
+        transport.DevicesOutput = "List of devices attached\nDEV_UI_2\tdevice\n";
+
+        var prevCulture = Strings.CurrentCulture;
+        try
+        {
+            Strings.CurrentCulture = "vi-VN";
+            using var tab = CreateHeadless(() => new DevicesChangeTab(services) { BootTimeout = TimeSpan.FromMilliseconds(200) });
+            await tab.RefreshDevicesAsync();
+
+            var unverified = await tab.ChangeAsync();
+            Assert.Equal(OperationOutcome.Unverified, unverified!.Outcome);
+            Assert.Contains("Chưa xác minh", tab.LastStatusText);
+            Assert.DoesNotContain("Đã xác minh", tab.LastStatusText);
+
+            // Disconnect / reboot timeout -> Unverified in en-US, sent strictly once.
+            Strings.CurrentCulture = "en-US";
+            transport.WaitState = "offline";
+            var countBefore = daemon.CountCommands("APPLY_AND_REBOOT");
+            var timedOut = await tab.ChangeAsync();
+            Assert.Equal(OperationOutcome.Unverified, timedOut!.Outcome);
+            Assert.Contains("Unverified", tab.LastStatusText);
+            Assert.DoesNotContain("Verified", tab.LastStatusText);
+            Assert.Equal(countBefore + 1, daemon.CountCommands("APPLY_AND_REBOOT"));
+
+            // Explicit daemon error -> Failed.
+            transport.WaitState = "device";
+            daemon.FailNextCommandWith = "ERR_IO";
+            var failed = await tab.ChangeAsync();
+            Assert.Equal(OperationOutcome.Failed, failed!.Outcome);
+            Assert.Contains("ERR_IO", tab.LastStatusText);
+        }
+        finally
+        {
+            Strings.CurrentCulture = prevCulture;
+        }
+    }
+
+    [Fact]
+    public async Task IntegrityAuditTab_ShowsUnverified_WhenDaemonReturnsAuditPending()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString());
+        await using var daemon = new MockDarkLordServer(Secret) { AuditResponseValue = "pending" };
+        await daemon.StartAsync();
+        var (services, transport) = MakeServices(daemon.Port, dir);
+        transport.DevicesOutput = "List of devices attached\nDEV_AUD\tdevice\n";
+
+        var prevCulture = Strings.CurrentCulture;
+        Strings.CurrentCulture = "vi-VN";
+        try
+        {
+            using var tab = CreateHeadless(() => new IntegrityAuditTab(services));
+            var res = await tab.AuditAsync();
+            Assert.NotNull(res);
+            Assert.Equal(OperationOutcome.Unverified, res!.Outcome);
+            Assert.Contains("Chưa xác minh", tab.StatusText);
+            Assert.DoesNotContain("Đã xác minh", tab.StatusText);
+        }
+        finally
+        {
+            Strings.CurrentCulture = prevCulture;
+        }
     }
 
     [Fact]
@@ -55,7 +200,7 @@ public class UiWiringTests
     {
         var dir = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString());
         var (services, _) = MakeServices(0, dir);
-        var tab = new ApiSettingsTab(services);
+        using var tab = CreateHeadless(() => new ApiSettingsTab(services));
         await tab.StartApiAsync();
         Assert.True(services.ApiRunning);
         Assert.True(services.ApiPort > 0);
@@ -64,15 +209,44 @@ public class UiWiringTests
     }
 
     [Fact]
-    public async Task BackupRestoreTab_RefreshListsArchives_AndBackupCreatesEntry()
+    public async Task BackupRestoreTab_RefreshListsArchives_DisablesUnverifiedButtonsByDefault_AndFailsClosed()
     {
         var dir = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString());
         Directory.CreateDirectory(dir);
-        var (services, _) = MakeServices(0, dir);
-        await File.WriteAllBytesAsync(Path.Combine(dir, "seed.tar.zst"), new byte[] { 1 });
-        var tab = new BackupRestoreTab(services);
-        tab.RefreshList();
-        Assert.Contains("seed.tar.zst", tab.ListedFiles);
+        await using var daemon = new MockDarkLordServer(Secret)
+        {
+            BackupUnavailable = true,
+            RestoreLegacyFlagOnly = true,
+        };
+        await daemon.StartAsync();
+        var (services, transport) = MakeServices(daemon.Port, dir);
+        transport.DevicesOutput = "List of devices attached\nDEV_BAK\tdevice\n";
+        await File.WriteAllBytesAsync(Path.Combine(dir, "seed.tar.zst"), new byte[] { 1, 2, 3 });
+
+        var prevCulture = Strings.CurrentCulture;
+        Strings.CurrentCulture = "vi-VN";
+        try
+        {
+            using var defaultTab = CreateHeadless(() => new BackupRestoreTab(services));
+            defaultTab.RefreshList();
+            Assert.Contains("seed.tar.zst", defaultTab.ListedFiles);
+            Assert.False(defaultTab.IsBackupButtonEnabled);
+            Assert.False(defaultTab.IsRestoreButtonEnabled);
+            var blocked = await defaultTab.BackupAsync("DEV_BAK");
+            Assert.Equal(OperationOutcome.Failed, blocked.Outcome);
+            Assert.Equal("BACKUP_UNAVAILABLE", blocked.ErrorCode);
+
+            // When explicitly enabled against an unverified legacy restore daemon, UI displays "Chưa xác minh".
+            using var enabledTab = CreateHeadless(() => new BackupRestoreTab(services, enableVerifiedBackupRestore: true));
+            var restoreRes = await enabledTab.RestoreAsync("seed.tar.zst", "DEV_BAK");
+            Assert.Equal(OperationOutcome.Unverified, restoreRes.Outcome);
+            Assert.Contains("Chưa xác minh", enabledTab.StatusText);
+            Assert.DoesNotContain("Đã xác minh", enabledTab.StatusText);
+        }
+        finally
+        {
+            Strings.CurrentCulture = prevCulture;
+        }
     }
 
     [Fact]
@@ -81,7 +255,7 @@ public class UiWiringTests
         var dir = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString());
         Directory.CreateDirectory(dir);
         var (services, transport) = MakeServices(0, dir);
-        var tab = new AppsScriptsTab(services);
+        using var tab = CreateHeadless(() => new AppsScriptsTab(services));
         var apk = Path.Combine(dir, "x.apk");
         await File.WriteAllTextAsync(apk, "x");
         transport.RunLog.Clear();
@@ -94,11 +268,12 @@ public class UiWiringTests
     {
         private readonly int _port;
         public string DevicesOutput { get; set; } = "List of devices attached\n";
+        public string WaitState { get; set; } = "device";
         public List<string> RunLog { get; } = new();
         public FakeAdb(int port) => _port = port;
         public Task<int> ForwardAsync(string hwSerial, string remoteSpec, CancellationToken ct) => Task.FromResult(_port);
         public Task RemoveForwardAsync(string hwSerial, int localPort, CancellationToken ct) => Task.CompletedTask;
-        public Task<string> WaitForDeviceAsync(string hwSerial, TimeSpan timeout, CancellationToken ct) => Task.FromResult("device");
+        public Task<string> WaitForDeviceAsync(string hwSerial, TimeSpan timeout, CancellationToken ct) => Task.FromResult(WaitState);
         public Task<string> RunAsync(string hwSerial, string args, CancellationToken ct) { RunLog.Add(args); return Task.FromResult(args == "devices" ? DevicesOutput : "Success"); }
     }
 }

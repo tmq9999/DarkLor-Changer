@@ -7,6 +7,23 @@ using DarkLor.Core.Profiles;
 
 namespace DarkLor.Core.Rpc;
 
+public sealed class DarkLorRpcException : InvalidOperationException
+{
+    public string Command { get; }
+    public string ErrorCode { get; }
+
+    public DarkLorRpcException(string command, string errorCode, string? message = null)
+        : base(message ?? $"{command} failed: {errorCode}")
+    {
+        Command = command;
+        ErrorCode = errorCode;
+    }
+}
+
+public sealed record BackupStreamProof(long BytesWritten, string Sha256Hex, string Format);
+
+public sealed record RestoreStreamProof(long BytesSent, string Sha256Hex);
+
 public sealed class DarkLorRpcClient : IAsyncDisposable
 {
     private readonly IAdbTransport _transport;
@@ -24,16 +41,20 @@ public sealed class DarkLorRpcClient : IAsyncDisposable
     }
 
     public string? CurrentSecret { get; private set; }
+    public TimeSpan? RpcTimeout { get; set; }
 
     public async Task ConnectAndAuthenticateAsync(string secretHex, CancellationToken ct)
     {
         await ConnectAsync(ct);
         CurrentSecret = secretHex;
         var challenge = await SendAsync("AUTH_CHALLENGE", new Dictionary<string, string>(), null, null, ct);
+        if (!challenge.Ok)
+            throw new DarkLorRpcException("AUTH_CHALLENGE", challenge.ErrorCode ?? "ERR_AUTH_FAILED", $"AUTH_CHALLENGE failed: {challenge.ErrorCode}");
         var nonce = challenge.Data("nonce") ?? throw new InvalidOperationException("daemon returned no nonce");
         var hmac = Convert.ToHexString(new HMACSHA256(Convert.FromHexString(secretHex)).ComputeHash(Encoding.ASCII.GetBytes(nonce))).ToLowerInvariant();
         var verify = await SendAsync("AUTH_VERIFY", new Dictionary<string, string> { ["hmac"] = hmac }, null, null, ct);
-        if (!verify.Ok) throw new InvalidOperationException($"AUTH failed: {verify.ErrorCode}");
+        if (!verify.Ok)
+            throw new DarkLorRpcException("AUTH_VERIFY", verify.ErrorCode ?? "ERR_AUTH_FAILED", $"AUTH failed: {verify.ErrorCode}");
         _authenticated = true;
     }
 
@@ -62,8 +83,9 @@ public sealed class DarkLorRpcClient : IAsyncDisposable
             payload["fail_closed"] = proxySpec.FailClosed ? "1" : "0";
         }
 
+        // Send APPLY_AND_REBOOT strictly once (never auto-retry on timeout/disconnect).
         // The daemon may legitimately close the socket mid-reboot; only in-flight
-        // transport errors are tolerated — a daemon ERR_* response is never swallowed.
+        // transport drop errors are tolerated — a daemon ERR_* response or timeout is never swallowed.
         RpcResponse? response = null;
         try
         {
@@ -74,7 +96,9 @@ public sealed class DarkLorRpcClient : IAsyncDisposable
             // device may close during reboot
         }
         if (response != null && !response.Ok)
-            throw new InvalidOperationException($"APPLY_AND_REBOOT rejected: {response.ErrorCode}");
+            throw new DarkLorRpcException("APPLY_AND_REBOOT", response.ErrorCode ?? "ERR_APPLY_FAILED", $"APPLY_AND_REBOOT rejected: {response.ErrorCode}");
+        if (response != null && string.Equals(response.Data("rebooting"), "false", StringComparison.OrdinalIgnoreCase))
+            throw new DarkLorRpcException("APPLY_AND_REBOOT", "ERR_REBOOT_FAILED", "APPLY_AND_REBOOT reported rebooting=false");
 
         await CloseConnectionAsync(ct);
         var state = await _transport.WaitForDeviceAsync(_hwSerial, bootTimeout, ct);
@@ -86,6 +110,14 @@ public sealed class DarkLorRpcClient : IAsyncDisposable
     public async Task<IReadOnlyDictionary<string, string>> GetStatusAsync(CancellationToken ct)
     {
         var r = await SendAuthed("STATUS", new(), ct);
+        EnsureOk(r, "STATUS");
+        return r.DataAll();
+    }
+
+    public async Task<IReadOnlyDictionary<string, string>> EarlyInitAsync(CancellationToken ct)
+    {
+        var r = await SendAuthed("EARLY_INIT", new(), ct);
+        EnsureOk(r, "EARLY_INIT");
         return r.DataAll();
     }
 
@@ -178,18 +210,75 @@ public sealed class DarkLorRpcClient : IAsyncDisposable
         EnsureOk(r, "SET_BATTERY");
     }
 
-    public async Task BackupStreamAsync(BackupRequest request, Stream dest, CancellationToken ct)
+    // Fail-closed BACKUP_STREAM: rejects explicit daemon BACKUP_UNAVAILABLE,
+    // 0-byte streams, truncated streams, missing format/sha256 proof, or SHA-256 mismatch.
+    public async Task<BackupStreamProof> BackupStreamAsync(BackupRequest request, Stream dest, CancellationToken ct)
     {
         var payload = new Dictionary<string, string>();
         if (request.Packages is { Count: > 0 }) payload["packages"] = string.Join(',', request.Packages);
-        var r = await SendAuthed("BACKUP_STREAM", payload, ct, bodyDest: dest);
+
+        using var hashingDest = new HashingWriteStream(dest);
+        var r = await SendAuthed("BACKUP_STREAM", payload, ct, bodyDest: hashingDest);
         EnsureOk(r, "BACKUP_STREAM");
+
+        if (r.StreamBytes <= 0 || hashingDest.BytesWritten <= 0)
+            throw new InvalidDataException("BACKUP_EMPTY_STREAM");
+        if (hashingDest.BytesWritten != r.StreamBytes)
+            throw new EndOfStreamException("BACKUP_TRUNCATED_STREAM");
+
+        var format = r.Data("format");
+        var expectedSha = r.Data("sha256");
+        if (!string.Equals(format, "darklor-v1", StringComparison.Ordinal) || !IsSha256Hex(expectedSha))
+            throw new InvalidDataException("BACKUP_MISSING_INTEGRITY_PROOF");
+
+        var actualSha = hashingDest.GetHashHex();
+        if (!FixedTimeHexEquals(actualSha, expectedSha!))
+            throw new InvalidDataException("BACKUP_INTEGRITY_MISMATCH");
+
+        return new BackupStreamProof(hashingDest.BytesWritten, actualSha, format!);
     }
 
-    public async Task RestoreStreamAsync(Stream archive, CancellationToken ct)
+    // Fail-closed RESTORE_STREAM: rejects empty archives, daemon RESTORE_UNAVAILABLE,
+    // and legacy flag-only OK responses lacking verified=true + matching SHA-256 proof.
+    public async Task<RestoreStreamProof> RestoreStreamAsync(Stream archive, CancellationToken ct)
     {
+        ArgumentNullException.ThrowIfNull(archive);
+        if (!archive.CanSeek)
+            throw new ArgumentException("RESTORE_STREAM requires a seekable archive stream.", nameof(archive));
+
+        var startPos = archive.Position;
+        var length = archive.Length - startPos;
+        if (length <= 0)
+            throw new InvalidDataException("RESTORE_EMPTY_ARCHIVE");
+
+        string sentSha;
+        using (var hasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA256))
+        {
+            var buf = new byte[64 * 1024];
+            int n;
+            while ((n = await archive.ReadAsync(buf, ct)) > 0)
+            {
+                hasher.AppendData(buf, 0, n);
+            }
+            sentSha = Convert.ToHexString(hasher.GetHashAndReset()).ToLowerInvariant();
+        }
+        archive.Position = startPos;
+
         var r = await SendAuthed("RESTORE_STREAM", new(), ct, streamBody: archive);
         EnsureOk(r, "RESTORE_STREAM");
+
+        var restored = r.Data("restored");
+        var verified = r.Data("verified");
+        var remoteSha = r.Data("sha256");
+        if (!string.Equals(restored, "true", StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(verified, "true", StringComparison.OrdinalIgnoreCase) ||
+            !IsSha256Hex(remoteSha) ||
+            !FixedTimeHexEquals(sentSha, remoteSha!))
+        {
+            throw new InvalidDataException("RESTORE_UNVERIFIED");
+        }
+
+        return new RestoreStreamProof(length, sentSha);
     }
 
     public async Task<string?> RunSelfAuditAsync(CancellationToken ct)
@@ -197,6 +286,13 @@ public sealed class DarkLorRpcClient : IAsyncDisposable
         var r = await SendAuthed("RUN_SELF_AUDIT", new(), ct);
         EnsureOk(r, "RUN_SELF_AUDIT");
         return r.Data("audit");
+    }
+
+    public async Task<IReadOnlyDictionary<string, string>> RunSelfAuditDataAsync(CancellationToken ct)
+    {
+        var r = await SendAuthed("RUN_SELF_AUDIT", new(), ct);
+        EnsureOk(r, "RUN_SELF_AUDIT");
+        return r.DataAll();
     }
 
     private Task<RpcResponse> SendAuthed(string cmd, Dictionary<string, string> payload, CancellationToken ct, Stream? streamBody = null, Stream? bodyDest = null)
@@ -214,7 +310,30 @@ public sealed class DarkLorRpcClient : IAsyncDisposable
 
     private static void EnsureOk(RpcResponse r, string cmd)
     {
-        if (!r.Ok) throw new InvalidOperationException($"{cmd} failed: {r.ErrorCode}");
+        if (!r.Ok)
+        {
+            var code = string.IsNullOrWhiteSpace(r.ErrorCode) ? $"{cmd}_FAILED" : r.ErrorCode!;
+            throw new DarkLorRpcException(cmd, code);
+        }
+    }
+
+    private static bool IsSha256Hex(string? value)
+    {
+        if (string.IsNullOrEmpty(value) || value.Length != 64) return false;
+        foreach (var c in value)
+        {
+            var hex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+            if (!hex) return false;
+        }
+        return true;
+    }
+
+    private static bool FixedTimeHexEquals(string a, string b)
+    {
+        if (a.Length != b.Length) return false;
+        return CryptographicOperations.FixedTimeEquals(
+            Encoding.ASCII.GetBytes(a.ToLowerInvariant()),
+            Encoding.ASCII.GetBytes(b.ToLowerInvariant()));
     }
 
     private async Task ConnectAsync(CancellationToken ct)
@@ -243,11 +362,24 @@ public sealed class DarkLorRpcClient : IAsyncDisposable
         var id = $"h{Interlocked.Increment(ref _requestSeq):x8}";
         // stream_bytes is mandatory on the daemon wire contract — DecodeRequest
         // rejects frames missing it. Always send it, even zero.
-        object header = streamBody == null
-            ? new { id, cmd, payload, stream_bytes = 0L }
-            : new { id, cmd, payload, stream_bytes = streamBody.Length };
-        await RpcFraming.WriteAsync(_stream!, header, streamBody, ct);
-        return await RpcFraming.ReadAsync(_stream!, bodyDest, ct);
+        long streamLen = streamBody == null ? 0L : (streamBody.Length - streamBody.Position);
+        object header = new { id, cmd, payload, stream_bytes = streamLen };
+
+        using var timeoutCts = RpcTimeout.HasValue
+            ? CancellationTokenSource.CreateLinkedTokenSource(ct)
+            : null;
+        if (timeoutCts != null) timeoutCts.CancelAfter(RpcTimeout!.Value);
+        var effectiveCt = timeoutCts?.Token ?? ct;
+
+        try
+        {
+            await RpcFraming.WriteAsync(_stream!, header, streamBody, effectiveCt);
+            return await RpcFraming.ReadAsync(_stream!, bodyDest, effectiveCt);
+        }
+        catch (OperationCanceledException) when (timeoutCts != null && !ct.IsCancellationRequested)
+        {
+            throw new TimeoutException($"{cmd} timed out after {RpcTimeout!.Value.TotalMilliseconds:F0}ms");
+        }
     }
 
     private void EnsureAuth()
@@ -258,6 +390,55 @@ public sealed class DarkLorRpcClient : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         try { await CloseConnectionAsync(CancellationToken.None); } catch { }
+    }
+
+    private sealed class HashingWriteStream : Stream
+    {
+        private readonly Stream _inner;
+        private readonly IncrementalHash _hasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        public long BytesWritten { get; private set; }
+
+        public HashingWriteStream(Stream inner) => _inner = inner;
+
+        public string GetHashHex() => Convert.ToHexString(_hasher.GetHashAndReset()).ToLowerInvariant();
+
+        public override bool CanRead => false;
+        public override bool CanSeek => false;
+        public override bool CanWrite => true;
+        public override long Length => BytesWritten;
+        public override long Position { get => BytesWritten; set => throw new NotSupportedException(); }
+        public override void Flush() => _inner.Flush();
+        public override Task FlushAsync(CancellationToken cancellationToken) => _inner.FlushAsync(cancellationToken);
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+
+        public override void Write(byte[] buffer, int offset, int count)
+        {
+            _hasher.AppendData(buffer, offset, count);
+            _inner.Write(buffer, offset, count);
+            BytesWritten += count;
+        }
+
+        public override async ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            _hasher.AppendData(buffer.Span);
+            await _inner.WriteAsync(buffer, cancellationToken);
+            BytesWritten += buffer.Length;
+        }
+
+        public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
+        {
+            _hasher.AppendData(buffer, offset, count);
+            BytesWritten += count;
+            return _inner.WriteAsync(buffer, offset, count, cancellationToken);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) _hasher.Dispose();
+            base.Dispose(disposing);
+        }
     }
 }
 

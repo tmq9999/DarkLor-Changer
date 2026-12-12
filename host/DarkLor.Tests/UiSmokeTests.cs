@@ -15,6 +15,8 @@ public class UiSmokeTests
     {
         "Btn_Change", "Btn_Backup", "Btn_Restore", "Btn_Audit", "Btn_Install",
         "Btn_RunScript", "Btn_ClearProxy", "Btn_StartApi", "Btn_StopApi", "Btn_LoadPif",
+        "Outcome_Verified", "Outcome_Unverified", "Outcome_Accepted", "Outcome_Failed",
+        "Msg_BackupDisabled",
     };
 
     [Fact]

@@ -109,6 +109,7 @@ public class ProfileCoherenceTests
             "NETWORK_WIFI_MAC", "NETWORK_WIFI_SSID", "NETWORK_WIFI_BSSID",
             "NETWORK_BLUETOOTH_MAC", "NETWORK_BLUETOOTH_NAME",
             "LOCATION_LATITUDE", "LOCATION_LONGITUDE", "LOCATION_ACCURACY_M", "LOCATION_GNSS_SV_COUNT",
+            "LOCATION_TIMEZONE", "LOCATION_LOCALE",
             "TELEPHONY_IMEI0", "TELEPHONY_IMSI", "TELEPHONY_ICCID",
             "BATTERY_LEVEL_START", "BATTERY_TEMP_DECIDEGC", "BATTERY_VOLTAGE_MV",
             "IDENTIFIERS_ANDROID_ID_MODE", "IDENTIFIERS_ANDROID_ID_SEED",
@@ -160,6 +161,96 @@ public class ProfileCoherenceTests
         var oversized = baseProfile with { Build = baseProfile.Build with { NativeSdkPropPackages = hugePackages } };
         Assert.Throws<ArgumentException>(() => ProfileKvEncoder.Encode(oversized));
         Assert.False(ProfileValidator.Validate(oversized).IsValid);
+    }
+
+    [Fact]
+    public void KvEncoder_EmitsLocationTimezoneAndLocale_AndValidatesAgainstControlChars()
+    {
+        var sample = ProfileV1.CreateSample();
+        var encoded = ProfileKvEncoder.Encode(sample);
+        Assert.Contains("LOCATION_TIMEZONE=America/Toronto\n", encoded);
+        Assert.Contains("LOCATION_LOCALE=en-US\n", encoded);
+
+        // Empty timezone/locale omitted cleanly.
+        var emptyGeo = sample with { Location = sample.Location with { Timezone = "", Locale = "" } };
+        var encodedEmpty = ProfileKvEncoder.Encode(emptyGeo);
+        Assert.DoesNotContain("LOCATION_TIMEZONE=", encodedEmpty);
+        Assert.DoesNotContain("LOCATION_LOCALE=", encodedEmpty);
+
+        // Reject \r, \n, \0, control chars (including whitespace-only control chars), '=', and non-ASCII.
+        var badCases = new[]
+        {
+            sample with { Location = sample.Location with { Timezone = "America/New_York\nBUILD_SDK=35" } },
+            sample with { Location = sample.Location with { Timezone = "America/New_York\r" } },
+            sample with { Location = sample.Location with { Timezone = "America/New_York\0" } },
+            sample with { Location = sample.Location with { Timezone = "\n" } },
+            sample with { Location = sample.Location with { Timezone = "\t" } },
+            sample with { Location = sample.Location with { Timezone = "America/New_York\x07" } },
+            sample with { Location = sample.Location with { Timezone = "America/New_York=1" } },
+            sample with { Location = sample.Location with { Timezone = "Asia/Hồ_Chí_Minh" } },
+            sample with { Location = sample.Location with { Locale = "en-US\nEVIL=1" } },
+            sample with { Location = sample.Location with { Locale = "en-US\r" } },
+            sample with { Location = sample.Location with { Locale = "en-US\0" } },
+            sample with { Location = sample.Location with { Locale = "\r\n" } },
+            sample with { Location = sample.Location with { Locale = "vi\x1fVN" } },
+            sample with { Location = sample.Location with { Locale = "en=US" } },
+            sample with { Location = sample.Location with { Locale = "fr-FR\u00e9" } },
+        };
+
+        foreach (var bad in badCases)
+        {
+            Assert.Throws<ArgumentException>(() => ProfileKvEncoder.Encode(bad));
+            Assert.False(ProfileValidator.Validate(bad).IsValid);
+        }
+    }
+
+    [Fact]
+    public void KvEncoder_EmitsSnakeCaseSdkSpoofMode_AndPinA13PassesValidator()
+    {
+        var generator = new ProfileCoherenceGenerator();
+        foreach (var (mode, expectedWire) in new[]
+        {
+            (SdkSpoofMode.StrictMatch, "strict_match"),
+            (SdkSpoofMode.DownwardFull, "downward_full"),
+            (SdkSpoofMode.UpwardSafe, "upward_safe"),
+            (SdkSpoofMode.PinA13, "pin_a13"),
+        })
+        {
+            var profile = generator.Generate(new ProfileFilter { SdkSpoofMode = mode }, new Random(42));
+            Assert.True(ProfileValidator.Validate(profile).IsValid, $"Mode {mode} failed validation");
+            var kv = ProfileKvEncoder.Encode(profile);
+            Assert.Contains($"BUILD_SDK_SPOOF_MODE={expectedWire}\n", kv);
+        }
+
+        // PinA13 overriding an A15 device must still pass ProfileValidator (coherent :13/ fingerprint).
+        var pinOnA15 = generator.Generate(new ProfileFilter { Os = "15", SdkSpoofMode = SdkSpoofMode.PinA13 }, new Random(99));
+        Assert.Equal("13", pinOnA15.Build.Release);
+        Assert.Equal(33, pinOnA15.Build.Sdk);
+        Assert.True(ProfileValidator.Validate(pinOnA15).IsValid);
+    }
+
+    [Fact]
+    public void KvFormat_InMemory_ProducesCanonicalSortedOutput_WithoutTouchingDisk()
+    {
+        var generator = new ProfileCoherenceGenerator();
+        var p1 = generator.Generate(new ProfileFilter { Brand = "Xiaomi", CountryIso = "us" }, new Random(7));
+        var p2 = generator.Generate(new ProfileFilter { Brand = "Xiaomi", CountryIso = "us" }, new Random(7));
+        var p3 = generator.Generate(new ProfileFilter { CountryIso = "us" });
+        var p4 = generator.Generate(new ProfileFilter { CountryIso = "us" });
+
+        var kv1 = ProfileKvEncoder.Encode(p1);
+        var kv2 = ProfileKvEncoder.Encode(p2);
+        Assert.True(kv1.Length > 500 && Encoding.UTF8.GetByteCount(kv1) <= ProfileKvEncoder.MaxProfileKvBytes);
+        Assert.Equal(p1.Build.Model, p2.Build.Model);
+        Assert.Equal(p1.Telephony.Imei0, p2.Telephony.Imei0);
+        Assert.Contains("LOCATION_TIMEZONE=", kv1);
+        Assert.Contains("LOCATION_LOCALE=", kv1);
+        Assert.Contains("SHA256=", kv2);
+
+        // Unseeded consecutive generations must produce distinct identities.
+        Assert.NotEqual(p3.Meta.ProfileId, p4.Meta.ProfileId);
+        Assert.NotEqual(p3.Telephony.Imei0, p4.Telephony.Imei0);
+        Assert.NotEqual(p3.Hardware.SerialNo, p4.Hardware.SerialNo);
     }
 
     private static bool LuhnValid(string digits)
