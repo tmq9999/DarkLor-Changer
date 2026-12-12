@@ -41,10 +41,11 @@ fi
 
 export BUILD_NUMBER="${BUILD_NUMBER:-darklor.$(date -u +%Y%m%d.%H%M)}"
 
+# Keep nounset disabled after sourcing Android's envsetup.sh because mka()
+# references optional env vars (e.g. USE_RBE) without default guards.
 set +u
 source build/envsetup.sh
 lunch lineage_star2lte-user
-set -u
 
 case "$TARGET" in
   bootimage) mka bootimage ;;
