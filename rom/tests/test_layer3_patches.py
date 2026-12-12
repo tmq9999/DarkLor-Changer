@@ -73,6 +73,27 @@ def test_native_gfx_patch_preloads_gpu_and_vulkan_in_zygote_before_fork():
     assert "GetPhysicalDeviceProperties2" in p
 
 
+def test_vulkan_get_instance_proc_addr_intercepts_all_properties_variants():
+    p = _patch("frameworks_native", "0001-zygote-preload-egl-gles-vulkan-spoof.patch")
+    api_start = p.index("diff --git a/vulkan/libvulkan/api_gen.cpp")
+    api_end = p.index("diff --git a/vulkan/libvulkan/darklor_vulkan.cpp")
+    api_diff = p[api_start:api_end]
+    for needle in (
+        '"vkGetPhysicalDeviceProperties"',
+        '"vkGetPhysicalDeviceProperties2"',
+        '"vkGetPhysicalDeviceProperties2KHR"',
+        "reinterpret_cast<PFN_vkVoidFunction>(GetPhysicalDeviceProperties)",
+        "reinterpret_cast<PFN_vkVoidFunction>(GetPhysicalDeviceProperties2)",
+        "reinterpret_cast<PFN_vkVoidFunction>(GetPhysicalDeviceProperties2KHR)",
+        "VKAPI_ATTR void GetPhysicalDeviceProperties2KHR(",
+        "vulkan::driver::GetPhysicalDeviceProperties2(physicalDevice, pProperties)",
+        "darklor_vulkan_override_props(&pProperties->properties)",
+    ):
+        assert needle in api_diff, f"missing Vulkan GetInstanceProcAddr hook: {needle}"
+    # Must preserve Vulkan spec semantics: only return wrapper when underlying proc != nullptr.
+    assert "if (proc && pName)" in api_diff
+
+
 def test_privileged_readers_grants_cache_traversal_and_keeps_untrusted_neverallow():
     sepolicy = ROOT / "vendor" / "darklor" / "sepolicy" / "private"
     pr = (sepolicy / "privileged_readers.te").read_text(encoding="utf-8")

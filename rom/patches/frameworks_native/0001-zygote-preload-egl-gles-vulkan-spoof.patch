@@ -241,7 +241,7 @@ index 440c5b1..2b39142 100644
          "stubhal.cpp",
          "swapchain.cpp",
 diff --git a/vulkan/libvulkan/api_gen.cpp b/vulkan/libvulkan/api_gen.cpp
-index df70bf4..7bbda91 100644
+index df70bf4..d3f120c 100644
 --- a/vulkan/libvulkan/api_gen.cpp
 +++ b/vulkan/libvulkan/api_gen.cpp
 @@ -24,6 +24,7 @@
@@ -252,7 +252,33 @@ index df70bf4..7bbda91 100644
  
  namespace vulkan {
  namespace api {
-@@ -968,6 +969,8 @@ VKAPI_ATTR PFN_vkVoidFunction GetInstanceProcAddr(VkInstance instance, const cha
+@@ -542,6 +543,7 @@ VKAPI_ATTR VkResult AcquireNextImageKHR(VkDevice device, VkSwapchainKHR swapchai
+ VKAPI_ATTR VkResult QueuePresentKHR(VkQueue queue, const VkPresentInfoKHR* pPresentInfo);
+ VKAPI_ATTR void GetPhysicalDeviceFeatures2(VkPhysicalDevice physicalDevice, VkPhysicalDeviceFeatures2* pFeatures);
+ VKAPI_ATTR void GetPhysicalDeviceProperties2(VkPhysicalDevice physicalDevice, VkPhysicalDeviceProperties2* pProperties);
++VKAPI_ATTR void GetPhysicalDeviceProperties2KHR(VkPhysicalDevice physicalDevice, VkPhysicalDeviceProperties2* pProperties);
+ VKAPI_ATTR void GetPhysicalDeviceFormatProperties2(VkPhysicalDevice physicalDevice, VkFormat format, VkFormatProperties2* pFormatProperties);
+ VKAPI_ATTR VkResult GetPhysicalDeviceImageFormatProperties2(VkPhysicalDevice physicalDevice, const VkPhysicalDeviceImageFormatInfo2* pImageFormatInfo, VkImageFormatProperties2* pImageFormatProperties);
+ VKAPI_ATTR void GetPhysicalDeviceQueueFamilyProperties2(VkPhysicalDevice physicalDevice, uint32_t* pQueueFamilyPropertyCount, VkQueueFamilyProperties2* pQueueFamilyProperties);
+@@ -963,11 +965,25 @@ VKAPI_ATTR PFN_vkVoidFunction GetInstanceProcAddr(VkInstance instance, const cha
+     }
+     // clang-format off
+ 
+-    return GetData(instance).dispatch.GetInstanceProcAddr(instance, pName);
++    PFN_vkVoidFunction proc = GetData(instance).dispatch.GetInstanceProcAddr(instance, pName);
++    if (proc && pName) {
++        if (strcmp(pName, "vkGetPhysicalDeviceProperties") == 0) {
++            return reinterpret_cast<PFN_vkVoidFunction>(GetPhysicalDeviceProperties);
++        }
++        if (strcmp(pName, "vkGetPhysicalDeviceProperties2") == 0) {
++            return reinterpret_cast<PFN_vkVoidFunction>(GetPhysicalDeviceProperties2);
++        }
++        if (strcmp(pName, "vkGetPhysicalDeviceProperties2KHR") == 0) {
++            return reinterpret_cast<PFN_vkVoidFunction>(GetPhysicalDeviceProperties2KHR);
++        }
++    }
++    return proc;
+ }
  
  VKAPI_ATTR void GetPhysicalDeviceProperties(VkPhysicalDevice physicalDevice, VkPhysicalDeviceProperties* pProperties) {
      GetData(physicalDevice).dispatch.GetPhysicalDeviceProperties(physicalDevice, pProperties);
@@ -261,10 +287,29 @@ index df70bf4..7bbda91 100644
  }
  
  VKAPI_ATTR void GetPhysicalDeviceQueueFamilyProperties(VkPhysicalDevice physicalDevice, uint32_t* pQueueFamilyPropertyCount, VkQueueFamilyProperties* pQueueFamilyProperties) {
-@@ -1524,6 +1527,9 @@ VKAPI_ATTR void GetPhysicalDeviceFeatures2(VkPhysicalDevice physicalDevice, VkPh
+@@ -1523,7 +1539,27 @@ VKAPI_ATTR void GetPhysicalDeviceFeatures2(VkPhysicalDevice physicalDevice, VkPh
+ }
  
  VKAPI_ATTR void GetPhysicalDeviceProperties2(VkPhysicalDevice physicalDevice, VkPhysicalDeviceProperties2* pProperties) {
-     GetData(physicalDevice).dispatch.GetPhysicalDeviceProperties2(physicalDevice, pProperties);
+-    GetData(physicalDevice).dispatch.GetPhysicalDeviceProperties2(physicalDevice, pProperties);
++    const auto& dispatch = GetData(physicalDevice).dispatch;
++    if (dispatch.GetPhysicalDeviceProperties2) {
++        dispatch.GetPhysicalDeviceProperties2(physicalDevice, pProperties);
++    } else {
++        vulkan::driver::GetPhysicalDeviceProperties2(physicalDevice, pProperties);
++    }
++    if (pProperties) {
++        darklor_vulkan_override_props(&pProperties->properties);
++    }
++}
++
++VKAPI_ATTR void GetPhysicalDeviceProperties2KHR(VkPhysicalDevice physicalDevice, VkPhysicalDeviceProperties2* pProperties) {
++    const auto& dispatch = GetData(physicalDevice).dispatch;
++    if (dispatch.GetPhysicalDeviceProperties2) {
++        dispatch.GetPhysicalDeviceProperties2(physicalDevice, pProperties);
++    } else {
++        vulkan::driver::GetPhysicalDeviceProperties2(physicalDevice, pProperties);
++    }
 +    if (pProperties) {
 +        darklor_vulkan_override_props(&pProperties->properties);
 +    }

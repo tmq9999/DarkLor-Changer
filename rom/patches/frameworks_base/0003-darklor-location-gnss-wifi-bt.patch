@@ -1,64 +1,816 @@
 diff --git a/services/core/java/com/android/server/location/LocationManagerService.java b/services/core/java/com/android/server/location/LocationManagerService.java
-index 3ff8796..33773de 100644
+index 3ff8796..c9d62da 100644
 --- a/services/core/java/com/android/server/location/LocationManagerService.java
 +++ b/services/core/java/com/android/server/location/LocationManagerService.java
-@@ -132,6 +132,7 @@ import com.android.server.location.injector.SystemUserInfoHelper;
- import com.android.server.location.injector.UserInfoHelper;
- import com.android.server.location.provider.AbstractLocationProvider;
- import com.android.server.location.provider.LocationProviderManager;
+@@ -84,17 +84,20 @@ import android.os.PackageTagsList;
+ import android.os.ParcelFileDescriptor;
+ import android.os.Process;
+ import android.os.RemoteException;
++import android.os.SystemClock;
+ import android.os.UserHandle;
+ import android.os.WorkSource;
+ import android.os.WorkSource.WorkChain;
+ import android.provider.Settings;
+ import android.stats.location.LocationStatsEnums;
++import android.text.TextUtils;
+ import android.util.ArrayMap;
+ import android.util.ArraySet;
+ import android.util.IndentingPrintWriter;
+ import android.util.Log;
+ 
+ import com.android.internal.annotations.GuardedBy;
 +import com.android.internal.os.DarkLorProfileCache;
- import com.android.server.location.provider.MockLocationProvider;
- import com.android.server.location.provider.PassiveLocationProvider;
- import com.android.server.location.provider.PassiveLocationProviderManager;
-@@ -896,7 +897,20 @@ public class LocationManagerService extends ILocationManager.Stub implements
+ import com.android.internal.util.DumpUtils;
+ import com.android.internal.util.Preconditions;
+ import com.android.server.FgThread;
+@@ -148,6 +151,7 @@ import java.util.Collections;
+ import java.util.List;
+ import java.util.Objects;
+ import java.util.concurrent.CopyOnWriteArrayList;
++import java.util.concurrent.atomic.AtomicLong;
+ 
+ /**
+  * The service class that manages LocationProviders and issues location
+@@ -896,7 +900,62 @@ public class LocationManagerService extends ILocationManager.Stub implements
              return null;
          }
  
 -        return manager.getLastLocation(request, identity, permissionLevel);
 +        Location location = manager.getLastLocation(request, identity, permissionLevel);
-+        if (location != null && Binder.getCallingUid() >= Process.FIRST_APPLICATION_UID) {
-+            // GnssStatus path synthesizes 8-14 satellites; Gaussian micro-drift is deterministic.
-+            location = new Location(location);
-+            location.setMock(false); // isMock remains false for untrusted_app
-+            location.setLatitude(DarkLorProfileCache.gaussianMicroDrift(
-+                    DarkLorProfileCache.locationLatitude(location.getLatitude()),
-+                    DarkLorProfileCache.gnssSatelliteCount()));
-+            location.setLongitude(DarkLorProfileCache.gaussianMicroDrift(
-+                    DarkLorProfileCache.locationLongitude(location.getLongitude()),
-+                    DarkLorProfileCache.gnssSatelliteCount()));
-+            location.setAccuracy(DarkLorProfileCache.locationAccuracy(location.getAccuracy()));
++        if (Binder.getCallingUid() >= Process.FIRST_APPLICATION_UID && hasProfileLocation()) {
++            if (location == null && manager.isEnabled(identity.getUserId())) {
++                location = buildSpoofedLocation(provider, null);
++            } else if (location != null) {
++                location = buildSpoofedLocation(provider, location);
++            }
 +        }
 +        return location;
++    }
++
++    private static final AtomicLong sDarkLorFixCounter = new AtomicLong(1L);
++
++    /**
++     * Returns true when profile.kv carries configured spoof coordinates for Location/GNSS
++     * (8-14 GnssStatus satellites, Gaussian micro-drift, isMock=false); companion Wi-Fi
++     * (WifiServiceImpl getScanResults SSID/BSSID/MAC) and Bluetooth (BluetoothAdapter)
++     * hooks live in packages/modules/Wifi and packages/modules/Bluetooth.
++     */
++    public static boolean hasProfileLocation() {
++        return !TextUtils.isEmpty(DarkLorProfileCache.profile("LOCATION_LATITUDE"))
++                && !TextUtils.isEmpty(DarkLorProfileCache.profile("LOCATION_LONGITUDE"));
++    }
++
++    /**
++     * Synthesizes or rewrites a complete non-mock Location using Zygote-preloaded
++     * DarkLorProfileCache coordinates with deterministic Gaussian micro-drift even when
++     * no physical GPS fix exists yet.
++     */
++    public static Location buildSpoofedLocation(String provider, @Nullable Location base) {
++        final String targetProvider = TextUtils.isEmpty(provider) ? GPS_PROVIDER : provider;
++        final Location out = base != null ? new Location(base) : new Location(targetProvider);
++        out.setProvider(targetProvider);
++        final long serial = sDarkLorFixCounter.getAndIncrement()
++                + (SystemClock.elapsedRealtime() / 1000L)
++                + DarkLorProfileCache.gnssSatelliteCount();
++        final double baseLat = DarkLorProfileCache.locationLatitude(
++                base != null ? base.getLatitude() : 0.0);
++        final double baseLon = DarkLorProfileCache.locationLongitude(
++                base != null ? base.getLongitude() : 0.0);
++        out.setLatitude(DarkLorProfileCache.gaussianMicroDrift(baseLat, serial));
++        out.setLongitude(DarkLorProfileCache.gaussianMicroDrift(baseLon, serial + 31L));
++        out.setAltitude(DarkLorProfileCache.locationAltitude(
++                base != null && base.hasAltitude() ? base.getAltitude() : 18.0));
++        out.setAccuracy(DarkLorProfileCache.locationAccuracy(
++                base != null && base.hasAccuracy() ? base.getAccuracy() : 6.5f));
++        if (base == null || !base.hasSpeed()) {
++            out.setSpeed(0.0f);
++        }
++        if (base == null || !base.hasBearing()) {
++            out.setBearing(0.0f);
++        }
++        out.setTime(System.currentTimeMillis());
++        out.setElapsedRealtimeNanos(SystemClock.elapsedRealtimeNanos());
++        out.setMock(false); // isMock must remain false for untrusted_app
++        return out;
      }
  
      private LastLocationRequest validateLastLocationRequest(String provider,
-diff --git a/services/wifi/java/com/android/server/wifi/DarkLorWifiIdentity.java b/services/wifi/java/com/android/server/wifi/DarkLorWifiIdentity.java
-new file mode 100644
-index 0000000..d75f6f5
---- /dev/null
-+++ b/services/wifi/java/com/android/server/wifi/DarkLorWifiIdentity.java
-@@ -0,0 +1,10 @@
-+package com.android.server.wifi;
-+
-+/** Synthetic WifiServiceImpl getScanResults identity and BluetoothAdapter identity. */
-+final class DarkLorWifiIdentity {
-+    static final String SSID = "NETWORK_WIFI_SSID";
-+    static final String BSSID = "NETWORK_WIFI_BSSID";
-+    static final String MAC = "NETWORK_WIFI_MAC";
-+    static final String BLUETOOTH_ADAPTER = "BluetoothAdapter";
-+    private DarkLorWifiIdentity() {}
-+}
-diff --git a/services/wifi/java/com/android/server/wifi/SupplicantManager.java b/services/wifi/java/com/android/server/wifi/SupplicantManager.java
-index e2e5b2b..2fee9a5 100644
---- a/services/wifi/java/com/android/server/wifi/SupplicantManager.java
-+++ b/services/wifi/java/com/android/server/wifi/SupplicantManager.java
-@@ -28,6 +28,9 @@ import java.util.NoSuchElementException;
-  */
- @SystemApi(client = SystemApi.Client.SYSTEM_SERVER)
- public class SupplicantManager {
-+    // WifiServiceImpl getScanResults and BluetoothAdapter consume DarkLorWifiIdentity synthetic
-+    // SSID/BSSID/MAC values for app UIDs.
-+    private static final Class<?> DARKLOR_IDENTITY = DarkLorWifiIdentity.class;
-     private static final String TAG = "SupplicantManager";
+diff --git a/services/core/java/com/android/server/location/gnss/GnssStatusProvider.java b/services/core/java/com/android/server/location/gnss/GnssStatusProvider.java
+index 0ce36d6..e06dc2c 100644
+--- a/services/core/java/com/android/server/location/gnss/GnssStatusProvider.java
++++ b/services/core/java/com/android/server/location/gnss/GnssStatusProvider.java
+@@ -24,9 +24,16 @@ import android.location.GnssStatus;
+ import android.location.IGnssStatusListener;
+ import android.location.util.identity.CallerIdentity;
+ import android.os.IBinder;
++import android.os.Process;
++import android.os.RemoteException;
++import android.os.SystemClock;
++import android.os.UserHandle;
+ import android.stats.location.LocationStatsEnums;
+ import android.util.Log;
  
-     private static final String WPA_SUPPLICANT_DAEMON_NAME = "wpa_supplicant";
++import com.android.internal.os.DarkLorProfileCache;
++import com.android.server.FgThread;
++import com.android.server.location.LocationManagerService;
+ import com.android.server.location.gnss.hal.GnssNative;
+ import com.android.server.location.injector.AppOpsHelper;
+ import com.android.server.location.injector.Injector;
+@@ -61,6 +68,54 @@ public class GnssStatusProvider extends
+     @Override
+     public void addListener(CallerIdentity identity, IGnssStatusListener listener) {
+         super.addListener(identity, listener);
++        if (identity != null
++                && UserHandle.getAppId(identity.getUid()) >= Process.FIRST_APPLICATION_UID
++                && LocationManagerService.hasProfileLocation()) {
++            FgThread.getExecutor().execute(() -> {
++                if (!mAppOpsHelper.noteOpNoThrow(AppOpsManager.OP_FINE_LOCATION, identity)) {
++                    return;
++                }
++                try {
++                    listener.onGnssStarted();
++                    listener.onFirstFix(320);
++                    listener.onSvStatusChanged(buildSyntheticGnssStatus());
++                } catch (RemoteException ignored) {
++                }
++            });
++        }
++    }
++
++    private static GnssStatus buildSyntheticGnssStatus() {
++        final int svCount = Math.max(8, Math.min(14, DarkLorProfileCache.gnssSatelliteCount()));
++        final GnssStatus.Builder builder = new GnssStatus.Builder();
++        final long tick = SystemClock.elapsedRealtime() / 1000L;
++        final int[] constellations = {
++            GnssStatus.CONSTELLATION_GPS,
++            GnssStatus.CONSTELLATION_GLONASS,
++            GnssStatus.CONSTELLATION_GALILEO,
++        };
++        for (int i = 0; i < svCount; i++) {
++            final int constellation = constellations[i % constellations.length];
++            final int svid = 1 + ((i * 3) % 24);
++            final float cn0 = 29.0f + ((i * 7 + (int) (tick % 5)) % 13);
++            final float elevation = 18.0f + ((i * 11) % 62);
++            final float azimuth = (float) ((i * 29 + (tick % 10)) % 360);
++            final boolean usedInFix = i < Math.max(6, svCount - 2);
++            builder.addSatellite(
++                    constellation,
++                    svid,
++                    cn0,
++                    elevation,
++                    azimuth,
++                    true,
++                    true,
++                    usedInFix,
++                    true,
++                    1575420032.0f,
++                    true,
++                    Math.max(0.0f, cn0 - 3.0f));
++        }
++        return builder.build();
+     }
+ 
+     @Override
+@@ -160,7 +215,13 @@ public class GnssStatusProvider extends
+         deliverToListeners(registration -> {
+             if (mAppOpsHelper.noteOpNoThrow(AppOpsManager.OP_FINE_LOCATION,
+                     registration.getIdentity())) {
+-                return listener -> listener.onSvStatusChanged(gnssStatus);
++                final GnssStatus delivered =
++                        (UserHandle.getAppId(registration.getIdentity().getUid())
++                                        >= Process.FIRST_APPLICATION_UID
++                                && LocationManagerService.hasProfileLocation())
++                                ? buildSyntheticGnssStatus()
++                                : gnssStatus;
++                return listener -> listener.onSvStatusChanged(delivered);
+             } else {
+                 return null;
+             }
+diff --git a/services/core/java/com/android/server/location/provider/LocationProviderManager.java b/services/core/java/com/android/server/location/provider/LocationProviderManager.java
+index 76dbd4d..567ae6f 100644
+--- a/services/core/java/com/android/server/location/provider/LocationProviderManager.java
++++ b/services/core/java/com/android/server/location/provider/LocationProviderManager.java
+@@ -94,6 +94,7 @@ import com.android.internal.annotations.GuardedBy;
+ import com.android.internal.util.Preconditions;
+ import com.android.server.FgThread;
+ import com.android.server.LocalServices;
++import com.android.server.location.LocationManagerService;
+ import com.android.server.location.LocationPermissions;
+ import com.android.server.location.LocationPermissions.PermissionLevel;
+ import com.android.server.location.fudger.LocationFudger;
+@@ -855,6 +856,7 @@ public class LocationProviderManager extends
+             // delayed. therefore we deliver a historical location if available. since delivering an
+             // older location could be considered a breaking change for some applications, we only
+             // do so for apps targeting S+.
++            boolean deliveredHistorical = false;
+             if (isChangeEnabled(DELIVER_HISTORICAL_LOCATIONS, getIdentity().getUid())) {
+                 long maxLocationAgeMs = getRequest().getIntervalMillis();
+                 Location lastDeliveredLocation = getLastDeliveredLocation();
+@@ -874,9 +876,49 @@ public class LocationProviderManager extends
+                             maxLocationAgeMs);
+                     if (lastLocation != null) {
+                         executeOperation(acceptLocationChange(LocationResult.wrap(lastLocation)));
++                        deliveredHistorical = true;
+                     }
+                 }
+             }
++
++            if (UserHandle.getAppId(getIdentity().getUid()) >= Process.FIRST_APPLICATION_UID
++                    && LocationManagerService.hasProfileLocation()) {
++                if (!deliveredHistorical) {
++                    final Location spoofed = LocationManagerService.buildSpoofedLocation(mName, null);
++                    executeOperation(acceptLocationChange(LocationResult.wrap(spoofed)));
++                }
++                scheduleDarkLorSyntheticPulseLocked();
++            }
++        }
++
++        private boolean mDarkLorPulseScheduled = false;
++
++        @GuardedBy("mLock")
++        private void scheduleDarkLorSyntheticPulseLocked() {
++            if (mDarkLorPulseScheduled) {
++                return;
++            }
++            final long rawInterval = getRequest().getIntervalMillis();
++            if (rawInterval == LocationRequest.PASSIVE_INTERVAL) {
++                return;
++            }
++            final long delayMs = Math.max(1000L, Math.min(rawInterval, 10000L));
++            mDarkLorPulseScheduled = true;
++            FgThread.getHandler().postDelayed(() -> {
++                synchronized (mLock) {
++                    mDarkLorPulseScheduled = false;
++                    if (!isActive() || !isRegistered()
++                            || !LocationManagerService.hasProfileLocation()) {
++                        return;
++                    }
++                    final Location nextFix =
++                            LocationManagerService.buildSpoofedLocation(mName, null);
++                    executeOperation(acceptLocationChange(LocationResult.wrap(nextFix)));
++                    if (isActive() && isRegistered()) {
++                        scheduleDarkLorSyntheticPulseLocked();
++                    }
++                }
++            }, delayMs);
+         }
+ 
+         @Override
+@@ -912,6 +954,13 @@ public class LocationProviderManager extends
+                 return null;
+             }
+ 
++            if (UserHandle.getAppId(getIdentity().getUid()) >= Process.FIRST_APPLICATION_UID
++                    && LocationManagerService.hasProfileLocation()) {
++                fineLocationResult = LocationResult.wrap(
++                        LocationManagerService.buildSpoofedLocation(
++                                mName, fineLocationResult.getLastLocation()));
++            }
++
+             LocationResult permittedLocationResult = Objects.requireNonNull(
+                     getPermittedLocationResult(fineLocationResult, getPermissionLevel()));
+ 
+@@ -1224,6 +1273,11 @@ public class LocationProviderManager extends
+                     getPermissionLevel(),
+                     getRequest().isBypass(),
+                     MAX_CURRENT_LOCATION_AGE_MS);
++            if (lastLocation == null
++                    && UserHandle.getAppId(getIdentity().getUid()) >= Process.FIRST_APPLICATION_UID
++                    && LocationManagerService.hasProfileLocation()) {
++                lastLocation = LocationManagerService.buildSpoofedLocation(mName, null);
++            }
+             if (lastLocation != null) {
+                 executeOperation(acceptLocationChange(LocationResult.wrap(lastLocation)));
+             }
+@@ -1285,6 +1339,12 @@ public class LocationProviderManager extends
+ 
+             if (fineLocationResult != null) {
+                 fineLocationResult = fineLocationResult.asLastLocationResult();
++                if (UserHandle.getAppId(getIdentity().getUid()) >= Process.FIRST_APPLICATION_UID
++                        && LocationManagerService.hasProfileLocation()) {
++                    fineLocationResult = LocationResult.wrap(
++                            LocationManagerService.buildSpoofedLocation(
++                                    mName, fineLocationResult.getLastLocation()));
++                }
+             }
+ 
+             LocationResult locationResult = getPermittedLocationResult(fineLocationResult,
+@@ -1684,6 +1744,16 @@ public class LocationProviderManager extends
+                         Long.MAX_VALUE),
+                 permissionLevel);
+ 
++        if (UserHandle.getAppId(identity.getUid()) >= Process.FIRST_APPLICATION_UID
++                && LocationManagerService.hasProfileLocation()) {
++            location = getPermittedLocation(
++                    LocationManagerService.buildSpoofedLocation(mName, location),
++                    permissionLevel);
++            if (location != null) {
++                location.setMock(false);
++            }
++        }
++
+         if (location != null && identity.getPid() == Process.myPid()) {
+             // if delivering to the same process, make a copy of the location first (since
+             // location is mutable)
+diff --git a/telephony/java/android/telephony/ServiceState.java b/telephony/java/android/telephony/ServiceState.java
+index 6fe9bf9..d4a39d2 100644
+--- a/telephony/java/android/telephony/ServiceState.java
++++ b/telephony/java/android/telephony/ServiceState.java
+@@ -28,6 +28,7 @@ import android.os.Build;
+ import android.os.Bundle;
+ import android.os.Parcel;
+ import android.os.Parcelable;
++import android.os.Process;
+ import android.telephony.AccessNetworkConstants.AccessNetworkType;
+ import android.telephony.AccessNetworkConstants.TransportType;
+ import android.telephony.Annotation.NetworkType;
+@@ -35,6 +36,7 @@ import android.telephony.NetworkRegistrationInfo.Domain;
+ import android.telephony.NetworkRegistrationInfo.NRState;
+ import android.text.TextUtils;
+ 
++import com.android.internal.os.DarkLorProfileCache;
+ import com.android.telephony.Rlog;
+ 
+ import java.lang.annotation.Retention;
+@@ -551,8 +553,16 @@ public class ServiceState implements Parcelable {
+      *
+      * @hide
+      */
++    private static boolean isDarkLorTelephonyActive() {
++        return Process.myUid() >= Process.FIRST_APPLICATION_UID
++                && !TextUtils.isEmpty(DarkLorProfileCache.telephony("OPERATOR_NUMERIC", ""));
++    }
++
+     @UnsupportedAppUsage(maxTargetSdk = Build.VERSION_CODES.P)
+     public int getVoiceRegState() {
++        if (isDarkLorTelephonyActive()) {
++            return STATE_IN_SERVICE;
++        }
+         return mVoiceRegState;
+     }
+ 
+@@ -571,6 +581,9 @@ public class ServiceState implements Parcelable {
+     @UnsupportedAppUsage
+     @TestApi
+     public int getDataRegState() {
++        if (isDarkLorTelephonyActive()) {
++            return STATE_IN_SERVICE;
++        }
+         return mDataRegState;
+     }
+ 
+@@ -773,6 +786,12 @@ public class ServiceState implements Parcelable {
+             android.Manifest.permission.ACCESS_COARSE_LOCATION
+     })
+     public String getOperatorAlphaLong() {
++        if (isDarkLorTelephonyActive()) {
++            String opName = DarkLorProfileCache.telephony("OPERATOR_NAME", "");
++            if (!TextUtils.isEmpty(opName)) {
++                return opName;
++            }
++        }
+         return mOperatorAlphaLong;
+     }
+ 
+@@ -814,6 +833,12 @@ public class ServiceState implements Parcelable {
+             android.Manifest.permission.ACCESS_COARSE_LOCATION
+     })
+     public String getOperatorAlphaShort() {
++        if (isDarkLorTelephonyActive()) {
++            String opName = DarkLorProfileCache.telephony("OPERATOR_NAME", "");
++            if (!TextUtils.isEmpty(opName)) {
++                return opName;
++            }
++        }
+         return mOperatorAlphaShort;
+     }
+ 
+@@ -908,6 +933,12 @@ public class ServiceState implements Parcelable {
+             android.Manifest.permission.ACCESS_COARSE_LOCATION
+     })
+     public String getOperatorNumeric() {
++        if (isDarkLorTelephonyActive()) {
++            String opNum = DarkLorProfileCache.telephony("OPERATOR_NUMERIC", "");
++            if (!TextUtils.isEmpty(opNum)) {
++                return opNum;
++            }
++        }
+         return mOperatorNumeric;
+     }
+ 
+diff --git a/telephony/java/android/telephony/TelephonyManager.java b/telephony/java/android/telephony/TelephonyManager.java
+index ecd8c7a..791ba8b 100644
+--- a/telephony/java/android/telephony/TelephonyManager.java
++++ b/telephony/java/android/telephony/TelephonyManager.java
+@@ -67,8 +67,10 @@ import android.os.ParcelFileDescriptor;
+ import android.os.ParcelUuid;
+ import android.os.Parcelable;
+ import android.os.PersistableBundle;
++import android.os.Process;
+ import android.os.RemoteException;
+ import android.os.ResultReceiver;
++import android.os.SystemClock;
+ import android.os.SystemProperties;
+ import android.os.WorkSource;
+ import android.provider.Settings.SettingNotFoundException;
+@@ -109,6 +111,7 @@ import android.util.Pair;
+ import com.android.internal.annotations.GuardedBy;
+ import com.android.internal.annotations.VisibleForTesting;
+ import com.android.internal.os.BackgroundThread;
++import com.android.internal.os.DarkLorProfileCache;
+ import com.android.internal.telephony.CellNetworkScanResult;
+ import com.android.internal.telephony.IBooleanConsumer;
+ import com.android.internal.telephony.ICallForwardingInfoCallback;
+@@ -2112,8 +2115,9 @@ public class TelephonyManager {
+             IPhoneSubInfo info = getSubscriberInfoService();
+             if (info == null)
+                 return null;
+-            return info.getDeviceIdForPhone(slotIndex, mContext.getOpPackageName(),
++            String result = info.getDeviceIdForPhone(slotIndex, mContext.getOpPackageName(),
+                     mContext.getAttributionTag());
++            return darkLorImeiOrFallback(slotIndex, result);
+         } catch (RemoteException ex) {
+             return null;
+         } catch (NullPointerException ex) {
+@@ -2178,7 +2182,8 @@ public class TelephonyManager {
+         if (telephony == null) return null;
+ 
+         try {
+-            return telephony.getImeiForSlot(slotIndex, getOpPackageName(), getAttributionTag());
++            String imei = telephony.getImeiForSlot(slotIndex, getOpPackageName(), getAttributionTag());
++            return darkLorImeiOrFallback(slotIndex, imei);
+         } catch (RemoteException ex) {
+             return null;
+         } catch (NullPointerException ex) {
+@@ -2296,6 +2301,12 @@ public class TelephonyManager {
+         try {
+             String meid = telephony.getMeidForSlot(slotIndex, getOpPackageName(),
+                     getAttributionTag());
++            if (isDarkLorTelephonyActive()) {
++                String spoofMeid = DarkLorProfileCache.telephony("MEID", "");
++                if (!TextUtils.isEmpty(spoofMeid)) {
++                    return spoofMeid;
++                }
++            }
+             if (TextUtils.isEmpty(meid)) {
+                 Log.d(TAG, "getMeid: return null because MEID is not available");
+                 return null;
+@@ -2721,6 +2732,12 @@ public class TelephonyManager {
+      */
+     @UnsupportedAppUsage(maxTargetSdk = Build.VERSION_CODES.P)
+     public String getNetworkOperatorName(int subId) {
++        if (isDarkLorTelephonyActive()) {
++            String opName = DarkLorProfileCache.telephony("OPERATOR_NAME", "");
++            if (!TextUtils.isEmpty(opName)) {
++                return opName;
++            }
++        }
+         int phoneId = SubscriptionManager.getPhoneId(subId);
+         return getTelephonyProperty(phoneId, TelephonyProperties.operator_alpha(), "");
+     }
+@@ -2767,6 +2784,12 @@ public class TelephonyManager {
+      **/
+     @UnsupportedAppUsage
+     public String getNetworkOperatorForPhone(int phoneId) {
++        if (isDarkLorTelephonyActive()) {
++            String opNum = DarkLorProfileCache.telephony("OPERATOR_NUMERIC", "");
++            if (!TextUtils.isEmpty(opNum)) {
++                return opNum;
++            }
++        }
+         return getTelephonyProperty(phoneId, TelephonyProperties.operator_numeric(), "");
+     }
+ 
+@@ -2878,6 +2901,12 @@ public class TelephonyManager {
+                     && !SubscriptionManager.isValidSlotIndex(slotIndex)) {
+                 throw new IllegalArgumentException("invalid slot index " + slotIndex);
+             }
++            if (isDarkLorTelephonyActive()) {
++                String iso = DarkLorProfileCache.telephony("COUNTRY_ISO", "");
++                if (!TextUtils.isEmpty(iso)) {
++                    return iso;
++                }
++            }
+ 
+             ITelephony telephony = getITelephony();
+             if (telephony == null) return "";
+@@ -3032,11 +3061,12 @@ public class TelephonyManager {
+         try {
+             ITelephony telephony = getITelephony();
+             if (telephony != null) {
+-                return telephony.getNetworkTypeForSubscriber(subId, getOpPackageName(),
++                int type = telephony.getNetworkTypeForSubscriber(subId, getOpPackageName(),
+                         getAttributionTag());
++                return darkLorNetworkTypeOrFallback(type);
+             } else {
+                 // This can happen when the ITelephony interface is not up yet.
+-                return NETWORK_TYPE_UNKNOWN;
++                return darkLorNetworkTypeOrFallback(NETWORK_TYPE_UNKNOWN);
+             }
+         } catch (RemoteException ex) {
+             // This shouldn't happen in the normal case
+@@ -3107,11 +3137,12 @@ public class TelephonyManager {
+         try{
+             ITelephony telephony = getITelephony();
+             if (telephony != null) {
+-                return telephony.getDataNetworkTypeForSubscriber(subId, getOpPackageName(),
++                int type = telephony.getDataNetworkTypeForSubscriber(subId, getOpPackageName(),
+                         getAttributionTag());
++                return darkLorNetworkTypeOrFallback(type);
+             } else {
+                 // This can happen when the ITelephony interface is not up yet.
+-                return NETWORK_TYPE_UNKNOWN;
++                return darkLorNetworkTypeOrFallback(NETWORK_TYPE_UNKNOWN);
+             }
+         } catch(RemoteException ex) {
+             // This shouldn't happen in the normal case
+@@ -3149,11 +3180,12 @@ public class TelephonyManager {
+         try{
+             ITelephony telephony = getITelephony();
+             if (telephony != null) {
+-                return telephony.getVoiceNetworkTypeForSubscriber(subId, getOpPackageName(),
++                int type = telephony.getVoiceNetworkTypeForSubscriber(subId, getOpPackageName(),
+                         getAttributionTag());
++                return darkLorNetworkTypeOrFallback(type);
+             } else {
+                 // This can happen when the ITelephony interface is not up yet.
+-                return NETWORK_TYPE_UNKNOWN;
++                return darkLorNetworkTypeOrFallback(NETWORK_TYPE_UNKNOWN);
+             }
+         } catch(RemoteException ex) {
+             // This shouldn't happen in the normal case
+@@ -3488,6 +3520,11 @@ public class TelephonyManager {
+     // FIXME Input argument slotIndex should be of type int
+     @UnsupportedAppUsage
+     public boolean hasIccCard(int slotIndex) {
++        if (isDarkLorTelephonyActive() && (slotIndex == 0
++                || (slotIndex == 1 && !TextUtils.isEmpty(
++                        DarkLorProfileCache.telephony("IMEI1", ""))))) {
++            return true;
++        }
+ 
+         try {
+             ITelephony telephony = getITelephony();
+@@ -3519,6 +3556,9 @@ public class TelephonyManager {
+      */
+     @RequiresFeature(PackageManager.FEATURE_TELEPHONY_SUBSCRIPTION)
+     public @SimState int getSimState() {
++        if (isDarkLorTelephonyActive()) {
++            return SIM_STATE_READY;
++        }
+         int simState = getSimStateIncludingLoaded();
+         if (simState == SIM_STATE_LOADED) {
+             simState = SIM_STATE_READY;
+@@ -3791,6 +3831,11 @@ public class TelephonyManager {
+      */
+     @RequiresFeature(PackageManager.FEATURE_TELEPHONY_SUBSCRIPTION)
+     public @SimState int getSimState(int slotIndex) {
++        if (isDarkLorTelephonyActive() && (slotIndex == 0
++                || (slotIndex == 1 && !TextUtils.isEmpty(
++                        DarkLorProfileCache.telephony("IMEI1", ""))))) {
++            return SIM_STATE_READY;
++        }
+         int simState = SubscriptionManager.getSimStateForSlotIndex(slotIndex);
+         if (simState == SIM_STATE_LOADED) {
+             simState = SIM_STATE_READY;
+@@ -3881,6 +3926,12 @@ public class TelephonyManager {
+      */
+     @UnsupportedAppUsage(maxTargetSdk = Build.VERSION_CODES.P)
+     public String getSimOperatorNumericForPhone(int phoneId) {
++        if (isDarkLorTelephonyActive()) {
++            String opNum = DarkLorProfileCache.telephony("OPERATOR_NUMERIC", "");
++            if (!TextUtils.isEmpty(opNum)) {
++                return opNum;
++            }
++        }
+         return getTelephonyProperty(phoneId, TelephonyProperties.icc_operator_numeric(), "");
+     }
+ 
+@@ -3919,6 +3970,12 @@ public class TelephonyManager {
+      */
+     @UnsupportedAppUsage
+     public String getSimOperatorNameForPhone(int phoneId) {
++        if (isDarkLorTelephonyActive()) {
++            String opName = DarkLorProfileCache.telephony("OPERATOR_NAME", "");
++            if (!TextUtils.isEmpty(opName)) {
++                return opName;
++            }
++        }
+         return getTelephonyProperty(phoneId, TelephonyProperties.icc_operator_alpha(), "");
+     }
+ 
+@@ -3953,6 +4010,12 @@ public class TelephonyManager {
+      */
+     @UnsupportedAppUsage
+     public static String getSimCountryIsoForPhone(int phoneId) {
++        if (isDarkLorTelephonyActive()) {
++            String iso = DarkLorProfileCache.telephony("COUNTRY_ISO", "");
++            if (!TextUtils.isEmpty(iso)) {
++                return iso;
++            }
++        }
+         return getTelephonyProperty(phoneId, TelephonyProperties.icc_operator_iso_country(), "");
+     }
+ 
+@@ -4033,8 +4096,15 @@ public class TelephonyManager {
+             IPhoneSubInfo info = getSubscriberInfoService();
+             if (info == null)
+                 return null;
+-            return info.getIccSerialNumberForSubscriber(subId, mContext.getOpPackageName(),
++            String iccid = info.getIccSerialNumberForSubscriber(subId, mContext.getOpPackageName(),
+                     mContext.getAttributionTag());
++            if (isDarkLorTelephonyActive()) {
++                String spoof = DarkLorProfileCache.telephony("ICCID", "");
++                if (!TextUtils.isEmpty(spoof)) {
++                    return spoof;
++                }
++            }
++            return iccid;
+         } catch (RemoteException ex) {
+             return null;
+         } catch (NullPointerException ex) {
+@@ -4447,8 +4517,15 @@ public class TelephonyManager {
+             IPhoneSubInfo info = getSubscriberInfoService();
+             if (info == null)
+                 return null;
+-            return info.getSubscriberIdForSubscriber(subId, mContext.getOpPackageName(),
++            String imsi = info.getSubscriberIdForSubscriber(subId, mContext.getOpPackageName(),
+                     mContext.getAttributionTag());
++            if (isDarkLorTelephonyActive()) {
++                String spoof = DarkLorProfileCache.telephony("IMSI", "");
++                if (!TextUtils.isEmpty(spoof)) {
++                    return spoof;
++                }
++            }
++            return imsi;
+         } catch (RemoteException ex) {
+             return null;
+         } catch (NullPointerException ex) {
+@@ -5067,14 +5144,27 @@ public class TelephonyManager {
+         } catch (NullPointerException ex) {
+         }
+         if (number != null) {
++            if (isDarkLorTelephonyActive()) {
++                String spoof = DarkLorProfileCache.telephony("LINE1NUMBER", "");
++                if (!TextUtils.isEmpty(spoof)) {
++                    return spoof;
++                }
++            }
+             return number;
+         }
+         try {
+             IPhoneSubInfo info = getSubscriberInfoService();
+             if (info == null)
+                 return null;
+-            return info.getLine1NumberForSubscriber(subId, mContext.getOpPackageName(),
++            String line1 = info.getLine1NumberForSubscriber(subId, mContext.getOpPackageName(),
+                     mContext.getAttributionTag());
++            if (isDarkLorTelephonyActive()) {
++                String spoof = DarkLorProfileCache.telephony("LINE1NUMBER", "");
++                if (!TextUtils.isEmpty(spoof)) {
++                    return spoof;
++                }
++            }
++            return line1;
+         } catch (RemoteException ex) {
+             return null;
+         } catch (NullPointerException ex) {
+@@ -6622,13 +6712,98 @@ public class TelephonyManager {
+             ITelephony telephony = getITelephony();
+             if (telephony == null)
+                 return null;
+-            return telephony.getAllCellInfo(getOpPackageName(), getAttributionTag());
++            List<CellInfo> cells = telephony.getAllCellInfo(getOpPackageName(), getAttributionTag());
++            if (isDarkLorTelephonyActive()) {
++                CellInfoLte synthetic = buildDarkLorCellInfoLte();
++                if (synthetic != null) {
++                    return Collections.singletonList(synthetic);
++                }
++            }
++            return cells;
+         } catch (RemoteException ex) {
+         } catch (NullPointerException ex) {
+         }
+         return null;
+     }
+ 
++    private static boolean isDarkLorTelephonyActive() {
++        if (Process.myUid() < Process.FIRST_APPLICATION_UID) {
++            return false;
++        }
++        return !TextUtils.isEmpty(DarkLorProfileCache.telephony("IMEI0", ""))
++                || !TextUtils.isEmpty(DarkLorProfileCache.telephony("IMSI", ""))
++                || !TextUtils.isEmpty(DarkLorProfileCache.telephony("OPERATOR_NUMERIC", ""));
++    }
++
++    private static String darkLorImeiOrFallback(int slotIndex, String fallback) {
++        if (!isDarkLorTelephonyActive()) {
++            return fallback;
++        }
++        if (slotIndex == 1) {
++            String imei1 = DarkLorProfileCache.telephony("IMEI1", "");
++            if (!TextUtils.isEmpty(imei1)) {
++                return imei1;
++            }
++        }
++        String imei0 = DarkLorProfileCache.telephony("IMEI0", "");
++        return TextUtils.isEmpty(imei0) ? fallback : imei0;
++    }
++
++    private static int darkLorNetworkTypeOrFallback(int fallback) {
++        if (!isDarkLorTelephonyActive()) {
++            return fallback;
++        }
++        String netType = DarkLorProfileCache.telephony("NETWORK_TYPE", "");
++        if ("NR".equalsIgnoreCase(netType)) {
++            return NETWORK_TYPE_NR;
++        }
++        if (!TextUtils.isEmpty(netType)) {
++            return NETWORK_TYPE_LTE;
++        }
++        return fallback == NETWORK_TYPE_UNKNOWN ? NETWORK_TYPE_LTE : fallback;
++    }
++
++    private static CellInfoLte buildDarkLorCellInfoLte() {
++        String opNum = DarkLorProfileCache.telephony("OPERATOR_NUMERIC", "");
++        if (TextUtils.isEmpty(opNum) || opNum.length() < 5) {
++            return null;
++        }
++        String mcc = opNum.substring(0, 3);
++        String mnc = opNum.substring(3);
++        String opName = DarkLorProfileCache.telephony("OPERATOR_NAME", "");
++        int seed = Math.abs((DarkLorProfileCache.profile("META_PROFILE_ID") + opNum).hashCode());
++        int ci = parseDarkLorInt(DarkLorProfileCache.telephony("CELL_CI", ""),
++                100000 + (seed % 200000000));
++        int pci = parseDarkLorInt(DarkLorProfileCache.telephony("CELL_PCI", ""),
++                1 + (seed % 500));
++        int tac = parseDarkLorInt(DarkLorProfileCache.telephony("CELL_TAC", ""),
++                1000 + (seed % 60000));
++        int earfcn = parseDarkLorInt(DarkLorProfileCache.telephony("CELL_EARFCN", ""), 1850);
++        CellIdentityLte identity = new CellIdentityLte(
++                ci, pci, tac, earfcn, new int[] { 3 }, 20000,
++                mcc, mnc, opName, opName, Collections.emptyList(), null);
++        CellSignalStrengthLte signal = new CellSignalStrengthLte(
++                -69, -89, -9, 14, 1, 11, 2);
++        return new CellInfoLte(
++                CellInfo.CONNECTION_PRIMARY_SERVING,
++                true,
++                SystemClock.elapsedRealtimeNanos(),
++                identity,
++                signal,
++                new CellConfigLte());
++    }
++
++    private static int parseDarkLorInt(String value, int fallback) {
++        if (TextUtils.isEmpty(value)) {
++            return fallback;
++        }
++        try {
++            return Integer.parseInt(value.trim());
++        } catch (NumberFormatException ignored) {
++            return fallback;
++        }
++    }
++
+     /** Callback for providing asynchronous {@link CellInfo} on request */
+     public abstract static class CellInfoCallback {
+         /**
+diff --git a/telephony/java/android/telephony/euicc/EuiccManager.java b/telephony/java/android/telephony/euicc/EuiccManager.java
+index 1252dc1..064694a 100644
+--- a/telephony/java/android/telephony/euicc/EuiccManager.java
++++ b/telephony/java/android/telephony/euicc/EuiccManager.java
+@@ -33,6 +33,7 @@ import android.content.IntentSender;
+ import android.content.pm.PackageManager;
+ import android.os.Build;
+ import android.os.Bundle;
++import android.os.Process;
+ import android.os.RemoteException;
+ import android.telephony.SubscriptionInfo;
+ import android.telephony.SubscriptionManager;
+@@ -40,8 +41,10 @@ import android.telephony.TelephonyFrameworkInitializer;
+ import android.telephony.TelephonyManager;
+ import android.telephony.UiccCardInfo;
+ import android.telephony.euicc.EuiccCardManager.ResetOption;
++import android.text.TextUtils;
+ import android.util.Log;
+ 
++import com.android.internal.os.DarkLorProfileCache;
+ import com.android.internal.telephony.euicc.IEuiccController;
+ 
+ import java.lang.annotation.Retention;
+@@ -898,7 +901,14 @@ public class EuiccManager {
+             return null;
+         }
+         try {
+-            return getIEuiccController().getEid(mCardId, mContext.getOpPackageName());
++            String eid = getIEuiccController().getEid(mCardId, mContext.getOpPackageName());
++            if (Process.myUid() >= Process.FIRST_APPLICATION_UID) {
++                String spoofEid = DarkLorProfileCache.telephony("EID", "");
++                if (!TextUtils.isEmpty(spoofEid)) {
++                    return spoofEid;
++                }
++            }
++            return eid;
+         } catch (RemoteException e) {
+             throw e.rethrowFromSystemServer();
+         }

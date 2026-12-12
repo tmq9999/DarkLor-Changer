@@ -1,0 +1,209 @@
+diff --git a/framework/java/android/bluetooth/BluetoothAdapter.java b/framework/java/android/bluetooth/BluetoothAdapter.java
+index 9ea4275..c406ffb 100644
+--- a/framework/java/android/bluetooth/BluetoothAdapter.java
++++ b/framework/java/android/bluetooth/BluetoothAdapter.java
+@@ -58,8 +58,10 @@ import android.os.Build;
+ import android.os.IBinder;
+ import android.os.IpcDataCache;
+ import android.os.ParcelUuid;
++import android.os.Process;
+ import android.os.RemoteException;
+ import android.sysprop.BluetoothProperties;
++import android.text.TextUtils;
+ import android.util.Log;
+ import android.util.Pair;
+ 
+@@ -1531,7 +1533,14 @@ public final class BluetoothAdapter {
+     @RequiresBluetoothConnectPermission
+     public String getAddress() {
+         try {
+-            return mManagerService.getAddress(mAttributionSource);
++            final String address = mManagerService.getAddress(mAttributionSource);
++            if (address != null && DarkLorBluetoothBridge.isAppUid(Process.myUid())) {
++                final String spoofMac = DarkLorBluetoothBridge.bluetoothMac("");
++                if (!TextUtils.isEmpty(spoofMac)) {
++                    return spoofMac;
++                }
++            }
++            return address;
+         } catch (RemoteException e) {
+             Log.e(TAG, "", e);
+         }
+@@ -1549,7 +1558,14 @@ public final class BluetoothAdapter {
+     @RequiresPermission(android.Manifest.permission.BLUETOOTH_CONNECT)
+     public String getName() {
+         try {
+-            return mManagerService.getName(mAttributionSource);
++            final String name = mManagerService.getName(mAttributionSource);
++            if (name != null && DarkLorBluetoothBridge.isAppUid(Process.myUid())) {
++                final String spoofName = DarkLorBluetoothBridge.bluetoothName("");
++                if (!TextUtils.isEmpty(spoofName)) {
++                    return spoofName;
++                }
++            }
++            return name;
+         } catch (RemoteException e) {
+             Log.e(TAG, "", e);
+         }
+diff --git a/framework/java/android/bluetooth/DarkLorBluetoothBridge.java b/framework/java/android/bluetooth/DarkLorBluetoothBridge.java
+new file mode 100644
+index 0000000..3d8537a
+--- /dev/null
++++ b/framework/java/android/bluetooth/DarkLorBluetoothBridge.java
+@@ -0,0 +1,59 @@
++package android.bluetooth;
++
++import android.annotation.SuppressLint;
++import android.os.Process;
++
++import java.lang.reflect.Method;
++
++/**
++ * Package-private reflection bridge from framework-bluetooth (module_current) to bootclasspath
++ * com.android.internal.os.DarkLorProfileCache. Reads only Zygote-preloaded
++ * NETWORK_BLUETOOTH_NAME and NETWORK_BLUETOOTH_MAC without runtime file access.
++ */
++final class DarkLorBluetoothBridge {
++    private static final int PER_USER_RANGE = 100000;
++    private static final Method sBluetoothName;
++    private static final Method sBluetoothMac;
++
++    static {
++        Method name = null;
++        Method mac = null;
++        try {
++            @SuppressLint("PrivateApi")
++            final Class<?> cacheClass =
++                    Class.forName("com.android.internal.os.DarkLorProfileCache");
++            name = cacheClass.getMethod("bluetoothName", String.class);
++            mac = cacheClass.getMethod("bluetoothMac", String.class);
++        } catch (Throwable ignored) {
++        }
++        sBluetoothName = name;
++        sBluetoothMac = mac;
++    }
++
++    private DarkLorBluetoothBridge() {}
++
++    static boolean isAppUid(int uid) {
++        return uid >= Process.FIRST_APPLICATION_UID
++                && (uid % PER_USER_RANGE) >= Process.FIRST_APPLICATION_UID;
++    }
++
++    static String bluetoothName(String fallback) {
++        return invokeString(sBluetoothName, fallback);
++    }
++
++    static String bluetoothMac(String fallback) {
++        return invokeString(sBluetoothMac, fallback);
++    }
++
++    private static String invokeString(Method method, String fallback) {
++        if (method == null) {
++            return fallback;
++        }
++        try {
++            final Object value = method.invoke(null, fallback);
++            return value instanceof String ? (String) value : fallback;
++        } catch (Throwable ignored) {
++            return fallback;
++        }
++    }
++}
+diff --git a/service/java/com/android/server/bluetooth/BluetoothManagerService.java b/service/java/com/android/server/bluetooth/BluetoothManagerService.java
+index 994b438..a393acb 100644
+--- a/service/java/com/android/server/bluetooth/BluetoothManagerService.java
++++ b/service/java/com/android/server/bluetooth/BluetoothManagerService.java
+@@ -1920,6 +1920,13 @@ public class BluetoothManagerService extends IBluetoothManager.Stub {
+             return null;
+         }
+ 
++        if (DarkLorBluetoothServiceBridge.isAppUid(Binder.getCallingUid())) {
++            final String spoofMac = DarkLorBluetoothServiceBridge.bluetoothMac("");
++            if (!TextUtils.isEmpty(spoofMac)) {
++                return spoofMac;
++            }
++        }
++
+         if (mContext.checkCallingOrSelfPermission(Manifest.permission.LOCAL_MAC_ADDRESS)
+                 != PackageManager.PERMISSION_GRANTED) {
+             return BluetoothAdapter.DEFAULT_MAC_ADDRESS;
+@@ -1954,6 +1961,13 @@ public class BluetoothManagerService extends IBluetoothManager.Stub {
+             return null;
+         }
+ 
++        if (DarkLorBluetoothServiceBridge.isAppUid(Binder.getCallingUid())) {
++            final String spoofName = DarkLorBluetoothServiceBridge.bluetoothName("");
++            if (!TextUtils.isEmpty(spoofName)) {
++                return spoofName;
++            }
++        }
++
+         try {
+             mBluetoothLock.readLock().lock();
+             if (mBluetooth != null) {
+diff --git a/service/java/com/android/server/bluetooth/DarkLorBluetoothServiceBridge.java b/service/java/com/android/server/bluetooth/DarkLorBluetoothServiceBridge.java
+new file mode 100644
+index 0000000..5a3b024
+--- /dev/null
++++ b/service/java/com/android/server/bluetooth/DarkLorBluetoothServiceBridge.java
+@@ -0,0 +1,59 @@
++package com.android.server.bluetooth;
++
++import android.annotation.SuppressLint;
++import android.os.Process;
++
++import java.lang.reflect.Method;
++
++/**
++ * Package-private reflection bridge from service-bluetooth (system_server_current) to
++ * bootclasspath com.android.internal.os.DarkLorProfileCache for NETWORK_BLUETOOTH_NAME and
++ * NETWORK_BLUETOOTH_MAC overrides on app UIDs.
++ */
++final class DarkLorBluetoothServiceBridge {
++    private static final int PER_USER_RANGE = 100000;
++    private static final Method sBluetoothName;
++    private static final Method sBluetoothMac;
++
++    static {
++        Method name = null;
++        Method mac = null;
++        try {
++            @SuppressLint("PrivateApi")
++            final Class<?> cacheClass =
++                    Class.forName("com.android.internal.os.DarkLorProfileCache");
++            name = cacheClass.getMethod("bluetoothName", String.class);
++            mac = cacheClass.getMethod("bluetoothMac", String.class);
++        } catch (Throwable ignored) {
++        }
++        sBluetoothName = name;
++        sBluetoothMac = mac;
++    }
++
++    private DarkLorBluetoothServiceBridge() {}
++
++    static boolean isAppUid(int uid) {
++        return uid >= Process.FIRST_APPLICATION_UID
++                && (uid % PER_USER_RANGE) >= Process.FIRST_APPLICATION_UID;
++    }
++
++    static String bluetoothName(String fallback) {
++        return invokeString(sBluetoothName, fallback);
++    }
++
++    static String bluetoothMac(String fallback) {
++        return invokeString(sBluetoothMac, fallback);
++    }
++
++    private static String invokeString(Method method, String fallback) {
++        if (method == null) {
++            return fallback;
++        }
++        try {
++            final Object value = method.invoke(null, fallback);
++            return value instanceof String ? (String) value : fallback;
++        } catch (Throwable ignored) {
++            return fallback;
++        }
++    }
++}
