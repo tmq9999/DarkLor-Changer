@@ -18,6 +18,7 @@
 #include <cstring>
 #include <fcntl.h>
 #include <random>
+#include <sys/stat.h>
 #include <sys/random.h>
 #include <unistd.h>
 
@@ -572,7 +573,14 @@ RpcResponse RpcSession::Dispatch(const RpcRequest& request) {
     } else if (request.cmd == "EARLY_INIT") {
         // Re-run the kernel-state push on demand and report the failing stage
         // so the host can see exactly where early-init breaks down.
+        response.data["stage"] = darklor::PushKernelStateDiagnose("/cache/darklor/profile.kv", "/dev/darklor_ctl");
         response.data["pushed"] = darklor::PushKernelStateFromProfile("/cache/darklor/profile.kv", "/dev/darklor_ctl") ? "true" : "false";
+        // expose kv readability for remote diagnosis
+        {
+            struct stat stbuf{};
+            response.data["kv_exists"] = ::stat("/cache/darklor/profile.kv", &stbuf) == 0 ? "true" : "false";
+            if (::stat("/cache/darklor/profile.kv", &stbuf) == 0) response.data["kv_size"] = U64ToString(static_cast<unsigned long long>(stbuf.st_size));
+        }
     }
     return response;
 }

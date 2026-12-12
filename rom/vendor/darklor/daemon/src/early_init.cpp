@@ -92,6 +92,10 @@ int ParseBatteryFlag(std::string_view key, const std::map<std::string, std::stri
 
 }  // namespace
 
+// Stage-diagnosing variant: writes the failing stage into `stage` — one of
+// open_kv, read_kv, parse_kv, open_ctl, ioctl, ok.
+const char* PushKernelStateDiagnose(const char* kv_path, const char* ctl_path);
+
 bool PushKernelStateFromProfile(const char* kv_path, const char* ctl_path) {
     const int kfd = ::open(kv_path, O_RDONLY | O_CLOEXEC);
     if (kfd < 0) return false;
@@ -135,6 +139,29 @@ bool PushKernelStateFromProfile(const char* kv_path, const char* ctl_path) {
     const int rc = ::ioctl(cfd, static_cast<unsigned long>(kIocSetState), &st);
     ::close(cfd);
     return rc == 0;
+}
+
+const char* PushKernelStateDiagnose(const char* kv_path, const char* ctl_path) {
+    const int kfd = ::open(kv_path, O_RDONLY | O_CLOEXEC);
+    if (kfd < 0) return "open_kv";
+    std::string raw;
+    raw.resize(128 * 1024);
+    const ssize_t n = ::read(kfd, raw.data(), raw.size());
+    ::close(kfd);
+    if (n <= 0) return "read_kv";
+    raw.resize(static_cast<size_t>(n));
+    const auto kv = ParseAndVerifyProfileKv(raw);
+    if (!kv.has_value()) return "parse_kv";
+
+    const int cfd = ::open(ctl_path, O_WRONLY | O_CLOEXEC);
+    if (cfd < 0) return "open_ctl";
+    // minimal valid state — enough to test the ioctl path itself
+    KState st{};
+    st.version = 1;
+    st.valid = 1;
+    const int rc = ::ioctl(cfd, static_cast<unsigned long>(kIocSetState), &st);
+    ::close(cfd);
+    return rc == 0 ? "ok" : "ioctl";
 }
 
 }  // namespace darklor

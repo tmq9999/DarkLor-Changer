@@ -21,7 +21,7 @@ allow darklord port:udp_socket name_bind;
 allow darklord netd:unix_stream_socket connectto;
 allow darklord proc_net:file read;
 # root control daemon crosses DAC boundaries for /data wipe + /cache management
-allow darklord self:capability { dac_override dac_read_search };
+allow darklord self:global_capability_class_set { dac_override dac_read_search sys_admin net_admin };
 # /cache/darklor lives under the cache partition root — daemon must traverse it
 allow darklord cache_file:dir { search read getattr };
 # daemon triggers reboot after APPLY_AND_REBOOT
