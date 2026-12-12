@@ -2,7 +2,7 @@ diff --git a/libc/bionic/system_property_api.cpp b/libc/bionic/system_property_a
 index a641f12..d407fcc 100644
 --- a/libc/bionic/system_property_api.cpp
 +++ b/libc/bionic/system_property_api.cpp
-@@ -34,10 +34,242 @@
+@@ -34,10 +34,295 @@
  
  #include "private/bionic_defs.h"
  
@@ -28,6 +28,10 @@ index a641f12..d407fcc 100644
 +  bool downward_full = false;
 +  char hardware[PROP_VALUE_MAX] = {};
 +  char serialno[PROP_VALUE_MAX] = {};
++  char board[PROP_VALUE_MAX] = {};
++  char platform[PROP_VALUE_MAX] = {};
++  char release[PROP_VALUE_MAX] = {};
++  char security_patch[PROP_VALUE_MAX] = {};
 +  char native_sdk_prop_packages[4096] = {};
 +};
 +
@@ -127,11 +131,27 @@ index a641f12..d407fcc 100644
 +  darklor_kv_value(kv, "HARDWARE_SERIAL_NO",
 +                   g_darklor_prop_state.serialno,
 +                   sizeof(g_darklor_prop_state.serialno));
++  darklor_kv_value(kv, "BUILD_BOARD",
++                   g_darklor_prop_state.board,
++                   sizeof(g_darklor_prop_state.board));
++  darklor_kv_value(kv, "BUILD_PLATFORM",
++                   g_darklor_prop_state.platform,
++                   sizeof(g_darklor_prop_state.platform));
++  darklor_kv_value(kv, "BUILD_RELEASE",
++                   g_darklor_prop_state.release,
++                   sizeof(g_darklor_prop_state.release));
++  darklor_kv_value(kv, "BUILD_SECURITY_PATCH",
++                   g_darklor_prop_state.security_patch,
++                   sizeof(g_darklor_prop_state.security_patch));
 +
 +  g_darklor_prop_state.loaded =
 +      g_darklor_prop_state.sdk > 0 ||
 +      g_darklor_prop_state.hardware[0] != '\0' ||
-+      g_darklor_prop_state.serialno[0] != '\0';
++      g_darklor_prop_state.serialno[0] != '\0' ||
++      g_darklor_prop_state.board[0] != '\0' ||
++      g_darklor_prop_state.platform[0] != '\0' ||
++      g_darklor_prop_state.release[0] != '\0' ||
++      g_darklor_prop_state.security_patch[0] != '\0';
 +  free(kv);
 +}
 +
@@ -193,6 +213,25 @@ index a641f12..d407fcc 100644
 +  return darklor_package_is_allowlisted(process_name);
 +}
 +
++bool darklor_is_release_prop(const char* name) {
++  if (strncmp(name, "ro.", 3) != 0) return false;
++  const char* rest = name + 3;
++  static constexpr const char* kPartitions[] = {
++      "", "system.", "vendor.", "odm.", "product.", "system_ext.", "bootimage.",
++  };
++  for (const char* part : kPartitions) {
++    const size_t part_len = strlen(part);
++    if (strncmp(rest, part, part_len) != 0) continue;
++    const char* suffix = rest + part_len;
++    if (strcmp(suffix, "build.version.release") == 0 ||
++        strcmp(suffix, "build.version.release_or_codename") == 0 ||
++        strcmp(suffix, "build.version.release_or_preview_display") == 0) {
++      return true;
++    }
++  }
++  return false;
++}
++
 +const char* darklor_override_prop_value(const char* name, const char* value, char* storage,
 +                                        size_t storage_size) {
 +  if (name == nullptr || !(getuid() >= 10000) || !g_darklor_prop_state.loaded) {
@@ -204,6 +243,20 @@ index a641f12..d407fcc 100644
 +  }
 +  if (strcmp(name, "ro.boot.serialno") == 0 && g_darklor_prop_state.serialno[0] != '\0') {
 +    return g_darklor_prop_state.serialno;
++  }
++  if (strcmp(name, "ro.product.board") == 0 && g_darklor_prop_state.board[0] != '\0') {
++    return g_darklor_prop_state.board;
++  }
++  if (strcmp(name, "ro.board.platform") == 0 && g_darklor_prop_state.platform[0] != '\0') {
++    return g_darklor_prop_state.platform;
++  }
++  if ((strcmp(name, "ro.build.version.security_patch") == 0 ||
++       strcmp(name, "ro.vendor.build.security_patch") == 0) &&
++      g_darklor_prop_state.security_patch[0] != '\0') {
++    return g_darklor_prop_state.security_patch;
++  }
++  if (darklor_is_release_prop(name) && g_darklor_prop_state.release[0] != '\0') {
++    return g_darklor_prop_state.release;
 +  }
 +  if (strcmp(name, "ro.build.version.sdk") == 0 && darklor_should_override_sdk()) {
 +    snprintf(storage, storage_size, "%d", g_darklor_prop_state.sdk);
@@ -245,7 +298,7 @@ index a641f12..d407fcc 100644
  // This is public because it was exposed in the NDK. As of 2017-01, ~60 apps reference this symbol.
  // It is set to nullptr and never modified.
  __BIONIC_WEAK_VARIABLE_FOR_NATIVE_BRIDGE
-@@ -73,18 +305,24 @@ __BIONIC_WEAK_FOR_NATIVE_BRIDGE
+@@ -73,18 +358,24 @@ __BIONIC_WEAK_FOR_NATIVE_BRIDGE
  int __system_property_read(const prop_info* pi, char* name, char* value) {
 -  return system_properties.Read(pi, name, value);
 +  if (pi == nullptr || value == nullptr) return system_properties.Read(pi, name, value);

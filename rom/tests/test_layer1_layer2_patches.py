@@ -91,13 +91,47 @@ def test_system_core_never_maps_ro_hardware_or_boot_hardware_or_boot_serialno():
     added = "\n".join(_added_lines(p))
     assert "BUILD_HARDWARE" not in added
     assert "HARDWARE_CPU_HARDWARE" not in added
+    assert "BUILD_BOARD" not in added
+    assert "BUILD_PLATFORM" not in added
+    assert "BUILD_RELEASE" not in added
+    assert "BUILD_SECURITY_PATCH" not in added
 
     mapped_pairs = re.findall(r'\{\s*"([A-Z0-9_]+)"\s*,\s*"([^"]+)"\s*\}', added)
     direct_sets = re.findall(r'DarklorApplyOverlayProperty\([^,]+,\s*"([^"]+)"', added)
     map_writes = re.findall(r'\(\*properties\)\["([^"]+)"\]', added)
     all_targets = {prop for _, prop in mapped_pairs} | set(direct_sets) | set(map_writes)
-    for forbidden in ("ro.hardware", "ro.boot.hardware", "ro.boot.serialno"):
+    for forbidden in (
+        "ro.hardware",
+        "ro.boot.hardware",
+        "ro.boot.serialno",
+        "ro.product.board",
+        "ro.board.platform",
+        "ro.build.version.security_patch",
+        "ro.vendor.build.security_patch",
+        "ro.build.version.release",
+        "ro.build.version.release_or_codename",
+        "ro.build.version.release_or_preview_display",
+        "build.version.release",
+        "build.version.release_or_codename",
+        "build.version.release_or_preview_display",
+    ):
         assert forbidden not in all_targets, f"init must never map {forbidden}"
+
+    for guard in (
+        '"ro.product.board"',
+        '"ro.board.platform"',
+        '"ro.build.version.security_patch"',
+        '"ro.vendor.build.security_patch"',
+        '"ro.build.version.release"',
+        '"ro.build.version.release_or_codename"',
+        '"ro.build.version.release_or_preview_display"',
+        '".build.version.release"',
+        '".build.version.release_or_codename"',
+        '".build.version.release_or_preview_display"',
+        '".build.version.security_patch"',
+        '".build.security_patch"',
+    ):
+        assert guard in added, f"IsForbiddenGlobalProperty must guard {guard}"
 
 
 def test_system_core_maps_partition_scoped_and_extended_build_properties():
@@ -132,18 +166,31 @@ def test_system_core_maps_partition_scoped_and_extended_build_properties():
         "ro.system_ext.build.fingerprint",
         "ro.bootimage.build.fingerprint",
         "ro.build.id",
-        "ro.build.version.release_or_codename",
         "ro.build.flavor",
         "ro.build.host",
         "ro.build.date",
         "ro.build.date.utc",
-        "ro.vendor.build.security_patch",
-        "ro.board.platform",
         "ro.soc.manufacturer",
         "ro.soc.model",
         "gsm.version.baseband",
     }
     assert expected <= expanded
+
+    # Moved to per-UID bionic spoofing to protect libhardware HALs and Keymaster 3.0 / vold FBE.
+    forbidden_global = {
+        "ro.product.board",
+        "ro.board.platform",
+        "ro.build.version.security_patch",
+        "ro.vendor.build.security_patch",
+    }
+    for part in partitions:
+        forbidden_global.add(f"ro.{part}build.version.release")
+        forbidden_global.add(f"ro.{part}build.version.release_or_codename")
+        forbidden_global.add(f"ro.{part}build.version.release_or_preview_display")
+    assert expanded.isdisjoint(forbidden_global), (
+        f"Forbidden global props still mapped: {sorted(expanded & forbidden_global)}"
+    )
+
     assert '"ro.debuggable"' in added and '"0"' in added
     assert '"release-keys"' in added and '"user"' in added
     assert "__system_property_update" in added
@@ -155,9 +202,21 @@ def test_bionic_patch_spoofs_hardware_serial_and_sdk_allowlist_per_uid():
     assert "BUILD_HARDWARE" in added
     assert "HARDWARE_CPU_HARDWARE" not in added
     assert "HARDWARE_SERIAL_NO" in added
+    assert "BUILD_BOARD" in added
+    assert "BUILD_PLATFORM" in added
+    assert "BUILD_RELEASE" in added
+    assert "BUILD_SECURITY_PATCH" in added
     assert '"ro.hardware"' in added
     assert '"ro.boot.hardware"' in added
     assert '"ro.boot.serialno"' in added
+    assert '"ro.product.board"' in added
+    assert '"ro.board.platform"' in added
+    assert '"ro.build.version.security_patch"' in added
+    assert '"ro.vendor.build.security_patch"' in added
+    assert '"build.version.release"' in added
+    assert '"build.version.release_or_codename"' in added
+    assert '"build.version.release_or_preview_display"' in added
+    assert "darklor_is_release_prop" in added
     assert "getuid() >= 10000" in added or "getuid() < 10000" in added
     assert "__system_property_get" in p
     assert "__system_property_read_callback" in p
@@ -182,6 +241,12 @@ def test_device_common_patch_pins_fstab_directly_in_init_rc():
     assert "-    swapon_all /vendor/etc/fstab.${ro.hardware}" in common
     assert "+    mount_all /vendor/etc/fstab.samsungexynos9810" in common
     assert "+    swapon_all /vendor/etc/fstab.samsungexynos9810" in common
+
+
+def test_device_common_patch_pins_vendor_gralloc_hal():
+    common = _patch("device_samsung_exynos9810-common", "0001-darklor-usb-pinned-serial-and-init.patch")
+    assert "diff --git a/vendor.prop b/vendor.prop" in common
+    assert "+ro.hardware.gralloc=exynos9810" in common
 
 
 def test_system_core_patch_defines_darklor_pending_wipe_builtin():

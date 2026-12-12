@@ -230,14 +230,33 @@ index 7fd64b3..0d44661 100644
  #include "epoll.h"
  #include "init.h"
  #include "persistent_properties.h"
-@@ -1052,6 +1053,125 @@ static void property_initialize_ro_vendor_api_level() {
+@@ -1052,6 +1053,138 @@ static void property_initialize_ro_vendor_api_level() {
      }
  }
  
 +static bool IsForbiddenGlobalProperty(std::string_view prop, std::string_view value) {
 +    // Global ro.hardware and ro.boot.hardware must remain samsungexynos9810 so init.${ro.hardware}.rc,
 +    // fstab, and libhardware HALs resolve; ro.boot.serialno stays pinned for USB gadget ConfigFS serialnumber.
-+    if (prop == "ro.hardware" || prop == "ro.boot.hardware" || prop == "ro.boot.serialno") {
++    // Global ro.product.board (exynos9810) and ro.board.platform (universal9810) must stay stock so
++    // libhardware loads *.exynos9810.so vendor HALs (hwcomposer, gralloc, gatekeeper, audio, camera, power)
++    // and libsec-ril resolves platform paths; per-app spoofing lives in bionic (getuid() >= 10000).
++    // Global ro.*build.version.release{,_or_codename,_or_preview_display} and security_patch must stay stock
++    // so Trustonic Keymaster 3.0 / vold FBE anti-rollback never rejects or ratchets keymaster_key_blob.
++    if (prop == "ro.hardware" || prop == "ro.boot.hardware" || prop == "ro.boot.serialno" ||
++        prop == "ro.product.board" || prop == "ro.board.platform" ||
++        prop == "ro.build.version.security_patch" ||
++        prop == "ro.vendor.build.security_patch" ||
++        prop == "ro.build.version.release" ||
++        prop == "ro.build.version.release_or_codename" ||
++        prop == "ro.build.version.release_or_preview_display") {
++        return true;
++    }
++    if (StartsWith(prop, "ro.") &&
++        (android::base::EndsWith(prop, ".build.version.release") ||
++         android::base::EndsWith(prop, ".build.version.release_or_codename") ||
++         android::base::EndsWith(prop, ".build.version.release_or_preview_display") ||
++         android::base::EndsWith(prop, ".build.version.security_patch") ||
++         android::base::EndsWith(prop, ".build.security_patch"))) {
 +        return true;
 +    }
 +    if (prop == "ro.build.version.sdk") {
@@ -311,8 +330,6 @@ index 7fd64b3..0d44661 100644
 +            {"BUILD_ID", "build.id"},
 +            {"BUILD_DISPLAY_ID", "build.display.id"},
 +            {"BUILD_INCREMENTAL", "build.version.incremental"},
-+            {"BUILD_RELEASE", "build.version.release"},
-+            {"BUILD_RELEASE", "build.version.release_or_codename"},
 +            {"BUILD_DATE", "build.date"},
 +            {"BUILD_DATE_UTC", "build.date.utc"},
 +    };
@@ -321,13 +338,9 @@ index 7fd64b3..0d44661 100644
 +            {"BUILD_FLAVOR", "ro.build.flavor"},
 +            {"BUILD_HOST", "ro.build.host"},
 +            {"BUILD_DEVICE", "ro.build.product"},
-+            {"BUILD_SECURITY_PATCH", "ro.build.version.security_patch"},
-+            {"BUILD_SECURITY_PATCH", "ro.vendor.build.security_patch"},
 +            {"BUILD_BOOTLOADER", "ro.bootloader"},
 +            {"BUILD_BASEBAND", "ro.baseband"},
 +            {"BUILD_BASEBAND", "gsm.version.baseband"},
-+            {"BUILD_BOARD", "ro.product.board"},
-+            {"BUILD_PLATFORM", "ro.board.platform"},
 +            {"BUILD_SOC_MANUFACTURER", "ro.soc.manufacturer"},
 +            {"BUILD_SOC_MODEL", "ro.soc.model"},
 +            {"HARDWARE_SERIAL_NO", "ro.serialno"},
@@ -356,7 +369,7 @@ index 7fd64b3..0d44661 100644
  void PropertyLoadBootDefaults() {
      // We read the properties and their values into a map, in order to always allow properties
      // loaded in the later property files to override the properties in loaded in the earlier
-@@ -1125,6 +1245,8 @@ void PropertyLoadBootDefaults() {
+@@ -1125,6 +1258,8 @@ void PropertyLoadBootDefaults() {
          load_properties_from_file(kDebugRamdiskProp, nullptr, &properties);
      }
  
