@@ -100,6 +100,8 @@ public class ProfileCoherenceTests
             "BUILD_BOARD", "BUILD_HARDWARE", "BUILD_BOOTLOADER", "BUILD_BASEBAND", "BUILD_RELEASE",
             "BUILD_SDK", "BUILD_SDK_SPOOF_MODE", "BUILD_SECURITY_PATCH", "BUILD_INCREMENTAL",
             "BUILD_DESCRIPTION", "BUILD_DISPLAY_ID", "BUILD_FINGERPRINT",
+            "BUILD_ID", "BUILD_FLAVOR", "BUILD_HOST", "BUILD_DATE", "BUILD_DATE_UTC",
+            "BUILD_PLATFORM", "BUILD_SOC_MANUFACTURER", "BUILD_SOC_MODEL",
             "HARDWARE_CPU_HARDWARE", "HARDWARE_SERIAL_NO",
             "HARDWARE_GL_VENDOR", "HARDWARE_GL_RENDERER", "HARDWARE_GL_VERSION",
             "HARDWARE_VK_VENDOR_ID", "HARDWARE_VK_DEVICE_ID", "HARDWARE_VK_DEVICE_NAME",
@@ -114,6 +116,23 @@ public class ProfileCoherenceTests
         };
         foreach (var key in required)
             Assert.True(keys.Contains(key), $"missing kv key {key}");
+        Assert.DoesNotContain("BUILD_NATIVE_SDK_PROP_PACKAGES", keys);
+    }
+
+    [Fact]
+    public void KvEncoder_EmitsNativeSdkPropPackages_WhenNonEmpty()
+    {
+        var baseProfile = ProfileV1.CreateSample();
+        var profile = baseProfile with
+        {
+            Build = baseProfile.Build with
+            {
+                NativeSdkPropPackages = ["com.example.probe", "com.example.other"]
+            }
+        };
+        var encoded = ProfileKvEncoder.Encode(profile);
+        Assert.Contains("BUILD_NATIVE_SDK_PROP_PACKAGES=com.example.probe,com.example.other\n", encoded);
+        Assert.True(Encoding.UTF8.GetByteCount(encoded) <= 65536);
     }
 
     private static bool LuhnValid(string digits)

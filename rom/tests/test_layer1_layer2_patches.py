@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -6,6 +7,26 @@ PATCHES = ROOT / "patches"
 
 def _patch(*parts):
     return (PATCHES / Path(*parts)).read_text(encoding="utf-8")
+
+
+def _added_lines(patch_text: str) -> list[str]:
+    return [
+        line[1:]
+        for line in patch_text.splitlines()
+        if line.startswith("+") and not line.startswith("+++")
+    ]
+
+
+def _extract_c_string_array(text: str, var_name: str) -> list[str]:
+    m = re.search(rf"{var_name}\[\]\s*=\s*\{{(.*?)\}};", text, re.DOTALL)
+    assert m, f"missing array {var_name}"
+    return re.findall(r'"([^"]*)"', m.group(1))
+
+
+def _extract_c_pair_array(text: str, var_name: str) -> list[tuple[str, str]]:
+    m = re.search(rf"{var_name}\[\]\s*=\s*\{{(.*?)\}};", text, re.DOTALL)
+    assert m, f"missing pair array {var_name}"
+    return re.findall(r'\{\s*"([^"]+)"\s*,\s*"([^"]+)"\s*\}', m.group(1))
 
 
 def test_kernel_driver_patch_defines_ioctl_locking_uid_gate_and_proc_misc_hiding():
@@ -63,3 +84,92 @@ def test_device_patches_include_overlay_and_pinned_usb_serial():
     star2lte = _patch("device_samsung_star2lte", "0001-include-vendor-darklor.patch")
     assert "serialnumber" in common and "init.samsungexynos9810.usb.rc" in common
     assert "vendor/darklor/darklor.mk" in star2lte
+
+
+def test_system_core_never_maps_ro_hardware_or_boot_hardware_or_boot_serialno():
+    p = _patch("system_core", "0001-init-early-profile-props-and-fstab-fallback.patch")
+    added = "\n".join(_added_lines(p))
+    assert "BUILD_HARDWARE" not in added
+    assert "HARDWARE_CPU_HARDWARE" not in added
+
+    mapped_pairs = re.findall(r'\{\s*"([A-Z0-9_]+)"\s*,\s*"([^"]+)"\s*\}', added)
+    direct_sets = re.findall(r'DarklorApplyOverlayProperty\([^,]+,\s*"([^"]+)"', added)
+    map_writes = re.findall(r'\(\*properties\)\["([^"]+)"\]', added)
+    all_targets = {prop for _, prop in mapped_pairs} | set(direct_sets) | set(map_writes)
+    for forbidden in ("ro.hardware", "ro.boot.hardware", "ro.boot.serialno"):
+        assert forbidden not in all_targets, f"init must never map {forbidden}"
+
+
+def test_system_core_maps_partition_scoped_and_extended_build_properties():
+    p = _patch("system_core", "0001-init-early-profile-props-and-fstab-fallback.patch")
+    added = "\n".join(_added_lines(p))
+
+    partitions = _extract_c_string_array(added, "kPartitions")
+    product_props = _extract_c_pair_array(added, "kProductProps")
+    build_props = _extract_c_pair_array(added, "kBuildProps")
+    top_level_props = _extract_c_pair_array(added, "kTopLevelProps")
+
+    expanded = {prop for _, prop in top_level_props}
+    for part in partitions:
+        for _, suffix in product_props:
+            expanded.add(f"ro.product.{part}{suffix}")
+        for _, suffix in build_props:
+            expanded.add(f"ro.{part}{suffix}")
+        expanded.add(f"ro.{part}build.tags")
+        expanded.add(f"ro.{part}build.type")
+
+    expected = {
+        "ro.product.system.model",
+        "ro.product.vendor.model",
+        "ro.product.odm.model",
+        "ro.product.product.model",
+        "ro.product.system_ext.model",
+        "ro.product.bootimage.model",
+        "ro.system.build.fingerprint",
+        "ro.vendor.build.fingerprint",
+        "ro.odm.build.fingerprint",
+        "ro.product.build.fingerprint",
+        "ro.system_ext.build.fingerprint",
+        "ro.bootimage.build.fingerprint",
+        "ro.build.id",
+        "ro.build.version.release_or_codename",
+        "ro.build.flavor",
+        "ro.build.host",
+        "ro.build.date",
+        "ro.build.date.utc",
+        "ro.vendor.build.security_patch",
+        "ro.board.platform",
+        "ro.soc.manufacturer",
+        "ro.soc.model",
+        "gsm.version.baseband",
+    }
+    assert expected <= expanded
+    assert '"ro.debuggable"' in added and '"0"' in added
+    assert '"release-keys"' in added and '"user"' in added
+    assert "__system_property_update" in added
+
+
+def test_bionic_patch_spoofs_hardware_serial_and_sdk_allowlist_per_uid():
+    p = _patch("bionic", "0001-bionic-per-uid-sdk-hook.patch")
+    added = "\n".join(_added_lines(p))
+    assert "BUILD_HARDWARE" in added
+    assert "HARDWARE_CPU_HARDWARE" not in added
+    assert "HARDWARE_SERIAL_NO" in added
+    assert '"ro.hardware"' in added
+    assert '"ro.boot.hardware"' in added
+    assert '"ro.boot.serialno"' in added
+    assert "getuid() >= 10000" in added or "getuid() < 10000" in added
+    assert "__system_property_get" in p
+    assert "__system_property_read_callback" in p
+    assert "__system_property_read(" in p
+    assert "darklor_read_callback_trampoline" in added
+    assert "darklor_apply_prop_override" in added
+    assert "sdk = 33;" not in added
+
+
+def test_device_common_patch_pins_fstab_directly_in_init_rc():
+    common = _patch("device_samsung_exynos9810-common", "0001-darklor-usb-pinned-serial-and-init.patch")
+    assert "-    mount_all /vendor/etc/fstab.${ro.hardware}" in common
+    assert "-    swapon_all /vendor/etc/fstab.${ro.hardware}" in common
+    assert "+    mount_all /vendor/etc/fstab.samsungexynos9810" in common
+    assert "+    swapon_all /vendor/etc/fstab.samsungexynos9810" in common

@@ -12,6 +12,11 @@ public static class ProfileKvEncoder
 {
     private static string Inv(double v) => v.ToString("0.######", System.Globalization.CultureInfo.InvariantCulture);
 
+    private static void AddIfNotEmpty(IDictionary<string, string> kv, string key, string? value)
+    {
+        if (!string.IsNullOrWhiteSpace(value)) kv[key] = value;
+    }
+
     public static string Encode(ProfileV1 profile)
     {
         var kv = new SortedDictionary<string, string>(StringComparer.Ordinal)
@@ -88,6 +93,19 @@ public static class ProfileKvEncoder
             ["META_PROFILE_ID"] = profile.Meta.ProfileId,
             ["META_WIDEVINE_SEED"] = profile.Meta.WidevineSeed,
         };
+        AddIfNotEmpty(kv, "BUILD_ID", profile.Build.BuildId);
+        AddIfNotEmpty(kv, "BUILD_FLAVOR", profile.Build.Flavor);
+        AddIfNotEmpty(kv, "BUILD_HOST", profile.Build.Host);
+        AddIfNotEmpty(kv, "BUILD_DATE", profile.Build.Date);
+        AddIfNotEmpty(kv, "BUILD_DATE_UTC", profile.Build.DateUtc);
+        AddIfNotEmpty(kv, "BUILD_PLATFORM", profile.Build.Platform);
+        AddIfNotEmpty(kv, "BUILD_SOC_MANUFACTURER", profile.Build.SocManufacturer);
+        AddIfNotEmpty(kv, "BUILD_SOC_MODEL", profile.Build.SocModel);
+        if (profile.Build.NativeSdkPropPackages is { Count: > 0 } nativePkgs)
+        {
+            var joined = string.Join(',', nativePkgs.Where(p => !string.IsNullOrWhiteSpace(p)));
+            AddIfNotEmpty(kv, "BUILD_NATIVE_SDK_PROP_PACKAGES", joined);
+        }
         var bodyBuilder = new StringBuilder();
         foreach (var (key, value) in kv) bodyBuilder.Append(key).Append('=').Append(value).Append('\n');
         var body = bodyBuilder.ToString();

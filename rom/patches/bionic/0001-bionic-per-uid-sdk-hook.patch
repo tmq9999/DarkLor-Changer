@@ -2,7 +2,7 @@ diff --git a/libc/bionic/system_property_api.cpp b/libc/bionic/system_property_a
 index a641f12..d407fcc 100644
 --- a/libc/bionic/system_property_api.cpp
 +++ b/libc/bionic/system_property_api.cpp
-@@ -34,10 +34,145 @@
+@@ -34,10 +34,207 @@
  
  #include "private/bionic_defs.h"
  
@@ -22,16 +22,20 @@ index a641f12..d407fcc 100644
 +constexpr char DARKLOR_PROFILE_PATH[] = "/cache/darklor/profile.kv";
 +constexpr size_t DARKLOR_PROFILE_MAX = 65536;
 +
-+struct DarklorSdkState {
++struct DarklorPropState {
 +  bool loaded = false;
 +  int sdk = 0;
 +  bool downward_full = false;
++  char hardware[PROP_VALUE_MAX] = {};
++  char serialno[PROP_VALUE_MAX] = {};
 +  char native_sdk_prop_packages[1024] = {};
 +};
 +
-+DarklorSdkState g_darklor_sdk_state;
++DarklorPropState g_darklor_prop_state;
 +
 +bool darklor_kv_value(const char* kv, const char* key, char* out, size_t out_size) {
++  if (out_size == 0) return false;
++  out[0] = '\0';
 +  const size_t key_size = strlen(key);
 +  for (const char* line = kv; line != nullptr && *line != '\0';) {
 +    const char* end = strchr(line, '\n');
@@ -41,17 +45,16 @@ index a641f12..d407fcc 100644
 +      const size_t copy = value_size < out_size - 1 ? value_size : out_size - 1;
 +      memcpy(out, line + key_size + 1, copy);
 +      out[copy] = '\0';
-+      return true;
++      return copy > 0;
 +    }
 +    line = end != nullptr ? end + 1 : nullptr;
 +  }
 +  return false;
 +}
 +
-+__attribute__((constructor)) void darklor_preload_sdk_state() {
-+  // This constructor normally executes in the zygote domain before app specialization. The parsed
-+  // values are then inherited as read-only memory by app forks, so untrusted_app never needs access
-+  // to /cache/darklor/profile.kv at runtime.
++__attribute__((constructor)) void darklor_preload_prop_state() {
++  // This constructor runs in zygote before app specialization so untrusted_app inherits
++  // read-only state without needing permission to open /cache/darklor/profile.kv at runtime.
 +  int fd = open(DARKLOR_PROFILE_PATH, O_RDONLY | O_CLOEXEC);
 +  if (fd < 0) return;
 +  char* kv = static_cast<char*>(malloc(DARKLOR_PROFILE_MAX + 1));
@@ -59,32 +62,43 @@ index a641f12..d407fcc 100644
 +    close(fd);
 +    return;
 +  }
-+  ssize_t bytes = read(fd, kv, DARKLOR_PROFILE_MAX);
++  size_t total = 0;
++  while (total < DARKLOR_PROFILE_MAX) {
++    const ssize_t bytes = read(fd, kv + total, DARKLOR_PROFILE_MAX - total);
++    if (bytes <= 0) break;
++    total += static_cast<size_t>(bytes);
++  }
 +  close(fd);
-+  if (bytes <= 0) {
++  if (total == 0) {
 +    free(kv);
 +    return;
 +  }
-+  kv[bytes] = '\0';
++  kv[total] = '\0';
 +
 +  char sdk_text[16] = {};
 +  char mode[64] = {};
-+  if (!darklor_kv_value(kv, "BUILD_SDK", sdk_text, sizeof(sdk_text))) {
-+    free(kv);
-+    return;
++  if (darklor_kv_value(kv, "BUILD_SDK", sdk_text, sizeof(sdk_text))) {
++    const int sdk = atoi(sdk_text);
++    if (sdk > 0) g_darklor_prop_state.sdk = sdk;
 +  }
-+  int sdk = atoi(sdk_text);
-+  if (sdk > 33) {
-+    // Bionic never elevates SDK_INT above Android 13; upward profiles are Java/framework-only.
-+    sdk = 33;
++  if (darklor_kv_value(kv, "BUILD_SDK_SPOOF_MODE", mode, sizeof(mode))) {
++    g_darklor_prop_state.downward_full = strcmp(mode, "downward_full") == 0;
 +  }
-+  darklor_kv_value(kv, "BUILD_SDK_SPOOF_MODE", mode, sizeof(mode));
-+  g_darklor_sdk_state.downward_full = strcmp(mode, "downward_full") == 0;
 +  darklor_kv_value(kv, "BUILD_NATIVE_SDK_PROP_PACKAGES",
-+                   g_darklor_sdk_state.native_sdk_prop_packages,
-+                   sizeof(g_darklor_sdk_state.native_sdk_prop_packages));
-+  g_darklor_sdk_state.sdk = sdk;
-+  g_darklor_sdk_state.loaded = sdk > 0;
++                   g_darklor_prop_state.native_sdk_prop_packages,
++                   sizeof(g_darklor_prop_state.native_sdk_prop_packages));
++  // Spoof ro.hardware and ro.boot.hardware from BUILD_HARDWARE, never cpuinfo hardware strings.
++  darklor_kv_value(kv, "BUILD_HARDWARE",
++                   g_darklor_prop_state.hardware,
++                   sizeof(g_darklor_prop_state.hardware));
++  darklor_kv_value(kv, "HARDWARE_SERIAL_NO",
++                   g_darklor_prop_state.serialno,
++                   sizeof(g_darklor_prop_state.serialno));
++
++  g_darklor_prop_state.loaded =
++      g_darklor_prop_state.sdk > 0 ||
++      g_darklor_prop_state.hardware[0] != '\0' ||
++      g_darklor_prop_state.serialno[0] != '\0';
 +  free(kv);
 +}
 +
@@ -100,33 +114,67 @@ index a641f12..d407fcc 100644
 +}
 +
 +bool darklor_package_is_allowlisted(const char* process_name) {
-+  const char* list = g_darklor_sdk_state.native_sdk_prop_packages;
++  if (process_name == nullptr || process_name[0] == '\0') return false;
++  const char* list = g_darklor_prop_state.native_sdk_prop_packages;
 +  const size_t process_size = strlen(process_name);
 +  for (const char* item = list; *item != '\0';) {
 +    const char* end = strchr(item, ',');
-+    const size_t item_size = end != nullptr ? static_cast<size_t>(end - item) : strlen(item);
-+    if (item_size == process_size && strncmp(item, process_name, item_size) == 0) return true;
-+    item = end != nullptr ? end + 1 : item + item_size;
++    const char* token_start = item;
++    const char* token_end = end != nullptr ? end : item + strlen(item);
++    while (token_start < token_end && (*token_start == ' ' || *token_start == '\t')) {
++      ++token_start;
++    }
++    while (token_end > token_start && (token_end[-1] == ' ' || token_end[-1] == '\t')) {
++      --token_end;
++    }
++    const size_t item_size = static_cast<size_t>(token_end - token_start);
++    if (item_size > 0) {
++      if (item_size == process_size && strncmp(token_start, process_name, item_size) == 0) {
++        return true;
++      }
++      if (memchr(token_start, ':', item_size) == nullptr &&
++          process_size > item_size &&
++          strncmp(token_start, process_name, item_size) == 0 &&
++          process_name[item_size] == ':') {
++        return true;
++      }
++    }
++    item = end != nullptr ? end + 1 : token_end;
 +  }
 +  return false;
 +}
 +
 +bool darklor_should_override_sdk() {
-+  if (!(getuid() >= 10000) || !g_darklor_sdk_state.loaded) return false;
-+  if (g_darklor_sdk_state.downward_full) return true;
++  if (!(getuid() >= 10000) || !g_darklor_prop_state.loaded || g_darklor_prop_state.sdk <= 0) {
++    return false;
++  }
++  // Downward profiles (< 33) apply globally to app UIDs; upward profiles (> 33) apply
++  // exclusively to packages allowlisted in BUILD_NATIVE_SDK_PROP_PACKAGES while others stay at 33.
++  if (g_darklor_prop_state.downward_full && g_darklor_prop_state.sdk < 33) {
++    return true;
++  }
 +  char process_name[128];
 +  darklor_process_name(process_name, sizeof(process_name));
 +  return darklor_package_is_allowlisted(process_name);
 +}
 +
-+const char* darklor_override_sdk_value(const char* name, const char* value, char* storage,
-+                                       size_t storage_size) {
-+  if (name == nullptr || strcmp(name, "ro.build.version.sdk") != 0 ||
-+      !darklor_should_override_sdk()) {
++const char* darklor_override_prop_value(const char* name, const char* value, char* storage,
++                                        size_t storage_size) {
++  if (name == nullptr || !(getuid() >= 10000) || !g_darklor_prop_state.loaded) {
 +    return value;
 +  }
-+  snprintf(storage, storage_size, "%d", g_darklor_sdk_state.sdk);
-+  return storage;
++  if ((strcmp(name, "ro.hardware") == 0 || strcmp(name, "ro.boot.hardware") == 0) &&
++      g_darklor_prop_state.hardware[0] != '\0') {
++    return g_darklor_prop_state.hardware;
++  }
++  if (strcmp(name, "ro.boot.serialno") == 0 && g_darklor_prop_state.serialno[0] != '\0') {
++    return g_darklor_prop_state.serialno;
++  }
++  if (strcmp(name, "ro.build.version.sdk") == 0 && darklor_should_override_sdk()) {
++    snprintf(storage, storage_size, "%d", g_darklor_prop_state.sdk);
++    return storage;
++  }
++  return value;
 +}
 +
 +struct DarklorCallbackForward {
@@ -137,10 +185,24 @@ index a641f12..d407fcc 100644
 +void darklor_read_callback_trampoline(void* cookie, const char* name, const char* value,
 +                                      uint32_t serial) {
 +  DarklorCallbackForward* forward = static_cast<DarklorCallbackForward*>(cookie);
-+  char sdk_storage[16];
++  char prop_storage[PROP_VALUE_MAX];
 +  forward->callback(forward->cookie, name,
-+                    darklor_override_sdk_value(name, value, sdk_storage, sizeof(sdk_storage)),
++                    darklor_override_prop_value(name, value, prop_storage, sizeof(prop_storage)),
 +                    serial);
++}
++
++int darklor_apply_prop_override(const char* name, char* value, int fallback_len) {
++  if (value == nullptr) return fallback_len;
++  char prop_storage[PROP_VALUE_MAX];
++  const char* overridden =
++      darklor_override_prop_value(name, value, prop_storage, sizeof(prop_storage));
++  if (overridden != value) {
++    const size_t copy_len = strnlen(overridden, PROP_VALUE_MAX - 1);
++    memcpy(value, overridden, copy_len);
++    value[copy_len] = '\0';
++    return static_cast<int>(copy_len);
++  }
++  return fallback_len;
 +}
 +
 +}  // namespace
@@ -148,7 +210,18 @@ index a641f12..d407fcc 100644
  // This is public because it was exposed in the NDK. As of 2017-01, ~60 apps reference this symbol.
  // It is set to nullptr and never modified.
  __BIONIC_WEAK_VARIABLE_FOR_NATIVE_BRIDGE
-@@ -79,12 +214,20 @@ void __system_property_read_callback(const prop_info* pi,
+@@ -72,19 +269,25 @@ __BIONIC_WEAK_FOR_NATIVE_BRIDGE
+ int __system_property_read(const prop_info* pi, char* name, char* value) {
+-  return system_properties.Read(pi, name, value);
++  if (pi == nullptr || value == nullptr) return system_properties.Read(pi, name, value);
++  char local_name[PROP_NAME_MAX];
++  char* name_out = name != nullptr ? name : local_name;
++  const int result = system_properties.Read(pi, name_out, value);
++  return darklor_apply_prop_override(name_out, value, result);
+ }
+ 
+ __BIONIC_WEAK_FOR_NATIVE_BRIDGE
+ void __system_property_read_callback(const prop_info* pi,
                                       void (*callback)(void* cookie, const char* name,
                                                        const char* value, uint32_t serial),
                                       void* cookie) {
@@ -161,13 +234,7 @@ index a641f12..d407fcc 100644
  int __system_property_get(const char* name, char* value) {
 -  return system_properties.Get(name, value);
 +  const int result = system_properties.Get(name, value);
-+  char sdk_storage[16];
-+  const char* overridden = darklor_override_sdk_value(name, value, sdk_storage, sizeof(sdk_storage));
-+  if (overridden != value) {
-+    strcpy(value, overridden);
-+    return strlen(value);
-+  }
-+  return result;
++  return darklor_apply_prop_override(name, value, result);
  }
  
  __BIONIC_WEAK_FOR_NATIVE_BRIDGE

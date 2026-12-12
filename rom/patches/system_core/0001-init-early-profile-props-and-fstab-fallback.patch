@@ -230,10 +230,56 @@ index 7fd64b3..0d44661 100644
  #include "epoll.h"
  #include "init.h"
  #include "persistent_properties.h"
-@@ -1052,6 +1053,54 @@ static void property_initialize_ro_vendor_api_level() {
+@@ -1052,6 +1053,125 @@ static void property_initialize_ro_vendor_api_level() {
      }
  }
  
++static bool IsForbiddenGlobalProperty(std::string_view prop, std::string_view value) {
++    // Global ro.hardware and ro.boot.hardware must remain samsungexynos9810 so init.${ro.hardware}.rc,
++    // fstab, and libhardware HALs resolve; ro.boot.serialno stays pinned for USB gadget ConfigFS serialnumber.
++    if (prop == "ro.hardware" || prop == "ro.boot.hardware" || prop == "ro.boot.serialno") {
++        return true;
++    }
++    if (prop == "ro.build.version.sdk") {
++        int sdk = 0;
++        if (!ParseInt(std::string(value), &sdk) || sdk > 33) {
++            LOG(INFO) << "sdk > 33 is never installed as a global property; per-app handling is in bionic";
++        }
++        // Global ro.build.version.sdk stays 33 for system_server/ART; downward/allowlist overrides live in bionic.
++        return true;
++    }
++    return false;
++}
++
++static void DarklorApplyOverlayProperty(std::map<std::string, std::string>* properties,
++                                        const std::string& prop_name,
++                                        const std::string& value) {
++    if (value.empty() || IsForbiddenGlobalProperty(prop_name, value)) {
++        return;
++    }
++    if (!StartsWith(prop_name, "ro.") && value.size() >= PROP_VALUE_MAX) {
++        LOG(WARNING) << "Skipping non-ro property '" << prop_name << "' exceeding PROP_VALUE_MAX";
++        return;
++    }
++    // ExportKernelBootProps() already sets ro.serialno, ro.bootloader, and ro.baseband before
++    // PropertyLoadBootDefaults() runs. Update pre-existing ro.* properties in place so
++    // PropertySet() does not reject them with PROP_ERROR_READ_ONLY_PROPERTY.
++    if (StartsWith(prop_name, "ro.")) {
++        prop_info* pi = const_cast<prop_info*>(__system_property_find(prop_name.c_str()));
++        if (pi != nullptr) {
++            if (value.size() < PROP_VALUE_MAX) {
++                __system_property_update(pi, value.c_str(), value.size());
++            } else {
++                LOG(WARNING) << "Skipping in-place update for '" << prop_name
++                             << "' with length >= PROP_VALUE_MAX";
++            }
++            properties->erase(prop_name);
++            return;
++        }
++    }
++    (*properties)[prop_name] = value;
++}
++
 +static void DarklorOverlayProfileProperties(std::map<std::string, std::string>* properties) {
 +    std::string raw_profile;
 +    if (!ReadFileToString("/cache/darklor/profile.kv", &raw_profile)) {
@@ -245,47 +291,72 @@ index 7fd64b3..0d44661 100644
 +        return;
 +    }
 +
-+    static const std::pair<const char*, const char*> kProfilePropertyMap[] = {
-+            {"BUILD_BRAND", "ro.product.brand"},
-+            {"BUILD_MANUFACTURER", "ro.product.manufacturer"},
-+            {"BUILD_MODEL", "ro.product.model"},
-+            {"BUILD_DEVICE", "ro.product.device"},
-+            {"BUILD_PRODUCT", "ro.product.name"},
-+            {"BUILD_BOARD", "ro.product.board"},
-+            {"BUILD_HARDWARE", "ro.hardware"},
-+            {"BUILD_BOOTLOADER", "ro.bootloader"},
-+            {"BUILD_BASEBAND", "ro.baseband"},
-+            {"BUILD_RELEASE", "ro.build.version.release"},
-+            {"BUILD_SECURITY_PATCH", "ro.build.version.security_patch"},
-+            {"BUILD_INCREMENTAL", "ro.build.version.incremental"},
-+            {"BUILD_DESCRIPTION", "ro.build.description"},
-+            {"BUILD_DISPLAY_ID", "ro.build.display.id"},
-+            {"BUILD_FINGERPRINT", "ro.build.fingerprint"},
-+            {"HARDWARE_SERIAL_NO", "ro.serialno"},
-+            {"HARDWARE_CPU_HARDWARE", "ro.hardware"},
++    const auto lookup = [&](const char* key) -> std::string {
++        const auto it = profile->find(key);
++        return (it == profile->end()) ? std::string{} : it->second;
 +    };
 +
-+    // ro.boot.serialno remains the immutable raw bootloader serial for USB gadget ConfigFS serialnumber
-+    // before HARDWARE_SERIAL_NO overwrites ro.serialno; init.samsungexynos9810.usb.rc reads only the
-+    // former. ro.boot.hardware likewise remains the hardware key used by fstab.samsungexynos9810 fallback.
-+    for (const auto& [profile_key, property_name] : kProfilePropertyMap) {
-+        const auto it = profile->find(profile_key);
-+        if (it == profile->end() || it->second.empty()) continue;
-+        if (std::string(property_name) == "ro.build.version.sdk") {
-+            int sdk = 0;
-+            if (ParseInt(it->second, &sdk) && sdk > 33) {
-+                LOG(INFO) << "sdk > 33 is never installed as a global property; per-app handling is in bionic";
-+                continue;
-+            }
++    static constexpr const char* kPartitions[] = {
++            "", "system.", "vendor.", "odm.", "product.", "system_ext.", "bootimage.",
++    };
++    static const std::pair<const char*, const char*> kProductProps[] = {
++            {"BUILD_BRAND", "brand"},
++            {"BUILD_MANUFACTURER", "manufacturer"},
++            {"BUILD_MODEL", "model"},
++            {"BUILD_DEVICE", "device"},
++            {"BUILD_PRODUCT", "name"},
++    };
++    static const std::pair<const char*, const char*> kBuildProps[] = {
++            {"BUILD_FINGERPRINT", "build.fingerprint"},
++            {"BUILD_ID", "build.id"},
++            {"BUILD_DISPLAY_ID", "build.display.id"},
++            {"BUILD_INCREMENTAL", "build.version.incremental"},
++            {"BUILD_RELEASE", "build.version.release"},
++            {"BUILD_RELEASE", "build.version.release_or_codename"},
++            {"BUILD_DATE", "build.date"},
++            {"BUILD_DATE_UTC", "build.date.utc"},
++    };
++    static const std::pair<const char*, const char*> kTopLevelProps[] = {
++            {"BUILD_DESCRIPTION", "ro.build.description"},
++            {"BUILD_FLAVOR", "ro.build.flavor"},
++            {"BUILD_HOST", "ro.build.host"},
++            {"BUILD_DEVICE", "ro.build.product"},
++            {"BUILD_SECURITY_PATCH", "ro.build.version.security_patch"},
++            {"BUILD_SECURITY_PATCH", "ro.vendor.build.security_patch"},
++            {"BUILD_BOOTLOADER", "ro.bootloader"},
++            {"BUILD_BASEBAND", "ro.baseband"},
++            {"BUILD_BASEBAND", "gsm.version.baseband"},
++            {"BUILD_BOARD", "ro.product.board"},
++            {"BUILD_PLATFORM", "ro.board.platform"},
++            {"BUILD_SOC_MANUFACTURER", "ro.soc.manufacturer"},
++            {"BUILD_SOC_MODEL", "ro.soc.model"},
++            {"HARDWARE_SERIAL_NO", "ro.serialno"},
++    };
++
++    for (const char* part : kPartitions) {
++        for (const auto& [key, suffix] : kProductProps) {
++            DarklorApplyOverlayProperty(properties, std::string("ro.product.") + part + suffix,
++                                        lookup(key));
 +        }
-+        (*properties)[property_name] = it->second;
++        for (const auto& [key, suffix] : kBuildProps) {
++            DarklorApplyOverlayProperty(properties, std::string("ro.") + part + suffix,
++                                        lookup(key));
++        }
++        DarklorApplyOverlayProperty(properties, std::string("ro.") + part + "build.tags",
++                                    "release-keys");
++        DarklorApplyOverlayProperty(properties, std::string("ro.") + part + "build.type",
++                                    "user");
 +    }
++    for (const auto& [key, prop_name] : kTopLevelProps) {
++        DarklorApplyOverlayProperty(properties, prop_name, lookup(key));
++    }
++    DarklorApplyOverlayProperty(properties, "ro.debuggable", "0");
 +}
 +
  void PropertyLoadBootDefaults() {
      // We read the properties and their values into a map, in order to always allow properties
      // loaded in the later property files to override the properties in loaded in the earlier
-@@ -1125,6 +1174,8 @@ void PropertyLoadBootDefaults() {
+@@ -1125,6 +1245,8 @@ void PropertyLoadBootDefaults() {
          load_properties_from_file(kDebugRamdiskProp, nullptr, &properties);
      }
  

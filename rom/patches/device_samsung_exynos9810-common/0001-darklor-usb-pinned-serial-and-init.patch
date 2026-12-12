@@ -8,6 +8,16 @@ index 87764c2..f217f18 100644
  
  on early-init
      mkdir /mnt/vendor/efs 0771 radio system
+@@ -849,7 +850,7 @@ on fs
+ 
+ on fs
+-    mount_all /vendor/etc/fstab.${ro.hardware}
+-    swapon_all /vendor/etc/fstab.${ro.hardware}
++    mount_all /vendor/etc/fstab.samsungexynos9810
++    swapon_all /vendor/etc/fstab.samsungexynos9810
+ 
+     mount none /mnt/vendor/efs /efs bind
+     mount none /mnt/vendor/cpefs /cpefs bind
 diff --git a/configs/init/init.samsungexynos9810.usb.rc b/configs/init/init.samsungexynos9810.usb.rc
 index 97b7a0b..56cde33 100644
 --- a/configs/init/init.samsungexynos9810.usb.rc
