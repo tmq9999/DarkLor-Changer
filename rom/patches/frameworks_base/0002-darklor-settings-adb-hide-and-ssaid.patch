@@ -1,9 +1,9 @@
 diff --git a/packages/SettingsProvider/src/com/android/providers/settings/DarkLorSettingsHooks.java b/packages/SettingsProvider/src/com/android/providers/settings/DarkLorSettingsHooks.java
 new file mode 100644
-index 0000000..6ad9530
+index 0000000..766e765
 --- /dev/null
 +++ b/packages/SettingsProvider/src/com/android/providers/settings/DarkLorSettingsHooks.java
-@@ -0,0 +1,65 @@
+@@ -0,0 +1,85 @@
 +package com.android.providers.settings;
 +
 +import android.os.Binder;
@@ -58,15 +58,35 @@ index 0000000..6ad9530
 +        if (settingsState == null) {
 +            return original;
 +        }
-+        if (original != null && !original.isNull()) {
-+            return settingsState.new Setting(original) {
-+                @Override
-+                public String getValue() {
-+                    return overrideValue;
-+                }
-+            };
-+        }
-+        return settingsState.new Setting(name, overrideValue, false, callingPackage, null);
++        // Use SettingsState.Setting copy constructor (read-only) rather than the mutating
++        // Setting(name, value, ...) constructor so we never invoke SettingsState.update(),
++        // never call PackageManager.getApplicationInfo(null, 0) under mLock, and never mutate mNextId.
++        final Setting base = (original != null && !original.isNull())
++                ? original
++                : settingsState.getNullSetting();
++        final String safePkg = callingPackage != null ? callingPackage : "android";
++        return settingsState.new Setting(base) {
++            @Override
++            public boolean isNull() {
++                return false;
++            }
++
++            @Override
++            public String getName() {
++                return name;
++            }
++
++            @Override
++            public String getValue() {
++                return overrideValue;
++            }
++
++            @Override
++            public String getPackageName() {
++                final String origPkg = super.getPackageName();
++                return origPkg != null ? origPkg : safePkg;
++            }
++        };
 +    }
 +}
 diff --git a/packages/SettingsProvider/src/com/android/providers/settings/SettingsProvider.java b/packages/SettingsProvider/src/com/android/providers/settings/SettingsProvider.java

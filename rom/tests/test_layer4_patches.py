@@ -288,3 +288,54 @@ def test_packages_modules_wifi_and_bluetooth_real_hooks():
     ):
         assert needle in bt, f"missing Bluetooth module hook: {needle}"
 
+
+def test_build_and_sdk_never_spoofed_in_zygote_system_server_or_core_system_apps():
+    p = _patch("frameworks_base", "0001-darklor-profile-cache-and-build-pif-sdk.patch")
+    # preloadInZygote must only preload maps and never mutate Build.* or SDK_INT in Zygote.
+    preload_start = p.index("public static void preloadInZygote()")
+    preload_end = p.index("\n+    }", preload_start)
+    preload_body = p[preload_start:preload_end]
+    assert "applyMapToBuildFields(" not in preload_body
+
+    # ActivityThread must pass system-app status into DarkLorProfileCache.configureProcess.
+    assert "data.appInfo.isSystemApp() || data.appInfo.isUpdatedSystemApp()" in p
+    assert "public static void configureProcess(String processName, boolean isSystemApp)" in p
+
+    # buildString/buildSdkInt/buildLong/buildSerial must gate on app UID + sAllowBuildSpoof/sAllowSdkOverride.
+    for guard in (
+        "if (!isAppUid() || !sAllowBuildSpoof)",
+        "if (!isAppUid() || !sAllowSdkOverride)",
+        "resolveSdkInt(",
+        "if (allowSdkOverride)",
+    ):
+        assert guard in p, f"missing boot-safe guard in 0001: {guard}"
+
+
+def test_computer_engine_never_filters_system_or_platform_apps_from_lineage_providers():
+    p = _patch("frameworks_base", "0004-darklor-sensors-battery-pm-hide.patch")
+    for needle in (
+        "private boolean isDarkLorUntrustedCaller(int callingUid)",
+        "mSettings.getSettingBase(appId)",
+        "callingSetting instanceof PackageStateInternal",
+        "callingSetting instanceof SharedUserSetting",
+        "!callingPs.isSystem()",
+        "member != null && member.isSystem()",
+        "isDarkLorUntrustedCaller(filterCallingUid)",
+        "isDarkLorUntrustedCaller(callingUid)",
+        "snapshot.shouldFilterApplication(",
+    ):
+        assert needle in p, f"missing system-caller exemption in 0004: {needle}"
+
+
+def test_settings_battery_and_sensor_boot_safety_hardening():
+    p0002 = _patch("frameworks_base", "0002-darklor-settings-adb-hide-and-ssaid.patch")
+    assert "settingsState.getNullSetting()" in p0002
+    assert "settingsState.new Setting(base)" in p0002
+    assert "new Setting(name, overrideValue, false, callingPackage, null)" not in p0002
+
+    p0004 = _patch("frameworks_base", "0004-darklor-sensors-battery-pm-hide.patch")
+    assert "Math.max(5, Math.min(100, spoofBatteryLevel))" in p0004
+    assert "Math.max(150, Math.min(450, spoofBatteryTemp))" in p0004
+    assert "Matcher.quoteReplacement(mapped)" in p0004
+
+

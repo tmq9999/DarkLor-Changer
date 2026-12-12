@@ -1,8 +1,8 @@
 diff --git a/core/java/android/hardware/Sensor.java b/core/java/android/hardware/Sensor.java
-index 10c3730..eb63ec1 100644
+index 10c3730..11c779e 100644
 --- a/core/java/android/hardware/Sensor.java
 +++ b/core/java/android/hardware/Sensor.java
-@@ -21,7 +21,12 @@ import android.annotation.SystemApi;
+@@ -21,8 +21,14 @@ import android.annotation.SystemApi;
  import android.compat.annotation.UnsupportedAppUsage;
  import android.hardware.input.InputSensorInfo;
  import android.os.Build;
@@ -13,9 +13,11 @@ index 10c3730..eb63ec1 100644
 +
 +import java.util.Locale;
  import java.util.UUID;
++import java.util.regex.Matcher;
  
  /**
-@@ -1061,6 +1066,95 @@ public final class Sensor {
+  * Class representing a sensor. Use {@link SensorManager#getSensorList} to get
+@@ -1061,6 +1067,95 @@ public final class Sensor {
          this.mId = sensorInfo.getId();
          // The UUID is never specified when creating a sensor from Input manager
          this.mUuid = new UUID((long) this.mId, 0);
@@ -43,7 +45,7 @@ index 10c3730..eb63ec1 100644
 +            if (!TextUtils.isEmpty(origVendor) && mName.contains(origVendor)) {
 +                mName = mName.replace(origVendor, mapped);
 +            } else if (mName.toLowerCase(Locale.ROOT).contains("samsung")) {
-+                mName = mName.replaceAll("(?i)samsung", mapped);
++                mName = mName.replaceAll("(?i)samsung", Matcher.quoteReplacement(mapped));
 +            }
 +        }
 +        mVendor = mapped;
@@ -111,7 +113,7 @@ index 10c3730..eb63ec1 100644
      }
  
      /**
-@@ -1068,6 +1162,7 @@ public final class Sensor {
+@@ -1068,6 +1163,7 @@ public final class Sensor {
       * for a particular sensor type.
       */
      public String getName() {
@@ -119,7 +121,7 @@ index 10c3730..eb63ec1 100644
          return mName;
      }
  
-@@ -1075,6 +1170,7 @@ public final class Sensor {
+@@ -1075,6 +1171,7 @@ public final class Sensor {
       * @return vendor string of this sensor.
       */
      public String getVendor() {
@@ -145,7 +147,7 @@ index 18d86d6..b33dc55 100644
              mHandleToSensor.put(sensor.getHandle(), sensor);
          }
 diff --git a/services/core/java/com/android/server/BatteryService.java b/services/core/java/com/android/server/BatteryService.java
-index 68cf93d..351f99b 100644
+index 68cf93d..393fc2f 100644
 --- a/services/core/java/com/android/server/BatteryService.java
 +++ b/services/core/java/com/android/server/BatteryService.java
 @@ -65,6 +65,7 @@ import android.util.Slog;
@@ -156,15 +158,20 @@ index 68cf93d..351f99b 100644
  import com.android.internal.logging.MetricsLogger;
  import com.android.internal.util.DumpUtils;
  import com.android.server.am.BatteryStatsService;
-@@ -504,6 +505,17 @@ public final class BatteryService extends SystemService {
+@@ -504,6 +505,22 @@ public final class BatteryService extends SystemService {
          synchronized (mLock) {
              if (!mUpdatesStopped) {
                  mHealthInfo = info;
-+                mHealthInfo.batteryLevel = DarkLorProfileCache.batteryLevel(
-+                        mHealthInfo.batteryLevel);
-+                mHealthInfo.batteryTemperatureTenthsCelsius =
-+                        DarkLorProfileCache.batteryTemperature(
-+                                mHealthInfo.batteryTemperatureTenthsCelsius);
++                final int spoofBatteryLevel = DarkLorProfileCache.batteryLevel(-1);
++                if (spoofBatteryLevel >= 0) {
++                    mHealthInfo.batteryLevel = Math.max(5, Math.min(100, spoofBatteryLevel));
++                }
++                final int spoofBatteryTemp =
++                        DarkLorProfileCache.batteryTemperature(Integer.MIN_VALUE);
++                if (spoofBatteryTemp != Integer.MIN_VALUE) {
++                    mHealthInfo.batteryTemperatureTenthsCelsius =
++                            Math.max(150, Math.min(450, spoofBatteryTemp));
++                }
 +                mHealthInfo.batteryVoltageMillivolts = DarkLorProfileCache.batteryVoltageMv(
 +                        mHealthInfo.batteryVoltageMillivolts);
 +                if (DarkLorProfileCache.batteryHideCharging()) {
@@ -175,7 +182,7 @@ index 68cf93d..351f99b 100644
                      try {
                          mBatteryModProps = mMotHealthService.getModBatteryProperties();
 diff --git a/services/core/java/com/android/server/pm/ComputerEngine.java b/services/core/java/com/android/server/pm/ComputerEngine.java
-index 1578ee0..425b348 100644
+index 1578ee0..7626840 100644
 --- a/services/core/java/com/android/server/pm/ComputerEngine.java
 +++ b/services/core/java/com/android/server/pm/ComputerEngine.java
 @@ -122,6 +122,7 @@ import android.util.Xml;
@@ -191,10 +198,10 @@ index 1578ee0..425b348 100644
          for (int i = resolveInfos.size() - 1; i >= 0; i--) {
              final ResolveInfo info = resolveInfos.get(i);
 +            // Hide org.lineageos.*, com.android.adbkeyboard, and com.darklor.audit from
-+            // untrusted_app queryIntentActivities queries.
++            // untrusted_app queryIntentActivities queries (never filter system/platform apps).
 +            if (!resolveForStart
 +                    && info.activityInfo != null
-+                    && UserHandle.getAppId(filterCallingUid) >= Process.FIRST_APPLICATION_UID
++                    && isDarkLorUntrustedCaller(filterCallingUid)
 +                    && !isCallerSameApp(info.activityInfo.packageName, filterCallingUid)
 +                    && DarkLorProfileCache.isHiddenPackage(info.activityInfo.packageName)) {
 +                resolveInfos.remove(i);
@@ -203,21 +210,62 @@ index 1578ee0..425b348 100644
              // remove locally resolved instant app web results when disabled
              if (info.isInstantAppAvailable && blockInstant) {
                  resolveInfos.remove(i);
-@@ -2792,6 +2803,12 @@ public class ComputerEngine implements Computer {
+@@ -2792,6 +2803,14 @@ public class ComputerEngine implements Computer {
          if (isCallerSameApp(ps.getPackageName(), callingUid)) {
              return false;
          }
 +        // Hide org.lineageos.*, com.android.adbkeyboard, and com.darklor.audit from
 +        // untrusted_app getInstalledPackages, getPackageInfo, and queryIntentActivities.
-+        if (UserHandle.getAppId(callingUid) >= Process.FIRST_APPLICATION_UID
++        // System/platform apps (SystemUI, Trebuchet, Settings, etc.) are never filtered so
++        // LineageSettingsProvider (org.lineageos.lineagesettings) stays resolvable.
++        if (isDarkLorUntrustedCaller(callingUid)
 +                && DarkLorProfileCache.isHiddenPackage(ps.getPackageName())) {
 +            return true;
 +        }
          if (callerIsInstantApp) {
              // both caller and target are both instant, but, different applications, filter
              if (ps.getUserStateOrDefault(userId).isInstantApp()) {
+@@ -2830,6 +2849,38 @@ public class ComputerEngine implements Computer {
+         return mAppsFilter.shouldFilterApplication(this, callingUid, callingPs, ps, userId);
+     }
+ 
++    private boolean isDarkLorUntrustedCaller(int callingUid) {
++        if (Process.isIsolated(callingUid)) {
++            callingUid = getIsolatedOwner(callingUid);
++        }
++        final int appId = UserHandle.getAppId(callingUid);
++        if (appId < Process.FIRST_APPLICATION_UID) {
++            return false;
++        }
++        final SettingBase callingSetting = mSettings.getSettingBase(appId);
++        if (callingSetting instanceof PackageStateInternal) {
++            final PackageStateInternal callingPs = (PackageStateInternal) callingSetting;
++            if ("com.darklor.audit".equals(callingPs.getPackageName())) {
++                return true;
++            }
++            return !callingPs.isSystem();
++        }
++        if (callingSetting instanceof SharedUserSetting) {
++            final ArraySet<? extends PackageStateInternal> sharedPackages =
++                    ((SharedUserSetting) callingSetting).getPackageStates();
++            if (sharedPackages != null) {
++                for (int i = sharedPackages.size() - 1; i >= 0; i--) {
++                    final PackageStateInternal member = sharedPackages.valueAt(i);
++                    if (member != null && member.isSystem()) {
++                        return false;
++                    }
++                }
++            }
++            return true;
++        }
++        return false;
++    }
++
+     /**
+      * @see #shouldFilterApplication(PackageStateInternal, int, ComponentName, int, int)
+      */
 diff --git a/services/core/java/com/android/server/pm/PackageManagerService.java b/services/core/java/com/android/server/pm/PackageManagerService.java
-index 855f6ba..b1c1815 100644
+index 855f6ba..f982aea 100644
 --- a/services/core/java/com/android/server/pm/PackageManagerService.java
 +++ b/services/core/java/com/android/server/pm/PackageManagerService.java
 @@ -183,6 +183,7 @@ import com.android.internal.util.CollectionUtils;
@@ -228,13 +276,21 @@ index 855f6ba..b1c1815 100644
  import com.android.internal.util.FunctionalUtils;
  import com.android.internal.util.Preconditions;
  import com.android.permission.persistence.RuntimePermissionsPersistence;
-@@ -2792,6 +2793,10 @@ public class PackageManagerService implements PackageSender, TestUtilityService
+@@ -2792,6 +2793,18 @@ public class PackageManagerService implements PackageSender, TestUtilityService
      }
  
      public ModuleInfo getModuleInfo(String packageName, @PackageManager.ModuleInfoFlags int flags) {
-+        if (Binder.getCallingUid() >= Process.FIRST_APPLICATION_UID
++        final int callingUid = Binder.getCallingUid();
++        if (UserHandle.getAppId(callingUid) >= Process.FIRST_APPLICATION_UID
 +                && DarkLorProfileCache.isHiddenPackage(packageName)) {
-+            throw new ParcelableException(new PackageManager.NameNotFoundException(packageName));
++            final Computer snapshot = snapshotComputer();
++            final PackageStateInternal targetPs =
++                    snapshot.getPackageStateInternal(packageName, Process.SYSTEM_UID);
++            if (targetPs == null || snapshot.shouldFilterApplication(
++                    targetPs, callingUid, UserHandle.getCallingUserId())) {
++                throw new ParcelableException(
++                        new PackageManager.NameNotFoundException(packageName));
++            }
 +        }
          return mModuleInfoProvider.getModuleInfo(packageName, flags);
      }

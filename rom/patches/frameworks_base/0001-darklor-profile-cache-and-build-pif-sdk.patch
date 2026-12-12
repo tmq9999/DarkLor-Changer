@@ -1,5 +1,5 @@
 diff --git a/core/java/android/app/ActivityThread.java b/core/java/android/app/ActivityThread.java
-index 10ca899..20ff6fb 100644
+index 10ca899..f071a8c 100644
 --- a/core/java/android/app/ActivityThread.java
 +++ b/core/java/android/app/ActivityThread.java
 @@ -201,6 +201,7 @@ import com.android.internal.R;
@@ -10,11 +10,14 @@ index 10ca899..20ff6fb 100644
  import com.android.internal.content.ReferrerIntent;
  import com.android.internal.os.BinderCallsStats;
  import com.android.internal.os.BinderInternal;
-@@ -6542,6 +6543,7 @@ public final class ActivityThread extends ClientTransactionHandler
+@@ -6542,6 +6543,10 @@ public final class ActivityThread extends ClientTransactionHandler
                                                  data.appInfo.packageName,
                                                  UserHandle.myUserId());
          VMRuntime.setProcessPackageName(data.appInfo.packageName);
-+        DarkLorProfileCache.configureProcess(data.processName);
++        DarkLorProfileCache.configureProcess(
++                data.processName,
++                data.appInfo != null
++                        && (data.appInfo.isSystemApp() || data.appInfo.isUpdatedSystemApp()));
  
          // Pass data directory path to ART. This is used for caching information and
          // should be set before any application code is loaded.
@@ -247,10 +250,10 @@ index 0b956f8..57486a5 100755
      @UnsupportedAppUsage
 diff --git a/core/java/com/android/internal/os/DarkLorProfileCache.java b/core/java/com/android/internal/os/DarkLorProfileCache.java
 new file mode 100644
-index 0000000..9a4fff3
+index 0000000..ce23a30
 --- /dev/null
 +++ b/core/java/com/android/internal/os/DarkLorProfileCache.java
-@@ -0,0 +1,537 @@
+@@ -0,0 +1,619 @@
 +/*
 + * Copyright (C) 2026 The DarkLor Project
 + *
@@ -261,6 +264,7 @@ index 0000000..9a4fff3
 +
 +import android.os.Build;
 +import android.os.Process;
++import android.os.UserHandle;
 +import android.text.TextUtils;
 +
 +import java.io.File;
@@ -282,6 +286,9 @@ index 0000000..9a4fff3
 +    private static final String PROFILE_PATH = "/cache/darklor/profile.kv";
 +    private static final String PIF_PATH = "/cache/darklor/pif.json";
 +    private static final String GMS_UNSTABLE = "com.google.android.gms.unstable";
++    private static final String DARKLOR_AUDIT = "com.darklor.audit";
++    private static final String PLAY_STORE = "com.android.vending";
++    private static final String GMS_PREFIX = "com.google.android.gms";
 +    private static final int MAX_SDK_INT = 33;
 +    private static final int MAX_FILE_BYTES = 65536;
 +
@@ -290,6 +297,8 @@ index 0000000..9a4fff3
 +    private static volatile Map<String, String> sPreloadedPif;
 +    private static volatile boolean sZygotePreloaded;
 +    private static volatile boolean sBuildTouched;
++    private static volatile boolean sAllowBuildSpoof;
++    private static volatile boolean sAllowSdkOverride;
 +    private static String sProcessName = "";
 +
 +    private DarkLorProfileCache() {}
@@ -297,10 +306,11 @@ index 0000000..9a4fff3
 +    /**
 +     * Preloads both profile.kv and pif.json into immutable in-memory maps while still in the
 +     * zygote SELinux domain (or system_server) before any unprivileged app process is forked.
++     * Deliberately never mutates Build.* or Build.VERSION.SDK_INT in Zygote or system_server so
++     * Android 13 system services (PackageManagerService, Wifi/BT APEX, etc.) always see real
++     * hardware identity and SDK_INT=33.
 +     */
 +    public static void preloadInZygote() {
-+        final Map<String, String> loadedProfile;
-+        final boolean refreshBuild;
 +        synchronized (LOCK) {
 +            final int uid = Process.myUid();
 +            if (uid != Process.ROOT_UID && uid != Process.SYSTEM_UID) {
@@ -310,41 +320,75 @@ index 0000000..9a4fff3
 +            }
 +            if (sZygotePreloaded) return;
 +            preloadInZygoteLocked();
-+            loadedProfile = sProfile;
-+            refreshBuild = sBuildTouched;
-+        }
-+        if (refreshBuild && loadedProfile != null && !loadedProfile.isEmpty()) {
-+            applyMapToBuildFields(loadedProfile);
 +        }
 +    }
 +
-+    public static void configureProcess(String processName) {
-+        final Map<String, String> pifToApply;
++    public static void configureProcess(String processName, boolean isSystemApp) {
++        final Map<String, String> buildToApply;
++        final boolean allowSdkOverride;
 +        synchronized (LOCK) {
 +            sProcessName = processName == null ? "" : processName;
 +            ensureProfileLoadedLocked();
++            final boolean isGmsUnstable = GMS_UNSTABLE.equals(sProcessName);
++            final boolean isAuditApp = DARKLOR_AUDIT.equals(sProcessName);
++            final boolean isGoogleProcess = isGmsUnstable
++                    || sProcessName.startsWith(GMS_PREFIX)
++                    || PLAY_STORE.equals(sProcessName);
 +            // PIF is scoped strictly to com.google.android.gms.unstable using the map preloaded
 +            // in Zygote. Other app processes drop the preloaded PIF reference immediately; zero
 +            // runtime file opens occur in untrusted_app.
-+            if (GMS_UNSTABLE.equals(sProcessName)) {
-+                pifToApply = sPreloadedPif;
++            if (isGmsUnstable) {
++                final Map<String, String> pifToApply = sPreloadedPif;
 +                if (pifToApply != null && !pifToApply.isEmpty()) {
 +                    final Map<String, String> merged = new HashMap<>(sProfile);
 +                    merged.putAll(pifToApply);
 +                    sProfile = Collections.unmodifiableMap(merged);
 +                }
-+            } else {
-+                pifToApply = null;
 +            }
 +            sPreloadedPif = Collections.emptyMap();
++
++            if (!isAppUid()) {
++                // Keep Zygote, system_server, phone, nfc, and other UID < 10000 processes real.
++                sAllowBuildSpoof = false;
++                sAllowSdkOverride = false;
++                buildToApply = null;
++                allowSdkOverride = false;
++            } else if (!isSystemApp || isAuditApp) {
++                // 3rd-party untrusted_app and com.darklor.audit get full Build.* + mode-aware SDK.
++                sAllowBuildSpoof = true;
++                sAllowSdkOverride = true;
++                buildToApply = sProfile;
++                allowSdkOverride = true;
++            } else if (isGoogleProcess) {
++                // GMS / Play Store / DroidGuard get Build.* / PIF identity while keeping SDK_INT=33
++                // so Android 13 system APIs (SdkLevel.isAtLeastT) never break inside system GMS.
++                sAllowBuildSpoof = true;
++                sAllowSdkOverride = false;
++                buildToApply = sProfile;
++                allowSdkOverride = false;
++            } else {
++                // Core system/platform apps (SystemUI, Trebuchet, PermissionController, LineageOS)
++                // keep real Build.* and SDK_INT=33.
++                sAllowBuildSpoof = false;
++                sAllowSdkOverride = false;
++                buildToApply = null;
++                allowSdkOverride = false;
++            }
 +        }
-+        if (pifToApply != null && !pifToApply.isEmpty()) {
-+            applyMapToBuildFields(pifToApply);
++        if (buildToApply != null && !buildToApply.isEmpty()) {
++            applyMapToBuildFields(buildToApply, allowSdkOverride);
 +        }
++    }
++
++    public static void configureProcess(String processName) {
++        configureProcess(processName, false);
 +    }
 +
 +    public static String buildString(String property, String fallback) {
 +        sBuildTouched = true;
++        if (!isAppUid() || !sAllowBuildSpoof) {
++            return fallback;
++        }
 +        if ("ro.build.version.sdk".equals(property)) {
 +            final int fallbackInt = parseInt(fallback, MAX_SDK_INT);
 +            return Integer.toString(buildSdkInt(fallbackInt));
@@ -358,8 +402,16 @@ index 0000000..9a4fff3
 +
 +    public static int buildSdkInt(int fallback) {
 +        sBuildTouched = true;
-+        final int configured = parseInt(profile("BUILD_SDK"), fallback);
-+        final String mode = profile("BUILD_SDK_SPOOF_MODE");
++        if (!isAppUid() || !sAllowSdkOverride) {
++            return fallback;
++        }
++        return resolveSdkInt(sProfile, fallback);
++    }
++
++    private static int resolveSdkInt(Map<String, String> values, int fallback) {
++        final String configuredStr = values != null ? values.get("BUILD_SDK") : "";
++        final int configured = parseInt(configuredStr, fallback);
++        final String mode = values != null ? values.get("BUILD_SDK_SPOOF_MODE") : "";
 +        if ("upward_safe".equals(mode) || "pin_a13".equals(mode)) {
 +            // SDK_INT is never elevated above Android 13; only RELEASE and WebView UA move upward.
 +            return Math.min(33, MAX_SDK_INT);
@@ -370,6 +422,9 @@ index 0000000..9a4fff3
 +
 +    public static long buildLong(String property, long fallback) {
 +        sBuildTouched = true;
++        if (!isAppUid() || !sAllowBuildSpoof) {
++            return fallback;
++        }
 +        final String profileKey = profileKeyForProperty(property);
 +        String value = profile(profileKey);
 +        if (TextUtils.isEmpty(value)) {
@@ -385,11 +440,16 @@ index 0000000..9a4fff3
 +
 +    public static String buildSerial(String fallback) {
 +        sBuildTouched = true;
++        if (!isAppUid() || !sAllowBuildSpoof) {
++            return fallback;
++        }
 +        return profileOr("HARDWARE_SERIAL_NO", fallback);
 +    }
 +
 +    public static boolean isAppUid() {
-+        return Process.myUid() >= Process.FIRST_APPLICATION_UID;
++        final int uid = Process.myUid();
++        return uid >= Process.FIRST_APPLICATION_UID
++                && UserHandle.getAppId(uid) >= Process.FIRST_APPLICATION_UID;
 +    }
 +
 +    public static boolean hideSettingValue(String name) {
@@ -602,8 +662,9 @@ index 0000000..9a4fff3
 +        return pif;
 +    }
 +
-+    private static void applyMapToBuildFields(Map<String, String> values) {
-+        if (values == null || values.isEmpty()) return;
++    private static void applyMapToBuildFields(Map<String, String> values,
++            boolean allowSdkOverride) {
++        if (values == null || values.isEmpty() || !isAppUid()) return;
 +        setStaticStringField(Build.class, "BRAND", values.get("BUILD_BRAND"));
 +        setStaticStringField(Build.class, "MANUFACTURER", values.get("BUILD_MANUFACTURER"));
 +        setStaticStringField(Build.class, "MODEL", values.get("BUILD_MODEL"));
@@ -623,6 +684,17 @@ index 0000000..9a4fff3
 +        setStaticStringField(Build.class, "SOC_MANUFACTURER", values.get("BUILD_SOC_MANUFACTURER"));
 +        setStaticStringField(Build.class, "SOC_MODEL", values.get("BUILD_SOC_MODEL"));
 +
++        final String dateUtc = values.get("BUILD_DATE_UTC");
++        if (!TextUtils.isEmpty(dateUtc)) {
++            try {
++                final long utcSec = Long.parseLong(dateUtc.trim());
++                if (utcSec > 0L) {
++                    setStaticLongField(Build.class, "TIME", utcSec * 1000L);
++                }
++            } catch (NumberFormatException ignored) {
++            }
++        }
++
 +        final String release = values.get("BUILD_RELEASE");
 +        setStaticStringField(Build.VERSION.class, "RELEASE", release);
 +        setStaticStringField(Build.VERSION.class, "RELEASE_OR_CODENAME", release);
@@ -630,12 +702,15 @@ index 0000000..9a4fff3
 +        setStaticStringField(Build.VERSION.class, "INCREMENTAL", values.get("BUILD_INCREMENTAL"));
 +        setStaticStringField(Build.VERSION.class, "SECURITY_PATCH", values.get("BUILD_SECURITY_PATCH"));
 +
-+        final String sdkStr = values.get("BUILD_SDK");
-+        if (!TextUtils.isEmpty(sdkStr)) {
-+            final int clamped = Math.min(33, parseInt(sdkStr, MAX_SDK_INT));
-+            if (clamped > 0) {
-+                setStaticIntField(Build.VERSION.class, "SDK_INT", clamped);
-+                setStaticStringField(Build.VERSION.class, "SDK", Integer.toString(clamped));
++        if (allowSdkOverride) {
++            final String sdkStr = values.get("BUILD_SDK");
++            final String mode = values.get("BUILD_SDK_SPOOF_MODE");
++            if (!TextUtils.isEmpty(sdkStr) || !TextUtils.isEmpty(mode)) {
++                final int resolved = resolveSdkInt(values, MAX_SDK_INT);
++                if (resolved > 0) {
++                    setStaticIntField(Build.VERSION.class, "SDK_INT", resolved);
++                    setStaticStringField(Build.VERSION.class, "SDK", Integer.toString(resolved));
++                }
 +            }
 +        }
 +        final String firstApi = values.get("PROP_RO_PRODUCT_FIRST_API_LEVEL");
@@ -663,6 +738,16 @@ index 0000000..9a4fff3
 +            final Field field = clazz.getDeclaredField(fieldName);
 +            field.setAccessible(true);
 +            field.setInt(null, value);
++        } catch (Throwable ignored) {
++        }
++    }
++
++    private static void setStaticLongField(Class<?> clazz, String fieldName, long value) {
++        if (value <= 0L) return;
++        try {
++            final Field field = clazz.getDeclaredField(fieldName);
++            field.setAccessible(true);
++            field.setLong(null, value);
 +        } catch (Throwable ignored) {
 +        }
 +    }
