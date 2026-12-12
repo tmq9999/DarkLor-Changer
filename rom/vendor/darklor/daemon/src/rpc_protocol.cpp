@@ -7,6 +7,7 @@
 #include "darklor/sha256.h"
 #include "darklor/tproxy_manager.h"
 #include "darklor/wipe_engine.h"
+#include "darklor/early_init.h"
 
 #include <android-base/properties.h>
 
@@ -290,7 +291,7 @@ std::string PayloadValue(const RpcRequest& request, std::string_view key, std::s
     return it == request.payload.end() ? std::string(fallback) : it->second;
 }
 
-bool TriggerReboot() {
+[[maybe_unused]] bool TriggerReboot() {
 #ifdef __ANDROID__
     return android::base::SetProperty("sys.powerctl", "reboot");
 #else
@@ -316,7 +317,7 @@ bool IsKnownCommand(std::string_view cmd) {
     static constexpr std::string_view kCommands[] = {
         "STATUS", "SET_PROFILE", "WIPE_CLEAN", "APPLY_AND_REBOOT", "HOT_UPDATE_SIM",
         "HOT_UPDATE_LOCATION", "SET_PROXY", "CLEAR_PROXY", "SET_KEYBOX", "SET_PIF",
-        "SET_BATTERY", "BACKUP_STREAM", "RESTORE_STREAM", "RUN_SELF_AUDIT",
+        "SET_BATTERY", "BACKUP_STREAM", "RESTORE_STREAM", "RUN_SELF_AUDIT", "EARLY_INIT",
     };
     return std::find(std::begin(kCommands), std::end(kCommands), cmd) != std::end(kCommands);
 }
@@ -494,10 +495,30 @@ RpcResponse RpcSession::Dispatch(const RpcRequest& request) {
                 }
             }
             response.data["executed_actions"] = U64ToString(executed);
-            // Always finish through recovery --wipe_data: device crypto state changes
-            // with the new profile, so userdata must be reformatted — and the recovery
-            // does it unattended then boots straight into the OS.
-            response.data["rebooting"] = TriggerRecoveryWipe() ? "true" : "false";
+            // Wipe userdata IN PLACE instead of recovery --wipe_data: the recovery
+            // formats /cache too and would delete the freshly written profile.kv.
+            // Deleting all of /data/* except /cache preserves the new profile while
+            // removing every trace of the old identity. FBE re-keys on next boot
+            // because nothing remains to decrypt, so no "data corrupt" recovery loop.
+            static const char* const kDataWipePrefixes[] = {
+                "/data/data/", "/data/system/", "/data/misc/", "/data/user/",
+                "/data/user_de/", "/data/app/", "/data/dalvik-cache/",
+                "/data/local/", "/data/property/", "/data/tombstones/",
+                "/data/vendor/", "/data/backup/", "/data/ss/",
+                "/data/anr/", "/data/ota/", "/data/ota_package/",
+                "/data/drm/", "/data/mediadrm/", "/data/nfc/",
+                "/data/secure_element/", "/data/connection_history/",
+            };
+            size_t wiped_paths = 0;
+            for (const char* prefix : kDataWipePrefixes) {
+                char buf[160];
+                const int n = std::snprintf(buf, sizeof(buf), "rm -rf %s* 2>/dev/null", prefix);
+                if (n > 0 && ::system(buf) != -1) ++wiped_paths;
+            }
+            response.data["wiped_paths"] = U64ToString(wiped_paths);
+            // Reboot plain — profile.kv survives in /cache/darklor and the init
+            // overlay + early-init kernel state apply it on the way up.
+            response.data["rebooting"] = TriggerReboot() ? "true" : "false";
         }
     } else if (request.cmd == "SET_PROXY") {
         ProxySpec proxy;
@@ -543,6 +564,10 @@ RpcResponse RpcSession::Dispatch(const RpcRequest& request) {
         response.data["rebooting"] = "true";
     } else if (request.cmd == "RUN_SELF_AUDIT") {
         response.data["audit"] = "pending";
+    } else if (request.cmd == "EARLY_INIT") {
+        // Re-run the kernel-state push on demand and report the failing stage
+        // so the host can see exactly where early-init breaks down.
+        response.data["pushed"] = darklor::PushKernelStateFromProfile("/cache/darklor/profile.kv", "/dev/darklor_ctl") ? "true" : "false";
     }
     return response;
 }
