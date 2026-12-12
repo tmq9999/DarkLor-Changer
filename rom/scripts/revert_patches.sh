@@ -53,6 +53,9 @@ revert_tree() {
     if git -C "$TOP/$tree" apply --reverse --check "$p" 2>/dev/null; then
       echo ">>> Reverting $base <- $tree"
       git -C "$TOP/$tree" apply --reverse "$p"
+    elif git -C "$TOP/$tree" apply --reverse --recount --unidiff-zero --check "$p" 2>/dev/null; then
+      echo ">>> Reverting $base <- $tree"
+      git -C "$TOP/$tree" apply --reverse --recount --unidiff-zero "$p"
     fi
   done
 }

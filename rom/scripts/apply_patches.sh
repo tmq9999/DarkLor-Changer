@@ -8,8 +8,12 @@ TOP=${ANDROID_BUILD_TOP:-$HOME/android/lineage}
 apply_patch() {
   local tree=$1 patch=$2
   echo ">>> Applying $(basename "$patch") -> $tree"
-  git -C "$TOP/$tree" apply --check "$patch"
-  git -C "$TOP/$tree" apply "$patch"
+  if git -C "$TOP/$tree" apply --check "$patch" 2>/dev/null; then
+    git -C "$TOP/$tree" apply "$patch"
+  else
+    git -C "$TOP/$tree" apply --recount --unidiff-zero --check "$patch"
+    git -C "$TOP/$tree" apply --recount --unidiff-zero "$patch"
+  fi
 }
 
 apply_tree() {
