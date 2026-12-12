@@ -33,7 +33,7 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/); versions
 2. **Profile does not survive format**: recovery `--wipe_data` formats `/cache` too, deleting `/cache/darklor/profile.kv`. In-place wipe alternative loses FBE master key (`/data/misc`) → "Can't load Android system" recovery loop. Correct flow (preserving `/data/misc` crypto context) implemented but NOT yet validated on-device.
 3. **No GApps/GMS**: LineageOS base is bare; Play Integrity/PIF chain cannot function without GMS. BiTGApps zip extracted from MiChanger bundle at `host/Assets/flash/gapps_s9.zip` — needs recovery sideload (independent, untested).
 4. Props overlay (`DarklorOverlayProfileProperties`) correctness unverified even with first_stage_mount cache.
-5. `pushed: false` root cause unverified — needs the EARLY_INIT diagnostic broken into per-stage reporting.
+5. RESOLVED: `pushed: false` root cause identified — ioctl number was 0x46b44401 (computed for a 1716-byte struct) but the kernel uapi struct is 1720 bytes, so the correct value is 0x46b84401. ENOTTY all along. Per-stage EARLY_INIT diagnostic (open_kv/read_kv/parse_kv/open_ctl/ioctl_e<N>) now reports `stage: ok, pushed: true` on-device.
 
 **Build/test state**: host suite 44/44 green incl. live on-device tests; ROM boots clean; recovery format-data required after flashes due to crypto mismatch cycles.
 
