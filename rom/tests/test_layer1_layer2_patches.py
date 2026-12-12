@@ -182,3 +182,35 @@ def test_device_common_patch_pins_fstab_directly_in_init_rc():
     assert "-    swapon_all /vendor/etc/fstab.${ro.hardware}" in common
     assert "+    mount_all /vendor/etc/fstab.samsungexynos9810" in common
     assert "+    swapon_all /vendor/etc/fstab.samsungexynos9810" in common
+
+
+def test_system_core_patch_defines_darklor_pending_wipe_builtin():
+    p = _patch("system_core", "0001-init-early-profile-props-and-fstab-fallback.patch")
+    added = "\n".join(_added_lines(p))
+    assert "do_darklor_pending_wipe" in added
+    assert '"darklor_pending_wipe"' in added
+    assert "/cache/darklor/.pending_sys_wipe" in added
+    for safe_target in (
+        "/data/system/dropbox",
+        "/data/system/procstats",
+        "/data/system/netstats",
+        "/data/system/usagestats",
+        "/data/system/sync",
+        "batterystats",
+        "accounts_",
+        "/data/misc/keystore",
+        "persistent.sqlite",
+    ):
+        assert safe_target in added
+    # Must never touch protected user/vendor/system roots.
+    for forbidden in (
+        '"/data/user/0"',
+        '"/data/user_de/0"',
+        '"/data/data"',
+        '"/data/vendor"',
+        '"/data/property"',
+        '"/data/app"',
+        '"/mnt/vendor/efs"',
+        '"/mnt/vendor/cpefs"',
+    ):
+        assert forbidden not in added

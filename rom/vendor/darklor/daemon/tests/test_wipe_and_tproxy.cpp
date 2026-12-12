@@ -179,6 +179,22 @@ void TestRpcApplyAndRebootNeverWipesFbeOrSystemRoots() {
               usleep_pos != std::string::npos && reboot_pos != std::string::npos &&
               apply_pos < sync_pos && sync_pos < usleep_pos && usleep_pos < reboot_pos,
           "APPLY_AND_REBOOT calls ::sync() and ::usleep(250000) before TriggerReboot()");
+    Check(src.find(".pending_sys_wipe") != std::string::npos, "writes .pending_sys_wipe marker");
+    Check(src.find("timezone_applied") != std::string::npos && src.find("locale_applied") != std::string::npos,
+          "surfaces timezone_applied and locale_applied");
+    Check(src.find("failed_actions") != std::string::npos && src.find("pending_boot_wipe") != std::string::npos,
+          "surfaces failed_actions and pending_boot_wipe");
+
+#ifdef DARKLOR_DAEMON_SRC_DIR
+    const std::string main_src = ReadTextFile(std::string(DARKLOR_DAEMON_SRC_DIR) + "/src/main.cpp");
+    const std::string wipe_src = ReadTextFile(std::string(DARKLOR_DAEMON_SRC_DIR) + "/src/wipe_engine.cpp");
+#else
+    const std::string main_src = ReadTextFile("src/main.cpp");
+    const std::string wipe_src = ReadTextFile("src/wipe_engine.cpp");
+#endif
+    Check(main_src.find("FD_CLOEXEC") != std::string::npos, "main.cpp sets FD_CLOEXEC on inherited socket");
+    Check(wipe_src.find("::execv(exe_path, argv)") != std::string::npos, "wipe_engine uses execv without PATH lookup");
+    Check(wipe_src.find("SIGKILL") != std::string::npos, "wipe_engine kills timed-out pm child");
 }
 
 void TestExecuteWipePlanPreservesFbeMountRootsAndCleansTelemetry() {
@@ -349,6 +365,95 @@ void TestApplyAndRebootRejectsBadProfileAndProxyPayloads() {
     Check(!r4.ok && r4.error_code == "ERR_BAD_PAYLOAD", "out-of-range proxy port rejected");
 }
 
+void TestApplyAndRebootPreWriteValidationPreservesExistingProfileAndWritesPendingMarker() {
+    const std::string cache_dir =
+        "/tmp/darklor_rpc_cache_" + darklor::U64ToString(static_cast<unsigned long long>(::getpid()));
+    darklor::RemoveTreeContentsOnly(cache_dir);
+    ::rmdir(cache_dir.c_str());
+    Check(MakeDirs(cache_dir), "create sandbox cache_dir");
+
+    const std::string orig_kv = darklor::SerializeProfileKv({{"BUILD_MODEL", "OrigModel"}});
+    const std::string new_kv = darklor::SerializeProfileKv({{"BUILD_MODEL", "NewModel"}});
+    Check(darklor::AtomicWriteFile(cache_dir + "/profile.kv", orig_kv, 0640), "seed original profile.kv");
+    Check(darklor::AtomicWriteFile(cache_dir + "/profile.json", "{\"orig\":1}", 0600), "seed original profile.json");
+
+    const std::string secret(64, 'd');
+    darklor::RpcSession session(secret, cache_dir);
+    const std::string nonce = session.IssueChallenge();
+    Check(session.VerifyChallenge(darklor::ComputeHmacSha256Hex(secret, nonce)), "sandbox session auth");
+
+    // 1. Trailing garbage in port must fail BEFORE touching profile.kv / profile.json / proxy.conf / .pending_sys_wipe.
+    darklor::RpcRequest bad_port;
+    bad_port.id = "p1";
+    bad_port.cmd = "APPLY_AND_REBOOT";
+    bad_port.payload["profile_kv"] = new_kv;
+    bad_port.payload["profile_json"] = "{\"new\":2}";
+    bad_port.payload["proxy_action"] = "replace";
+    bad_port.payload["scheme"] = "socks5";
+    bad_port.payload["host"] = "203.0.113.5";
+    bad_port.payload["port"] = "1080abc";
+    const auto rp1 = session.Dispatch(bad_port);
+    Check(!rp1.ok && rp1.error_code == "ERR_BAD_PAYLOAD", "trailing non-digits in port rejected");
+    Check(ReadTextFile(cache_dir + "/profile.kv") == orig_kv, "rejected port preserves profile.kv");
+    Check(ReadTextFile(cache_dir + "/profile.json") == "{\"orig\":1}", "rejected port preserves profile.json");
+    Check(!PathExists(cache_dir + "/proxy.conf"), "rejected port writes no proxy.conf");
+    Check(!PathExists(cache_dir + "/.pending_sys_wipe"), "rejected port writes no .pending_sys_wipe");
+
+    // 2. Control character < 0x20 in host must fail BEFORE touching profile.kv.
+    darklor::RpcRequest bad_ctrl = bad_port;
+    bad_ctrl.id = "p2";
+    bad_ctrl.payload["port"] = "1080";
+    bad_ctrl.payload["host"] = std::string("203.0.113.5\x07");
+    const auto rp2 = session.Dispatch(bad_ctrl);
+    Check(!rp2.ok && rp2.error_code == "ERR_BAD_PAYLOAD", "control char < 0x20 in proxy host rejected");
+    Check(ReadTextFile(cache_dir + "/profile.kv") == orig_kv, "rejected control char preserves profile.kv");
+
+    // 3. Invalid wipe mode must fail BEFORE touching profile.kv.
+    darklor::RpcRequest bad_mode;
+    bad_mode.id = "p3";
+    bad_mode.cmd = "APPLY_AND_REBOOT";
+    bad_mode.payload["profile_kv"] = new_kv;
+    bad_mode.payload["mode"] = "nuke_everything";
+    const auto rp3 = session.Dispatch(bad_mode);
+    Check(!rp3.ok && rp3.error_code == "ERR_BAD_PAYLOAD", "unknown wipe mode rejected");
+    Check(ReadTextFile(cache_dir + "/profile.kv") == orig_kv, "rejected wipe mode preserves profile.kv");
+
+    // 4. Valid APPLY_AND_REBOOT atomically writes profile.kv, profile.json, proxy.conf, and .pending_sys_wipe.
+    darklor::RpcRequest ok_req = bad_port;
+    ok_req.id = "p4";
+    ok_req.payload["port"] = "1080";
+    ok_req.payload["mode"] = "deep";
+    const auto rp4 = session.Dispatch(ok_req);
+    Check(rp4.ok, "valid APPLY_AND_REBOOT succeeds");
+    Check(ReadTextFile(cache_dir + "/profile.kv") == new_kv, "valid APPLY_AND_REBOOT writes profile.kv");
+    Check(ReadTextFile(cache_dir + "/profile.json") == "{\"new\":2}", "valid APPLY_AND_REBOOT writes profile.json");
+    Check(ReadTextFile(cache_dir + "/proxy.conf").find("host=203.0.113.5") != std::string::npos,
+          "valid APPLY_AND_REBOOT writes proxy.conf");
+    Check(ReadTextFile(cache_dir + "/.pending_sys_wipe") == "deep\n",
+          "valid APPLY_AND_REBOOT writes .pending_sys_wipe mode marker");
+    Check(rp4.data.count("pending_boot_wipe") == 1 && rp4.data.at("pending_boot_wipe") == "true",
+          "response reports pending_boot_wipe=true");
+    Check(rp4.data.count("failed_actions") == 1, "response surfaces failed_actions");
+
+    darklor::RemoveTreeContentsOnly(cache_dir);
+    ::rmdir(cache_dir.c_str());
+}
+
+void TestRunCommandWithTimeoutKillsHungChild() {
+    const char* true_bin = ::access("/bin/true", X_OK) == 0 ? "/bin/true" : "/usr/bin/true";
+    char* const ok_argv[] = {const_cast<char*>(true_bin), nullptr};
+    Check(darklor::RunCommandWithTimeout(true_bin, ok_argv, 2000), "fast binary succeeds under timeout");
+
+    char missing_bin[] = "/nonexistent_darklor_pm_test_bin";
+    char* const bad_argv[] = {missing_bin, nullptr};
+    Check(!darklor::RunCommandWithTimeout(missing_bin, bad_argv, 2000), "missing binary fails immediately");
+
+    const char* sleep_bin = ::access("/bin/sleep", X_OK) == 0 ? "/bin/sleep" : "/usr/bin/sleep";
+    char arg_sec[] = "5";
+    char* const sleep_argv[] = {const_cast<char*>(sleep_bin), arg_sec, nullptr};
+    Check(!darklor::RunCommandWithTimeout(sleep_bin, sleep_argv, 120), "hung child killed by timeout");
+}
+
 void TestTproxyRulesBlockIpv6AndSwapFailClosedAtomic() {
     darklor::ProxySpec spec;
     spec.scheme = "socks5";
@@ -387,6 +492,8 @@ int main() {
     TestExecuteWipePlanPreservesFbeMountRootsAndCleansTelemetry();
     TestPackageNameValidationRejectsShellInjection();
     TestApplyAndRebootRejectsBadProfileAndProxyPayloads();
+    TestApplyAndRebootPreWriteValidationPreservesExistingProfileAndWritesPendingMarker();
+    TestRunCommandWithTimeoutKillsHungChild();
     TestTproxyRulesBlockIpv6AndSwapFailClosedAtomic();
     TestBackupManifestRejectsNonDarklorFormat();
     if (g_failures == 0) {

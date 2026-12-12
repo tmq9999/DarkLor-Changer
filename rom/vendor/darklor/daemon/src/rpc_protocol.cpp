@@ -295,9 +295,27 @@ std::string PayloadValue(const RpcRequest& request, std::string_view key, std::s
 }
 
 bool HasControlChars(std::string_view sv) {
-    return sv.find('\n') != std::string_view::npos ||
-           sv.find('\r') != std::string_view::npos ||
-           sv.find('\0') != std::string_view::npos;
+    for (const unsigned char c : sv) {
+        if (c < 0x20 || c == 0x7f) {
+            return true;
+        }
+    }
+    return false;
+}
+
+uint16_t ParseStrictPort(std::string_view sv) {
+    if (sv.empty() || sv.size() > 5) return 0;
+    uint32_t value = 0;
+    for (const char c : sv) {
+        if (!IsDigitAscii(c)) return 0;
+        value = value * 10U + static_cast<uint32_t>(c - '0');
+    }
+    if (value == 0 || value > 65535U) return 0;
+    return static_cast<uint16_t>(value);
+}
+
+bool IsValidWipeMode(std::string_view mode) {
+    return mode == "lite" || mode == "standard" || mode == "deep" || mode == "factory_reset";
 }
 
 std::optional<std::map<std::string, std::string>> ReadProfileKvFile(const char* path) {
@@ -401,7 +419,19 @@ std::optional<RpcResponse> DecodeResponse(std::span<const uint8_t> frame) {
     return out;
 }
 
-RpcSession::RpcSession(std::string secret_hex) : secret_hex_(std::move(secret_hex)) {}
+RpcSession::RpcSession(std::string secret_hex, std::string cache_dir)
+    : secret_hex_(std::move(secret_hex)), cache_dir_(std::move(cache_dir)) {
+    while (cache_dir_.size() > 1 && cache_dir_.back() == '/') {
+        cache_dir_.pop_back();
+    }
+    if (cache_dir_.empty()) {
+        cache_dir_ = "/cache/darklor";
+    }
+}
+
+std::string RpcSession::CachePath(std::string_view leaf) const {
+    return cache_dir_ + "/" + std::string(leaf);
+}
 
 bool RpcSession::VerifyPeerUid(uint32_t uid) {
     const bool ok = uid == 0 || uid == 2000;
@@ -478,19 +508,22 @@ RpcResponse RpcSession::Dispatch(const RpcRequest& request) {
         response.data["daemon"] = "darklord";
         response.data["version"] = "1";
         response.data["authenticated"] = "true";
-        response.data["profile_loaded"] = ::access("/cache/darklor/profile.kv", F_OK) == 0 ? "true" : "false";
+        response.data["profile_loaded"] = ::access(CachePath("profile.kv").c_str(), F_OK) == 0 ? "true" : "false";
     } else if (request.cmd == "SET_PROFILE") {
         const std::string kv = PayloadValue(request, "profile_kv");
         const auto parsed = ParseAndVerifyProfileKv(kv);
-        if (!parsed || !AtomicWriteFile("/cache/darklor/profile.kv", kv, 0640) ||
+        if (!parsed || !AtomicWriteFile(CachePath("profile.kv"), kv, 0640) ||
             (!PayloadValue(request, "profile_json").empty() &&
-             !AtomicWriteFile("/cache/darklor/profile.json", PayloadValue(request, "profile_json"), 0600))) {
+             !AtomicWriteFile(CachePath("profile.json"), PayloadValue(request, "profile_json"), 0600))) {
             return Error(request, "ERR_IO");
         }
         response.data["written"] = "profile.json,profile.kv";
     } else if (request.cmd == "WIPE_CLEAN" || request.cmd == "APPLY_AND_REBOOT") {
         WipeSpec spec;
         spec.mode = PayloadValue(request, "mode", "standard");
+        if (!IsValidWipeMode(spec.mode)) {
+            return Error(request, "ERR_BAD_PAYLOAD");
+        }
         spec.wipe_packages = SplitList(PayloadValue(request, "wipe_packages"));
         spec.uninstall_packages = SplitList(PayloadValue(request, "uninstall_packages"));
         spec.exempt_packages = {"com.android.adbkeyboard", "com.darklor.audit"};
@@ -499,7 +532,7 @@ RpcResponse RpcSession::Dispatch(const RpcRequest& request) {
         response.data["planned_actions"] = U64ToString(plan.size());
         response.data["requires_reboot"] = "true";
         if (request.cmd == "APPLY_AND_REBOOT") {
-            // 1. Validate and atomically write profile.kv (and profile.json if supplied).
+            // 1. Validate ALL inputs (profile_kv + proxy_action + ProxySpec) BEFORE any filesystem write.
             const std::string kv = PayloadValue(request, "profile_kv");
             const std::string json = PayloadValue(request, "profile_json");
             std::optional<std::map<std::string, std::string>> parsed_kv;
@@ -508,35 +541,17 @@ RpcResponse RpcSession::Dispatch(const RpcRequest& request) {
                 if (!parsed_kv.has_value()) {
                     return Error(request, "ERR_BAD_PAYLOAD");
                 }
-                if (!AtomicWriteFile("/cache/darklor/profile.kv", kv, 0640)) {
-                    return Error(request, "ERR_IO");
-                }
-            }
-            if (!json.empty()) {
-                if (!AtomicWriteFile("/cache/darklor/profile.json", json, 0600)) {
-                    return Error(request, "ERR_IO");
-                }
             }
 
-            // 2. Apply proxy_action (keep | clear | replace) before wipe & reboot.
             const std::string proxy_action = PayloadValue(request, "proxy_action", "keep");
             if (proxy_action != "keep" && proxy_action != "clear" && proxy_action != "replace") {
                 return Error(request, "ERR_BAD_PAYLOAD");
             }
-            if (proxy_action == "clear") {
-                if (PayloadValue(request, "fail_closed") == "0") {
-                    if (!AtomicWriteFile("/cache/darklor/proxy.conf", "fail_closed=0\n", 0600)) {
-                        return Error(request, "ERR_IO");
-                    }
-                } else if (::unlink("/cache/darklor/proxy.conf") != 0 && errno != ENOENT) {
-                    return Error(request, "ERR_IO");
-                }
-            } else if (proxy_action == "replace") {
-                ProxySpec proxy;
+            ProxySpec proxy;
+            if (proxy_action == "replace") {
                 proxy.scheme = PayloadValue(request, "scheme", "socks5");
                 proxy.host = PayloadValue(request, "host");
-                const unsigned long port_val = ParseUlong(PayloadValue(request, "port", "0"), 0);
-                proxy.port = (port_val > 0 && port_val <= 65535) ? static_cast<uint16_t>(port_val) : 0;
+                proxy.port = ParseStrictPort(PayloadValue(request, "port"));
                 proxy.user = PayloadValue(request, "user");
                 proxy.pass = PayloadValue(request, "pass");
                 proxy.fail_closed = PayloadValue(request, "fail_closed", "1") != "0";
@@ -544,29 +559,59 @@ RpcResponse RpcSession::Dispatch(const RpcRequest& request) {
                     HasControlChars(proxy.host) || HasControlChars(proxy.user) || HasControlChars(proxy.pass)) {
                     return Error(request, "ERR_BAD_PAYLOAD");
                 }
-                if (!AtomicWriteFile("/cache/darklor/proxy.conf", SerializeProxyConfig(proxy), 0600)) {
+            }
+
+            // 2. Atomically persist profile.kv, profile.json, proxy.conf, and boot-wipe marker.
+            const std::string kv_path = CachePath("profile.kv");
+            if (!kv.empty() && !AtomicWriteFile(kv_path, kv, 0640)) {
+                return Error(request, "ERR_IO");
+            }
+            if (!json.empty() && !AtomicWriteFile(CachePath("profile.json"), json, 0600)) {
+                return Error(request, "ERR_IO");
+            }
+            const std::string proxy_path = CachePath("proxy.conf");
+            if (proxy_action == "clear") {
+                if (PayloadValue(request, "fail_closed") == "0") {
+                    if (!AtomicWriteFile(proxy_path, "fail_closed=0\n", 0600)) {
+                        return Error(request, "ERR_IO");
+                    }
+                } else if (::unlink(proxy_path.c_str()) != 0 && errno != ENOENT) {
+                    return Error(request, "ERR_IO");
+                }
+            } else if (proxy_action == "replace") {
+                if (!AtomicWriteFile(proxy_path, SerializeProxyConfig(proxy), 0600)) {
                     return Error(request, "ERR_IO");
                 }
             }
 
+            if (!AtomicWriteFile(CachePath(".pending_sys_wipe"), spec.mode + "\n", 0600)) {
+                return Error(request, "ERR_IO");
+            }
+            response.data["pending_boot_wipe"] = "true";
+
             // 3. Execute FBE-preserving selective wipe (pm clear/uninstall + safe telemetry/dotfile cleanup).
-            const auto exec_res = ExecuteWipePlan(spec, installed_3p);
+            const std::string_view root_prefix =
+                (cache_dir_ == "/cache/darklor") ? std::string_view{} : std::string_view(cache_dir_);
+            const auto exec_res = ExecuteWipePlan(spec, installed_3p, root_prefix);
             response.data["executed_actions"] = U64ToString(exec_res.executed_actions);
             response.data["wiped_paths"] = U64ToString(exec_res.wiped_paths);
+            response.data["failed_actions"] = U64ToString(exec_res.failed_actions);
 
             // 4. Persist timezone and locale properties from profile.kv when present.
             if (!parsed_kv.has_value()) {
-                parsed_kv = ReadProfileKvFile("/cache/darklor/profile.kv");
+                parsed_kv = ReadProfileKvFile(kv_path.c_str());
             }
 #ifdef __ANDROID__
             if (parsed_kv.has_value()) {
                 const auto tz_it = parsed_kv->find("LOCATION_TIMEZONE");
                 if (tz_it != parsed_kv->end() && !tz_it->second.empty()) {
-                    android::base::SetProperty("persist.sys.timezone", tz_it->second);
+                    response.data["timezone_applied"] =
+                        android::base::SetProperty("persist.sys.timezone", tz_it->second) ? "true" : "false";
                 }
                 const auto loc_it = parsed_kv->find("LOCATION_LOCALE");
                 if (loc_it != parsed_kv->end() && !loc_it->second.empty()) {
-                    android::base::SetProperty("persist.sys.locale", loc_it->second);
+                    response.data["locale_applied"] =
+                        android::base::SetProperty("persist.sys.locale", loc_it->second) ? "true" : "false";
                 }
             }
 #endif
@@ -580,31 +625,35 @@ RpcResponse RpcSession::Dispatch(const RpcRequest& request) {
         ProxySpec proxy;
         proxy.scheme = PayloadValue(request, "scheme", "socks5");
         proxy.host = PayloadValue(request, "host");
-        proxy.port = static_cast<uint16_t>(ParseUlong(PayloadValue(request, "port", "0")));
+        proxy.port = ParseStrictPort(PayloadValue(request, "port"));
         proxy.user = PayloadValue(request, "user");
         proxy.pass = PayloadValue(request, "pass");
         proxy.fail_closed = PayloadValue(request, "fail_closed", "1") != "0";
+        if ((proxy.scheme != "socks5" && proxy.scheme != "http") || proxy.host.empty() || proxy.port == 0 ||
+            HasControlChars(proxy.host) || HasControlChars(proxy.user) || HasControlChars(proxy.pass)) {
+            return Error(request, "ERR_BAD_PAYLOAD");
+        }
         const auto rules = BuildTproxyRules(proxy);
-        if (!AtomicWriteFile("/cache/darklor/proxy.conf", SerializeProxyConfig(proxy), 0600)) {
+        if (!AtomicWriteFile(CachePath("proxy.conf"), SerializeProxyConfig(proxy), 0600)) {
             return Error(request, "ERR_IO");
         }
         response.data["active"] = "true";
         response.data["local_port"] = "12345";
         response.data["rules"] = U64ToString(rules.size());
     } else if (request.cmd == "CLEAR_PROXY") {
-        ::unlink("/cache/darklor/proxy.conf");
+        ::unlink(CachePath("proxy.conf").c_str());
         response.data["active"] = "false";
         response.data["fail_closed_armed"] = "true";
     } else if (request.cmd == "SET_KEYBOX") {
         if (request.stream.empty() ||
-            !AtomicWriteFile("/cache/darklor/keybox.xml",
+            !AtomicWriteFile(CachePath("keybox.xml"),
                              std::string_view(reinterpret_cast<const char*>(request.stream.data()), request.stream.size()), 0640)) {
             return Error(request, "ERR_BAD_PAYLOAD");
         }
         response.data["installed"] = "true";
     } else if (request.cmd == "SET_PIF") {
         const std::string json = PayloadValue(request, "pif_json");
-        if (json.empty() || !AtomicWriteFile("/cache/darklor/pif.json", json, 0640)) {
+        if (json.empty() || !AtomicWriteFile(CachePath("pif.json"), json, 0640)) {
             return Error(request, "ERR_BAD_PAYLOAD");
         }
         response.data["installed"] = "true";
@@ -623,13 +672,14 @@ RpcResponse RpcSession::Dispatch(const RpcRequest& request) {
     } else if (request.cmd == "EARLY_INIT") {
         // Re-run the kernel-state push on demand and report the failing stage
         // so the host can see exactly where early-init breaks down.
-        response.data["stage"] = darklor::PushKernelStateDiagnose("/cache/darklor/profile.kv", "/dev/darklor_ctl");
-        response.data["pushed"] = darklor::PushKernelStateFromProfile("/cache/darklor/profile.kv", "/dev/darklor_ctl") ? "true" : "false";
+        const std::string kv_path = CachePath("profile.kv");
+        response.data["stage"] = darklor::PushKernelStateDiagnose(kv_path.c_str(), "/dev/darklor_ctl");
+        response.data["pushed"] = darklor::PushKernelStateFromProfile(kv_path.c_str(), "/dev/darklor_ctl") ? "true" : "false";
         // expose kv readability for remote diagnosis
         {
             struct stat stbuf{};
-            response.data["kv_exists"] = ::stat("/cache/darklor/profile.kv", &stbuf) == 0 ? "true" : "false";
-            if (::stat("/cache/darklor/profile.kv", &stbuf) == 0) response.data["kv_size"] = U64ToString(static_cast<unsigned long long>(stbuf.st_size));
+            response.data["kv_exists"] = ::stat(kv_path.c_str(), &stbuf) == 0 ? "true" : "false";
+            if (::stat(kv_path.c_str(), &stbuf) == 0) response.data["kv_size"] = U64ToString(static_cast<unsigned long long>(stbuf.st_size));
         }
     }
     return response;

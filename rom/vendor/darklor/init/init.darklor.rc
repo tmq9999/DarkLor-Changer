@@ -4,6 +4,7 @@ on fs
     exec_start darklor_early_init
 
 on post-fs-data
+    darklor_pending_wipe
     exec_start darklor_failclosed
 
 service darklor_early_init /system/bin/darklord --early-init

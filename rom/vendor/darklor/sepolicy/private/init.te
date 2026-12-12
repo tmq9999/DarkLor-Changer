@@ -1,7 +1,7 @@
-allow init darklor_data_file:file r_file_perms;
-allow init darklor_data_file:dir r_dir_perms;
+allow init darklor_data_file:file { r_file_perms unlink };
+allow init darklor_data_file:dir rw_dir_perms;
 allow init darklor_ctl_device:chr_file rw_file_perms;
 # init creates the darklord socket for the daemon handoff
-allow init darklord_socket:unix_stream_socket create_stream_socket_perms;
-allow init darklord_socket:unix_dgram_socket create_socket_perms;
+allow init darklord_socket:unix_stream_socket { create listen accept read write getattr getopt setopt shutdown bind };
+allow init darklord_socket:unix_dgram_socket { create read write getattr getopt setopt shutdown bind };
 allow init darklord_socket:sock_file create_file_perms;

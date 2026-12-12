@@ -26,6 +26,7 @@ struct WipeExecResult {
 bool IsForbiddenTarget(std::string_view target);
 bool IsValidPackageName(std::string_view package);
 bool RemoveTreeContentsOnly(const std::string& dir_path);
+bool RunCommandWithTimeout(const char* exe_path, char* const argv[], int timeout_ms);
 std::vector<std::string> BuildWipePlan(const WipeSpec& spec, const std::vector<std::string>& installed_3p);
 WipeExecResult ExecuteWipePlan(const WipeSpec& spec,
                                const std::vector<std::string>& installed_3p,

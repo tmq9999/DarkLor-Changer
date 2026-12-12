@@ -114,6 +114,12 @@ int Serve(const std::string& socket_path, const std::string& secret) {
     const char* env = ::getenv("ANDROID_SOCKET_darklord");
     if (env != nullptr) {
         server = static_cast<int>(darklor::ParseUlong(env, 0));
+        if (server > 0) {
+            const int flags = ::fcntl(server, F_GETFD);
+            if (flags >= 0) {
+                (void)::fcntl(server, F_SETFD, flags | FD_CLOEXEC);
+            }
+        }
         // init binds but does NOT listen on handed-down sockets — we must listen.
         need_listen = true;
         { char b[160]; int n = std::snprintf(b, sizeof(b), "darklord: env='%s' fd=%d", env, server); if (n > 0) { b[n < 160 ? n : 159] = 0; DebugLog(b); } }

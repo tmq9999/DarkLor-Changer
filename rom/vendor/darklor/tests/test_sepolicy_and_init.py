@@ -20,6 +20,8 @@ def test_no_custom_darklor_public_system_properties():
 def test_failclosed_proxy_guard_runs_in_post_fs_data_before_zygote():
     rc = (BASE / "init/init.darklor.rc").read_text(encoding="utf-8")
     assert "on post-fs-data" in rc and "darklor_failclosed" in rc
+    assert "darklor_pending_wipe" in rc
+    assert rc.index("on post-fs-data") < rc.index("darklor_pending_wipe") < rc.index("exec_start darklor_failclosed")
     assert "service darklord /system/bin/darklord" in rc
     assert "socket darklord stream+listen 0660 root shell u:object_r:darklord_socket:s0" in rc
 
@@ -51,14 +53,15 @@ def test_darklord_te_grants_safe_wipe_pm_and_timezone_without_neverallow_violati
     for required in (
         "binder_use(darklord)",
         "binder_call(darklord, system_server)",
+        "binder_call(system_server, darklord)",
         "package_service:service_manager find",
         "shell_exec:file",
         "toolbox_exec:file",
         "system_file:file",
         "media_rw_data_file",
-        "exported_system_prop",
-        "system_prop",
-        "powerctl_prop",
+        "set_prop(darklord, exported_system_prop)",
+        "set_prop(darklord, system_prop)",
+        "set_prop(darklord, powerctl_prop)",
     ):
         assert required in te, f"missing required darklord.te rule: {required}"
 
@@ -66,3 +69,9 @@ def test_darklord_te_grants_safe_wipe_pm_and_timezone_without_neverallow_violati
     assert "dropbox_data_file" not in te
     assert "keystore_data_file" not in te
     assert not re.search(r"system_data_file:file\b", te)
+
+
+def test_init_te_allows_unlinking_pending_wipe_marker():
+    init_te = (BASE / "sepolicy/private/init.te").read_text(encoding="utf-8")
+    assert "darklor_data_file:file" in init_te and "unlink" in init_te
+    assert "darklor_data_file:dir" in init_te and "rw_dir_perms" in init_te

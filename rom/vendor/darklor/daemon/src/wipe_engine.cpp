@@ -2,7 +2,9 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <csignal>
 #include <cstdlib>
+#include <ctime>
 #include <dirent.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -245,38 +247,14 @@ bool RunPmCommand(const char* subcmd, const std::string& package) {
     if (!IsValidPackageName(package)) {
         return false;
     }
-    const pid_t pid = ::fork();
-    if (pid < 0) {
-        return false;
-    }
-    if (pid == 0) {
-        const int devnull = ::open("/dev/null", O_RDWR | O_CLOEXEC);
-        if (devnull >= 0) {
-            (void)::dup2(devnull, STDIN_FILENO);
-            (void)::dup2(devnull, STDOUT_FILENO);
-            (void)::dup2(devnull, STDERR_FILENO);
-            if (devnull > STDERR_FILENO) ::close(devnull);
-        }
-        char arg0[] = "/system/bin/pm";
-        char* const argv[] = {
-            arg0,
-            const_cast<char*>(subcmd),
-            const_cast<char*>(package.c_str()),
-            nullptr,
-        };
-        ::execvp(arg0, argv);
-        _exit(127);
-    }
-    int status = 0;
-    for (;;) {
-        const pid_t waited = ::waitpid(pid, &status, 0);
-        if (waited < 0) {
-            if (errno == EINTR) continue;
-            return false;
-        }
-        break;
-    }
-    return WIFEXITED(status) && WEXITSTATUS(status) == 0;
+    char arg0[] = "/system/bin/pm";
+    char* const argv[] = {
+        arg0,
+        const_cast<char*>(subcmd),
+        const_cast<char*>(package.c_str()),
+        nullptr,
+    };
+    return RunCommandWithTimeout(arg0, argv, 15000);
 }
 
 void CleanSdcardBase(std::string_view root_prefix,
@@ -358,6 +336,59 @@ bool IsForbiddenTarget(std::string_view target) {
 
 bool RemoveTreeContentsOnly(const std::string& dir_path) {
     return RemoveTreeContentsOnlyCount(dir_path, nullptr);
+}
+
+bool RunCommandWithTimeout(const char* exe_path, char* const argv[], int timeout_ms) {
+    if (exe_path == nullptr || exe_path[0] == '\0' || argv == nullptr || argv[0] == nullptr) {
+        return false;
+    }
+    const pid_t pid = ::fork();
+    if (pid < 0) {
+        return false;
+    }
+    if (pid == 0) {
+        const int devnull = ::open("/dev/null", O_RDWR);
+        if (devnull >= 0) {
+            (void)::dup2(devnull, STDIN_FILENO);
+            (void)::dup2(devnull, STDOUT_FILENO);
+            (void)::dup2(devnull, STDERR_FILENO);
+            (void)::fcntl(STDIN_FILENO, F_SETFD, 0);
+            (void)::fcntl(STDOUT_FILENO, F_SETFD, 0);
+            (void)::fcntl(STDERR_FILENO, F_SETFD, 0);
+            if (devnull > STDERR_FILENO) ::close(devnull);
+        }
+        ::execv(exe_path, argv);
+        _exit(127);
+    }
+
+    const int clamped_ms = timeout_ms < 0 ? 0 : timeout_ms;
+    struct timespec start{};
+    ::clock_gettime(CLOCK_MONOTONIC, &start);
+    const long long deadline_ns =
+        static_cast<long long>(start.tv_sec) * 1000000000LL + start.tv_nsec +
+        static_cast<long long>(clamped_ms) * 1000000LL;
+
+    int status = 0;
+    for (;;) {
+        const pid_t waited = ::waitpid(pid, &status, WNOHANG);
+        if (waited == pid) {
+            return WIFEXITED(status) && WEXITSTATUS(status) == 0;
+        }
+        if (waited < 0) {
+            if (errno == EINTR) continue;
+            return false;
+        }
+        struct timespec now{};
+        ::clock_gettime(CLOCK_MONOTONIC, &now);
+        const long long now_ns = static_cast<long long>(now.tv_sec) * 1000000000LL + now.tv_nsec;
+        if (now_ns >= deadline_ns) {
+            (void)::kill(pid, SIGKILL);
+            while (::waitpid(pid, &status, 0) < 0 && errno == EINTR) {
+            }
+            return false;
+        }
+        ::usleep(20000);
+    }
 }
 
 std::vector<std::string> BuildWipePlan(const WipeSpec& spec, const std::vector<std::string>& installed_3p) {

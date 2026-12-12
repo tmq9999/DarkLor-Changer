@@ -38,7 +38,7 @@ bool ConstantTimeHexEquals(std::string_view a, std::string_view b);
 
 class RpcSession {
  public:
-    explicit RpcSession(std::string secret_hex);
+    explicit RpcSession(std::string secret_hex, std::string cache_dir = "/cache/darklor");
 
     bool VerifyPeerUid(uint32_t uid);
     std::string IssueChallenge();
@@ -50,8 +50,10 @@ class RpcSession {
 
  private:
     RpcResponse Error(const RpcRequest& request, std::string error_code) const;
+    std::string CachePath(std::string_view leaf) const;
 
     std::string secret_hex_;
+    std::string cache_dir_;
     std::string nonce_hex_;
     bool nonce_used_ = true;
     bool authenticated_ = false;
