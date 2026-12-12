@@ -1,3 +1,4 @@
+allow { zygote system_server keystore mediadrmserver wificond bluetooth } cache_file:dir search;
 allow zygote darklor_data_file:file r_file_perms;
 allow zygote darklor_data_file:dir r_dir_perms;
 allow system_server darklor_data_file:file r_file_perms;
@@ -6,8 +7,11 @@ allow keystore cache_file:dir search;
 allow keystore darklor_data_file:file { r_file_perms unlink };
 allow keystore darklor_data_file:dir { search read open getattr write remove_name };
 allow mediadrmserver darklor_data_file:file r_file_perms;
+allow mediadrmserver darklor_data_file:dir r_dir_perms;
 allow wificond darklor_data_file:file r_file_perms;
+allow wificond darklor_data_file:dir r_dir_perms;
 allow bluetooth darklor_data_file:file r_file_perms;
+allow bluetooth darklor_data_file:dir r_dir_perms;
 # TEMP-DEBUG: let shell read darklord debug log while diagnosing startup
 allow shell darklor_data_file:file r_file_perms;
 allow shell darklor_data_file:dir r_dir_perms;

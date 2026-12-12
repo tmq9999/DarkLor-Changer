@@ -72,3 +72,65 @@ def test_telephony_synthesizes_sim_and_lte_cell_without_physical_sim():
         "Line1Number", "MCC", "MNC", "CountryIso", "CellInfoLte", "no physical SIM",
     ]:
         assert needle in p
+
+
+def test_zygote_preloads_darklor_profile_cache_and_pif_before_fork():
+    p = _patch("frameworks_base", "0001-darklor-profile-cache-and-build-pif-sdk.patch")
+    assert "core/java/com/android/internal/os/ZygoteInit.java" in p
+    assert "DarkLorProfileCache.preloadInZygote();" in p
+    assert "preloadInZygote()" in p
+    assert "sPreloadedPif" in p
+    assert "Collections.emptyMap()" in p
+    assert "Process.ROOT_UID" in p and "Process.SYSTEM_UID" in p
+    # Ensure PIF is preloaded in Zygote, not opened on disk inside configureProcess.
+    cfg_idx = p.index("void configureProcess(")
+    cfg_end = p.index("\n+    }", cfg_idx)
+    cfg_body = p[cfg_idx:cfg_end]
+    assert "sPreloadedPif" in cfg_body
+    assert "readAll(PIF_PATH)" not in cfg_body
+    # Required helpers for Layer 4 / Task 5 consumers.
+    for helper in (
+        "wifiScanSynthetic",
+        "locationAltitude",
+        "telephony(",
+        "buildString(",
+        "buildSdkInt(",
+        "buildSerial(",
+        "androidId(",
+        "hideSettingValue(",
+        "isHiddenPackage(",
+        "sensorVendor(",
+        "batteryLevel(",
+    ):
+        assert helper in p, f"missing helper {helper} in DarkLorProfileCache"
+
+
+def test_build_java_hooks_all_identity_fields_and_serial():
+    p = _patch("frameworks_base", "0001-darklor-profile-cache-and-build-pif-sdk.patch")
+    build_start = p.index("diff --git a/core/java/android/os/Build.java")
+    build_end = p.index("diff --git a/core/java/com/android/internal/os/DarkLorProfileCache.java")
+    build_diff = p[build_start:build_end]
+    for field_hook in (
+        "BRAND = DarkLorProfileCache.buildString",
+        "MANUFACTURER = DarkLorProfileCache.buildString",
+        "MODEL = DarkLorProfileCache.buildString",
+        "DEVICE = DarkLorProfileCache.buildString",
+        "PRODUCT = DarkLorProfileCache.buildString",
+        "BOARD = DarkLorProfileCache.buildString",
+        "HARDWARE = DarkLorProfileCache.buildString",
+        "BOOTLOADER = DarkLorProfileCache.buildString",
+        "FINGERPRINT = DarkLorProfileCache.buildString",
+        "ID = DarkLorProfileCache.buildString",
+        "DISPLAY = DarkLorProfileCache.buildString",
+        "TAGS = DarkLorProfileCache.buildString",
+        "TYPE = DarkLorProfileCache.buildString",
+        "HOST = DarkLorProfileCache.buildString",
+        "USER = DarkLorProfileCache.buildString",
+        "RELEASE = DarkLorProfileCache.buildString",
+        "INCREMENTAL = DarkLorProfileCache.buildString",
+        "SECURITY_PATCH = DarkLorProfileCache.buildString",
+        "SDK_INT = DarkLorProfileCache.buildSdkInt",
+        "DarkLorProfileCache.buildSerial",
+        "getRadioVersion()",
+    ):
+        assert field_hook in build_diff, f"missing Build.java hook: {field_hook}"

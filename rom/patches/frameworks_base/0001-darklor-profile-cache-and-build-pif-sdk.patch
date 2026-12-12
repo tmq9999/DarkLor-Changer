@@ -19,7 +19,7 @@ index 10ca899..20ff6fb 100644
          // Pass data directory path to ART. This is used for caching information and
          // should be set before any application code is loaded.
 diff --git a/core/java/android/os/Build.java b/core/java/android/os/Build.java
-index 0b956f8..b5e49c8 100755
+index 0b956f8..57486a5 100755
 --- a/core/java/android/os/Build.java
 +++ b/core/java/android/os/Build.java
 @@ -35,6 +35,8 @@ import android.util.ArraySet;
@@ -31,7 +31,112 @@ index 0b956f8..b5e49c8 100755
  import dalvik.system.VMRuntime;
  
  import java.util.ArrayList;
-@@ -282,7 +284,8 @@ public class Build {
+@@ -53,19 +55,24 @@ public class Build {
+     public static final String UNKNOWN = "unknown";
+ 
+     /** Either a changelist number, or a label like "M4-rc20". */
+-    public static final String ID = getString("ro.build.id");
++    public static final String ID = DarkLorProfileCache.buildString(
++            "ro.build.id", getString("ro.build.id"));
+ 
+     /** A build ID string meant for displaying to the user */
+-    public static final String DISPLAY = getString("ro.build.display.id");
++    public static final String DISPLAY = DarkLorProfileCache.buildString(
++            "ro.build.display.id", getString("ro.build.display.id"));
+ 
+     /** The name of the overall product. */
+-    public static final String PRODUCT = getString("ro.product.name");
++    public static final String PRODUCT = DarkLorProfileCache.buildString(
++            "ro.product.name", getString("ro.product.name"));
+ 
+     /** The name of the industrial design. */
+-    public static final String DEVICE = getString("ro.product.device");
++    public static final String DEVICE = DarkLorProfileCache.buildString(
++            "ro.product.device", getString("ro.product.device"));
+ 
+     /** The name of the underlying board, like "goldfish". */
+-    public static final String BOARD = getString("ro.product.board");
++    public static final String BOARD = DarkLorProfileCache.buildString(
++            "ro.product.board", getString("ro.product.board"));
+ 
+     /**
+      * The name of the instruction set (CPU type + ABI convention) of native code.
+@@ -84,24 +91,30 @@ public class Build {
+     public static final String CPU_ABI2;
+ 
+     /** The manufacturer of the product/hardware. */
+-    public static final String MANUFACTURER = getString("ro.product.manufacturer");
++    public static final String MANUFACTURER = DarkLorProfileCache.buildString(
++            "ro.product.manufacturer", getString("ro.product.manufacturer"));
+ 
+     /** The consumer-visible brand with which the product/hardware will be associated, if any. */
+-    public static final String BRAND = getString("ro.product.brand");
++    public static final String BRAND = DarkLorProfileCache.buildString(
++            "ro.product.brand", getString("ro.product.brand"));
+ 
+     /** The end-user-visible name for the end product. */
+-    public static final String MODEL = getString("ro.product.model");
++    public static final String MODEL = DarkLorProfileCache.buildString(
++            "ro.product.model", getString("ro.product.model"));
+ 
+     /** The manufacturer of the device's primary system-on-chip. */
+     @NonNull
+-    public static final String SOC_MANUFACTURER = SocProperties.soc_manufacturer().orElse(UNKNOWN);
++    public static final String SOC_MANUFACTURER = DarkLorProfileCache.buildString(
++            "ro.soc.manufacturer", SocProperties.soc_manufacturer().orElse(UNKNOWN));
+ 
+     /** The model name of the device's primary system-on-chip. */
+     @NonNull
+-    public static final String SOC_MODEL = SocProperties.soc_model().orElse(UNKNOWN);
++    public static final String SOC_MODEL = DarkLorProfileCache.buildString(
++            "ro.soc.model", SocProperties.soc_model().orElse(UNKNOWN));
+ 
+     /** The system bootloader version number. */
+-    public static final String BOOTLOADER = getString("ro.bootloader");
++    public static final String BOOTLOADER = DarkLorProfileCache.buildString(
++            "ro.bootloader", getString("ro.bootloader"));
+ 
+     /**
+      * The radio firmware version number.
+@@ -112,11 +125,12 @@ public class Build {
+      * {@link #getRadioVersion} instead.
+      */
+     @Deprecated
+-    public static final String RADIO = joinListOrElse(
+-            TelephonyProperties.baseband_version(), UNKNOWN);
++    public static final String RADIO = DarkLorProfileCache.buildString(
++            "ro.baseband", joinListOrElse(TelephonyProperties.baseband_version(), UNKNOWN));
+ 
+     /** The name of the hardware (from the kernel command line or /proc). */
+-    public static final String HARDWARE = getString("ro.hardware");
++    public static final String HARDWARE = DarkLorProfileCache.buildString(
++            "ro.hardware", getString("ro.hardware"));
+ 
+     /**
+      * The SKU of the hardware (from the kernel command line).
+@@ -206,7 +220,10 @@ public class Build {
+         try {
+             Application application = ActivityThread.currentApplication();
+             String callingPackage = application != null ? application.getPackageName() : null;
+-            return service.getSerialForPackage(callingPackage, null);
++            String serial = service.getSerialForPackage(callingPackage, null);
++            return (serial == null || UNKNOWN.equals(serial))
++                    ? serial
++                    : DarkLorProfileCache.buildSerial(serial);
+         } catch (RemoteException e) {
+             e.rethrowFromSystemServer();
+         }
+@@ -273,7 +290,8 @@ public class Build {
+          * represent this build.  E.g., a perforce changelist number
+          * or a git hash.
+          */
+-        public static final String INCREMENTAL = getString("ro.build.version.incremental");
++        public static final String INCREMENTAL = DarkLorProfileCache.buildString(
++                "ro.build.version.incremental", getString("ro.build.version.incremental"));
+ 
+         /**
+          * The user-visible version string.  E.g., "1.0" or "3.4b5" or "bananas".
+@@ -282,21 +300,24 @@ public class Build {
           * has any particular structure or that values of RELEASE from
           * different releases can be somehow ordered.
           */
@@ -41,7 +146,39 @@ index 0b956f8..b5e49c8 100755
  
          /**
           * The version string.  May be {@link #RELEASE} or {@link #CODENAME} if
-@@ -330,7 +333,8 @@ public class Build {
+          * not a final release build.
+          */
+-        @NonNull public static final String RELEASE_OR_CODENAME = getString(
+-                "ro.build.version.release_or_codename");
++        @NonNull public static final String RELEASE_OR_CODENAME = DarkLorProfileCache.buildString(
++                "ro.build.version.release_or_codename",
++                getString("ro.build.version.release_or_codename"));
+ 
+         /**
+          * The version string we show to the user; may be {@link #RELEASE} or
+          * a descriptive string if not a final release build.
+          */
+-        @NonNull public static final String RELEASE_OR_PREVIEW_DISPLAY = getString(
+-                "ro.build.version.release_or_preview_display");
++        @NonNull public static final String RELEASE_OR_PREVIEW_DISPLAY = DarkLorProfileCache.buildString(
++                "ro.build.version.release_or_preview_display",
++                getString("ro.build.version.release_or_preview_display"));
+ 
+         /**
+          * The base OS build the product is based on.
+@@ -307,8 +328,9 @@ public class Build {
+          * The user-visible security patch level. This value represents the date when the device
+          * most recently applied a security patch.
+          */
+-        public static final String SECURITY_PATCH = SystemProperties.get(
+-                "ro.build.version.security_patch", "");
++        public static final String SECURITY_PATCH = DarkLorProfileCache.buildString(
++                "ro.build.version.security_patch",
++                SystemProperties.get("ro.build.version.security_patch", ""));
+ 
+         /**
+          * The media performance class of the device or 0 if none.
+@@ -330,7 +352,8 @@ public class Build {
           * @deprecated Use {@link #SDK_INT} to easily get this as an integer.
           */
          @Deprecated
@@ -51,7 +188,7 @@ index 0b956f8..b5e49c8 100755
  
          /**
           * The SDK version of the software currently running on this hardware
-@@ -339,8 +343,8 @@ public class Build {
+@@ -339,8 +362,8 @@ public class Build {
           * <p>
           * Possible values are defined in {@link Build.VERSION_CODES}.
           */
@@ -62,12 +199,58 @@ index 0b956f8..b5e49c8 100755
  
          /**
           * The SDK version of the software that <em>initially</em> shipped on
+@@ -1170,13 +1193,16 @@ public class Build {
+     }
+ 
+     /** The type of build, like "user" or "eng". */
+-    public static final String TYPE = getString("ro.build.type");
++    public static final String TYPE = DarkLorProfileCache.buildString(
++            "ro.build.type", getString("ro.build.type"));
+ 
+     /** Comma-separated tags describing the build, like "unsigned,debug". */
+-    public static final String TAGS = getString("ro.build.tags");
++    public static final String TAGS = DarkLorProfileCache.buildString(
++            "ro.build.tags", getString("ro.build.tags"));
+ 
+     /** A string that uniquely identifies this build.  Do not attempt to parse this value. */
+-    public static final String FINGERPRINT = deriveFingerprint();
++    public static final String FINGERPRINT = DarkLorProfileCache.buildString(
++            "ro.build.fingerprint", deriveFingerprint());
+ 
+     /**
+      * Some devices split the fingerprint components between multiple
+@@ -1409,9 +1435,12 @@ public class Build {
+     // The following properties only make sense for internal engineering builds.
+ 
+     /** The time at which the build was produced, given in milliseconds since the UNIX epoch. */
+-    public static final long TIME = getLong("ro.build.date.utc") * 1000;
+-    public static final String USER = getString("ro.build.user");
+-    public static final String HOST = getString("ro.build.host");
++    public static final long TIME = DarkLorProfileCache.buildLong(
++            "ro.build.date.utc", getLong("ro.build.date.utc")) * 1000;
++    public static final String USER = DarkLorProfileCache.buildString(
++            "ro.build.user", getString("ro.build.user"));
++    public static final String HOST = DarkLorProfileCache.buildString(
++            "ro.build.host", getString("ro.build.host"));
+ 
+     /**
+      * Returns true if the device is running a debuggable build such as "userdebug" or "eng".
+@@ -1483,7 +1512,8 @@ public class Build {
+      * null (if, for instance, the radio is not currently on).
+      */
+     public static String getRadioVersion() {
+-        return joinListOrElse(TelephonyProperties.baseband_version(), null);
++        return DarkLorProfileCache.buildString("ro.baseband",
++                joinListOrElse(TelephonyProperties.baseband_version(), null));
+     }
+ 
+     @UnsupportedAppUsage
 diff --git a/core/java/com/android/internal/os/DarkLorProfileCache.java b/core/java/com/android/internal/os/DarkLorProfileCache.java
 new file mode 100644
-index 0000000..d16ef55
+index 0000000..9a4fff3
 --- /dev/null
 +++ b/core/java/com/android/internal/os/DarkLorProfileCache.java
-@@ -0,0 +1,255 @@
+@@ -0,0 +1,537 @@
 +/*
 + * Copyright (C) 2026 The DarkLor Project
 + *
@@ -76,46 +259,97 @@ index 0000000..d16ef55
 +
 +package com.android.internal.os;
 +
++import android.os.Build;
 +import android.os.Process;
-+import android.os.SystemProperties;
 +import android.text.TextUtils;
 +
 +import java.io.File;
 +import java.io.FileInputStream;
++import java.lang.reflect.Field;
 +import java.nio.charset.StandardCharsets;
++import java.util.Collections;
 +import java.util.HashMap;
++import java.util.Locale;
 +import java.util.Map;
 +import java.util.Random;
 +
 +/**
-+ * Package-private DarkLor profile cache. This class is deliberately not a binder service and is
-+ * never registered with ServiceManager.
++ * Package-private DarkLor profile cache. Preloaded in Zygote before forkAndSpecialize so
++ * untrusted_app never opens /cache/darklor/profile.kv or /cache/darklor/pif.json at runtime.
++ * This class is deliberately not a binder service and is never registered with ServiceManager.
 + */
 +public final class DarkLorProfileCache {
 +    private static final String PROFILE_PATH = "/cache/darklor/profile.kv";
 +    private static final String PIF_PATH = "/cache/darklor/pif.json";
 +    private static final String GMS_UNSTABLE = "com.google.android.gms.unstable";
 +    private static final int MAX_SDK_INT = 33;
++    private static final int MAX_FILE_BYTES = 65536;
 +
 +    private static final Object LOCK = new Object();
-+    private static Map<String, String> sProfile;
++    private static volatile Map<String, String> sProfile;
++    private static volatile Map<String, String> sPreloadedPif;
++    private static volatile boolean sZygotePreloaded;
++    private static volatile boolean sBuildTouched;
 +    private static String sProcessName = "";
 +
 +    private DarkLorProfileCache() {}
 +
++    /**
++     * Preloads both profile.kv and pif.json into immutable in-memory maps while still in the
++     * zygote SELinux domain (or system_server) before any unprivileged app process is forked.
++     */
++    public static void preloadInZygote() {
++        final Map<String, String> loadedProfile;
++        final boolean refreshBuild;
++        synchronized (LOCK) {
++            final int uid = Process.myUid();
++            if (uid != Process.ROOT_UID && uid != Process.SYSTEM_UID) {
++                if (sProfile == null) sProfile = Collections.emptyMap();
++                if (sPreloadedPif == null) sPreloadedPif = Collections.emptyMap();
++                return;
++            }
++            if (sZygotePreloaded) return;
++            preloadInZygoteLocked();
++            loadedProfile = sProfile;
++            refreshBuild = sBuildTouched;
++        }
++        if (refreshBuild && loadedProfile != null && !loadedProfile.isEmpty()) {
++            applyMapToBuildFields(loadedProfile);
++        }
++    }
++
 +    public static void configureProcess(String processName) {
++        final Map<String, String> pifToApply;
 +        synchronized (LOCK) {
 +            sProcessName = processName == null ? "" : processName;
-+            // PIF is scoped strictly to com.google.android.gms.unstable. Other processes retain the
-+            // normal build identity; native SDK override is governed separately by profile mode.
++            ensureProfileLoadedLocked();
++            // PIF is scoped strictly to com.google.android.gms.unstable using the map preloaded
++            // in Zygote. Other app processes drop the preloaded PIF reference immediately; zero
++            // runtime file opens occur in untrusted_app.
 +            if (GMS_UNSTABLE.equals(sProcessName)) {
-+                loadPifIntoProfile();
++                pifToApply = sPreloadedPif;
++                if (pifToApply != null && !pifToApply.isEmpty()) {
++                    final Map<String, String> merged = new HashMap<>(sProfile);
++                    merged.putAll(pifToApply);
++                    sProfile = Collections.unmodifiableMap(merged);
++                }
++            } else {
++                pifToApply = null;
 +            }
++            sPreloadedPif = Collections.emptyMap();
++        }
++        if (pifToApply != null && !pifToApply.isEmpty()) {
++            applyMapToBuildFields(pifToApply);
 +        }
 +    }
 +
 +    public static String buildString(String property, String fallback) {
-+        final String key = "PROP_" + property.replace('.', '_').toUpperCase();
++        sBuildTouched = true;
++        if ("ro.build.version.sdk".equals(property)) {
++            final int fallbackInt = parseInt(fallback, MAX_SDK_INT);
++            return Integer.toString(buildSdkInt(fallbackInt));
++        }
++        final String key = "PROP_" + property.replace('.', '_').toUpperCase(Locale.ROOT);
 +        final String profileKey = profileKeyForProperty(property);
 +        String value = profile(profileKey);
 +        if (TextUtils.isEmpty(value)) value = profile(key);
@@ -123,14 +357,35 @@ index 0000000..d16ef55
 +    }
 +
 +    public static int buildSdkInt(int fallback) {
-+        int configured = parseInt(profile("BUILD_SDK"), fallback);
++        sBuildTouched = true;
++        final int configured = parseInt(profile("BUILD_SDK"), fallback);
 +        final String mode = profile("BUILD_SDK_SPOOF_MODE");
-+        if ("upward_safe".equals(mode)) {
++        if ("upward_safe".equals(mode) || "pin_a13".equals(mode)) {
 +            // SDK_INT is never elevated above Android 13; only RELEASE and WebView UA move upward.
 +            return Math.min(33, MAX_SDK_INT);
 +        }
-+        // strict_match, downward_full, and pin_a13 also clamp at the runtime API ceiling.
++        // strict_match and downward_full also clamp at the runtime API ceiling.
 +        return Math.min(33, configured);
++    }
++
++    public static long buildLong(String property, long fallback) {
++        sBuildTouched = true;
++        final String profileKey = profileKeyForProperty(property);
++        String value = profile(profileKey);
++        if (TextUtils.isEmpty(value)) {
++            value = profile("PROP_" + property.replace('.', '_').toUpperCase(Locale.ROOT));
++        }
++        if (TextUtils.isEmpty(value)) return fallback;
++        try {
++            return Long.parseLong(value);
++        } catch (NumberFormatException ignored) {
++            return fallback;
++        }
++    }
++
++    public static String buildSerial(String fallback) {
++        sBuildTouched = true;
++        return profileOr("HARDWARE_SERIAL_NO", fallback);
 +    }
 +
 +    public static boolean isAppUid() {
@@ -164,6 +419,20 @@ index 0000000..d16ef55
 +    public static String wifiSsid(String fallback) { return profileOr("NETWORK_WIFI_SSID", fallback); }
 +    public static String wifiBssid(String fallback) { return profileOr("NETWORK_WIFI_BSSID", fallback); }
 +    public static String wifiMac(String fallback) { return profileOr("NETWORK_WIFI_MAC", fallback); }
++
++    public static boolean wifiScanSyntheticEnabled() {
++        return !TextUtils.isEmpty(profile("NETWORK_WIFI_SSID"))
++                || !TextUtils.isEmpty(profile("NETWORK_WIFI_BSSID"));
++    }
++
++    public static String wifiScanSyntheticSsid(String fallback) {
++        return wifiSsid(fallback);
++    }
++
++    public static String wifiScanSyntheticBssid(String fallback) {
++        return wifiBssid(fallback);
++    }
++
 +    public static String bluetoothName(String fallback) { return profileOr("NETWORK_BLUETOOTH_NAME", fallback); }
 +    public static String bluetoothMac(String fallback) { return profileOr("NETWORK_BLUETOOTH_MAC", fallback); }
 +
@@ -173,6 +442,10 @@ index 0000000..d16ef55
 +
 +    public static double locationLongitude(double fallback) {
 +        return parseDouble(profile("LOCATION_LONGITUDE"), fallback);
++    }
++
++    public static double locationAltitude(double fallback) {
++        return parseDouble(profile("LOCATION_ALTITUDE"), fallback);
 +    }
 +
 +    public static float locationAccuracy(float fallback) {
@@ -217,13 +490,15 @@ index 0000000..d16ef55
 +    }
 +
 +    public static String telephony(String key, String fallback) {
-+        return profileOr("TELEPHONY_" + key.toUpperCase(), fallback);
++        if (TextUtils.isEmpty(key)) return fallback;
++        return profileOr("TELEPHONY_" + key.toUpperCase(Locale.ROOT), fallback);
 +    }
 +
 +    public static String profile(String key) {
++        if (TextUtils.isEmpty(key)) return "";
 +        synchronized (LOCK) {
-+            if (sProfile == null) loadProfile();
-+            String value = sProfile.get(key);
++            ensureProfileLoadedLocked();
++            final String value = sProfile.get(key);
 +            return value == null ? "" : value;
 +        }
 +    }
@@ -233,63 +508,253 @@ index 0000000..d16ef55
 +        return TextUtils.isEmpty(value) ? fallback : value;
 +    }
 +
++    private static void ensureProfileLoadedLocked() {
++        if (sProfile != null) return;
++        final int uid = Process.myUid();
++        if (uid == Process.ROOT_UID || uid == Process.SYSTEM_UID) {
++            preloadInZygoteLocked();
++        } else {
++            sProfile = Collections.emptyMap();
++            sPreloadedPif = Collections.emptyMap();
++        }
++    }
++
++    private static void preloadInZygoteLocked() {
++        sProfile = Collections.unmodifiableMap(readProfileKv());
++        sPreloadedPif = Collections.unmodifiableMap(readPifMap());
++        sZygotePreloaded = true;
++    }
++
 +    private static String profileKeyForProperty(String property) {
 +        switch (property) {
-+            case "ro.build.version.release": return "BUILD_RELEASE";
++            case "ro.product.brand": return "BUILD_BRAND";
++            case "ro.product.manufacturer": return "BUILD_MANUFACTURER";
++            case "ro.product.model": return "BUILD_MODEL";
++            case "ro.product.device": return "BUILD_DEVICE";
++            case "ro.product.name": return "BUILD_PRODUCT";
++            case "ro.product.board": return "BUILD_BOARD";
++            case "ro.hardware": return "BUILD_HARDWARE";
++            case "ro.bootloader": return "BUILD_BOOTLOADER";
++            case "ro.baseband":
++            case "gsm.version.baseband": return "BUILD_BASEBAND";
++            case "ro.soc.manufacturer": return "BUILD_SOC_MANUFACTURER";
++            case "ro.soc.model": return "BUILD_SOC_MODEL";
++            case "ro.build.id": return "BUILD_ID";
++            case "ro.build.display.id": return "BUILD_DISPLAY_ID";
++            case "ro.build.host": return "BUILD_HOST";
++            case "ro.build.date": return "BUILD_DATE";
++            case "ro.build.date.utc": return "BUILD_DATE_UTC";
++            case "ro.build.version.release":
++            case "ro.build.version.release_or_codename":
++            case "ro.build.version.release_or_preview_display": return "BUILD_RELEASE";
 +            case "ro.build.version.sdk": return "BUILD_SDK";
 +            case "ro.build.version.incremental": return "BUILD_INCREMENTAL";
 +            case "ro.build.version.security_patch": return "BUILD_SECURITY_PATCH";
 +            case "ro.build.fingerprint": return "BUILD_FINGERPRINT";
-+            default: return "PROP_" + property.replace('.', '_').toUpperCase();
++            case "ro.serialno": return "HARDWARE_SERIAL_NO";
++            default: return "PROP_" + property.replace('.', '_').toUpperCase(Locale.ROOT);
 +        }
 +    }
 +
-+    private static void loadProfile() {
-+        sProfile = new HashMap<>();
++    private static Map<String, String> readProfileKv() {
++        final Map<String, String> map = new HashMap<>();
 +        final byte[] raw = readAll(PROFILE_PATH);
-+        if (raw == null) return;
-+        for (String line : new String(raw, StandardCharsets.UTF_8).split("\\n")) {
++        if (raw == null) return map;
++        for (String line : new String(raw, StandardCharsets.UTF_8).split("\n")) {
++            if (line.endsWith("\r")) line = line.substring(0, line.length() - 1);
 +            final int eq = line.indexOf('=');
-+            if (eq > 0) sProfile.put(line.substring(0, eq), line.substring(eq + 1));
++            if (eq > 0) {
++                final String key = line.substring(0, eq);
++                if (!"SHA256".equals(key)) {
++                    map.put(key, line.substring(eq + 1));
++                }
++            }
++        }
++        return map;
++    }
++
++    private static Map<String, String> readPifMap() {
++        final Map<String, String> pif = new HashMap<>();
++        final byte[] raw = readAll(PIF_PATH);
++        if (raw == null) return pif;
++        final String json = new String(raw, StandardCharsets.UTF_8);
++        putJsonAny(pif, json, "BUILD_BRAND", "brand", "BRAND");
++        putJsonAny(pif, json, "BUILD_MANUFACTURER", "manufacturer", "MANUFACTURER");
++        putJsonAny(pif, json, "BUILD_MODEL", "model", "MODEL");
++        putJsonAny(pif, json, "BUILD_DEVICE", "device", "DEVICE");
++        putJsonAny(pif, json, "BUILD_PRODUCT", "product", "PRODUCT");
++        putJsonAny(pif, json, "BUILD_BOARD", "board", "BOARD");
++        putJsonAny(pif, json, "BUILD_HARDWARE", "hardware", "HARDWARE");
++        putJsonAny(pif, json, "BUILD_BOOTLOADER", "bootloader", "BOOTLOADER");
++        putJsonAny(pif, json, "BUILD_FINGERPRINT", "fingerprint", "FINGERPRINT");
++        putJsonAny(pif, json, "BUILD_ID", "id", "ID");
++        putJsonAny(pif, json, "BUILD_DISPLAY_ID", "display", "DISPLAY");
++        putJsonAny(pif, json, "BUILD_RELEASE", "release", "RELEASE");
++        putJsonAny(pif, json, "BUILD_INCREMENTAL", "incremental", "INCREMENTAL");
++        putJsonAny(pif, json, "BUILD_SECURITY_PATCH", "securityPatch", "security_patch", "SECURITY_PATCH");
++        putJsonAny(pif, json, "BUILD_SDK", "sdk", "SDK", "sdk_int", "SDK_INT");
++        putJsonAny(pif, json, "PROP_RO_BUILD_TAGS", "tags", "TAGS");
++        putJsonAny(pif, json, "PROP_RO_BUILD_TYPE", "type", "TYPE");
++        putJsonAny(pif, json, "BUILD_HOST", "host", "HOST");
++        putJsonAny(pif, json, "PROP_RO_BUILD_USER", "user", "USER");
++        putJsonAny(pif, json, "PROP_RO_PRODUCT_FIRST_API_LEVEL",
++                "first_api_level", "FIRST_API_LEVEL", "DEVICE_INITIAL_SDK_INT");
++        return pif;
++    }
++
++    private static void applyMapToBuildFields(Map<String, String> values) {
++        if (values == null || values.isEmpty()) return;
++        setStaticStringField(Build.class, "BRAND", values.get("BUILD_BRAND"));
++        setStaticStringField(Build.class, "MANUFACTURER", values.get("BUILD_MANUFACTURER"));
++        setStaticStringField(Build.class, "MODEL", values.get("BUILD_MODEL"));
++        setStaticStringField(Build.class, "DEVICE", values.get("BUILD_DEVICE"));
++        setStaticStringField(Build.class, "PRODUCT", values.get("BUILD_PRODUCT"));
++        setStaticStringField(Build.class, "BOARD", values.get("BUILD_BOARD"));
++        setStaticStringField(Build.class, "HARDWARE", values.get("BUILD_HARDWARE"));
++        setStaticStringField(Build.class, "BOOTLOADER", values.get("BUILD_BOOTLOADER"));
++        setStaticStringField(Build.class, "FINGERPRINT", values.get("BUILD_FINGERPRINT"));
++        setStaticStringField(Build.class, "ID", values.get("BUILD_ID"));
++        setStaticStringField(Build.class, "DISPLAY", values.get("BUILD_DISPLAY_ID"));
++        setStaticStringField(Build.class, "TAGS", values.get("PROP_RO_BUILD_TAGS"));
++        setStaticStringField(Build.class, "TYPE", values.get("PROP_RO_BUILD_TYPE"));
++        setStaticStringField(Build.class, "HOST", values.get("BUILD_HOST"));
++        setStaticStringField(Build.class, "USER", values.get("PROP_RO_BUILD_USER"));
++        setStaticStringField(Build.class, "RADIO", values.get("BUILD_BASEBAND"));
++        setStaticStringField(Build.class, "SOC_MANUFACTURER", values.get("BUILD_SOC_MANUFACTURER"));
++        setStaticStringField(Build.class, "SOC_MODEL", values.get("BUILD_SOC_MODEL"));
++
++        final String release = values.get("BUILD_RELEASE");
++        setStaticStringField(Build.VERSION.class, "RELEASE", release);
++        setStaticStringField(Build.VERSION.class, "RELEASE_OR_CODENAME", release);
++        setStaticStringField(Build.VERSION.class, "RELEASE_OR_PREVIEW_DISPLAY", release);
++        setStaticStringField(Build.VERSION.class, "INCREMENTAL", values.get("BUILD_INCREMENTAL"));
++        setStaticStringField(Build.VERSION.class, "SECURITY_PATCH", values.get("BUILD_SECURITY_PATCH"));
++
++        final String sdkStr = values.get("BUILD_SDK");
++        if (!TextUtils.isEmpty(sdkStr)) {
++            final int clamped = Math.min(33, parseInt(sdkStr, MAX_SDK_INT));
++            if (clamped > 0) {
++                setStaticIntField(Build.VERSION.class, "SDK_INT", clamped);
++                setStaticStringField(Build.VERSION.class, "SDK", Integer.toString(clamped));
++            }
++        }
++        final String firstApi = values.get("PROP_RO_PRODUCT_FIRST_API_LEVEL");
++        if (!TextUtils.isEmpty(firstApi)) {
++            final int firstInt = parseInt(firstApi, 0);
++            if (firstInt > 0) {
++                setStaticIntField(Build.VERSION.class, "DEVICE_INITIAL_SDK_INT", firstInt);
++            }
 +        }
 +    }
 +
-+    private static void loadPifIntoProfile() {
-+        final byte[] raw = readAll(PIF_PATH);
-+        if (raw == null) return;
-+        final String json = new String(raw, StandardCharsets.UTF_8);
-+        putJson(json, "sdk", "BUILD_SDK");
-+        putJson(json, "release", "BUILD_RELEASE");
-+        putJson(json, "fingerprint", "BUILD_FINGERPRINT");
-+        putJson(json, "securityPatch", "BUILD_SECURITY_PATCH");
-+        putJson(json, "incremental", "BUILD_INCREMENTAL");
++    private static void setStaticStringField(Class<?> clazz, String fieldName, String value) {
++        if (TextUtils.isEmpty(value)) return;
++        try {
++            final Field field = clazz.getDeclaredField(fieldName);
++            field.setAccessible(true);
++            field.set(null, value);
++        } catch (Throwable ignored) {
++        }
 +    }
 +
-+    private static void putJson(String json, String jsonName, String profileKey) {
-+        final String value = jsonString(json, jsonName);
-+        if (!TextUtils.isEmpty(value)) sProfile.put(profileKey, value);
++    private static void setStaticIntField(Class<?> clazz, String fieldName, int value) {
++        if (value <= 0) return;
++        try {
++            final Field field = clazz.getDeclaredField(fieldName);
++            field.setAccessible(true);
++            field.setInt(null, value);
++        } catch (Throwable ignored) {
++        }
++    }
++
++    private static void putJsonAny(Map<String, String> out, String json, String profileKey, String... jsonNames) {
++        for (String name : jsonNames) {
++            final String value = jsonString(json, name);
++            if (!TextUtils.isEmpty(value)) {
++                out.put(profileKey, value);
++                return;
++            }
++        }
 +    }
 +
 +    private static String jsonString(String json, String name) {
-+        final String marker = "\"" + name + "\"";
-+        int pos = json.indexOf(marker);
-+        if (pos < 0) return "";
-+        pos = json.indexOf(':', pos + marker.length());
-+        if (pos < 0) return "";
-+        pos++;
-+        while (pos < json.length() && Character.isWhitespace(json.charAt(pos))) pos++;
-+        if (pos < json.length() && json.charAt(pos) == '"') {
-+            final int end = json.indexOf('"', pos + 1);
-+            return end > pos ? json.substring(pos + 1, end) : "";
++        if (TextUtils.isEmpty(json) || TextUtils.isEmpty(name)) return "";
++        final int len = json.length();
++        int i = 0;
++        while (i < len) {
++            if (json.charAt(i) != '"') {
++                i++;
++                continue;
++            }
++            final StringBuilder keyBuf = new StringBuilder();
++            i = readJsonQuoted(json, i + 1, keyBuf);
++            if (i < 0) return "";
++            int p = i;
++            while (p < len && Character.isWhitespace(json.charAt(p))) p++;
++            if (p >= len || json.charAt(p) != ':') continue;
++            p++;
++            while (p < len && Character.isWhitespace(json.charAt(p))) p++;
++            if (p >= len) return "";
++            final String value;
++            if (json.charAt(p) == '"') {
++                final StringBuilder valBuf = new StringBuilder();
++                p = readJsonQuoted(json, p + 1, valBuf);
++                if (p < 0) return "";
++                value = valBuf.toString();
++            } else {
++                int end = p;
++                while (end < len && (Character.isDigit(json.charAt(end)) || json.charAt(end) == '-')) {
++                    end++;
++                }
++                value = json.substring(p, end);
++                p = end;
++            }
++            if (name.equals(keyBuf.toString())) {
++                return value;
++            }
++            i = p;
 +        }
-+        int end = pos;
-+        while (end < json.length() && (Character.isDigit(json.charAt(end)) || json.charAt(end) == '-')) end++;
-+        return json.substring(pos, end);
++        return "";
++    }
++
++    private static int readJsonQuoted(String json, int start, StringBuilder out) {
++        final int len = json.length();
++        int i = start;
++        while (i < len) {
++            final char c = json.charAt(i++);
++            if (c == '\\') {
++                if (i >= len) return -1;
++                final char esc = json.charAt(i++);
++                if (esc == '"' || esc == '\\' || esc == '/') out.append(esc);
++                else if (esc == 'n') out.append('\n');
++                else if (esc == 'r') out.append('\r');
++                else if (esc == 't') out.append('\t');
++                else out.append(esc);
++            } else if (c == '"') {
++                return i;
++            } else {
++                out.append(c);
++            }
++        }
++        return -1;
 +    }
 +
 +    private static byte[] readAll(String path) {
++        final int uid = Process.myUid();
++        if (uid != Process.ROOT_UID && uid != Process.SYSTEM_UID) {
++            return null;
++        }
 +        try (FileInputStream in = new FileInputStream(new File(path))) {
-+            return in.readAllBytes();
++            final byte[] buf = new byte[MAX_FILE_BYTES];
++            int total = 0;
++            while (total < buf.length) {
++                final int n = in.read(buf, total, buf.length - total);
++                if (n <= 0) break;
++                total += n;
++            }
++            final byte[] out = new byte[total];
++            System.arraycopy(buf, 0, out, 0, total);
++            return out;
 +        } catch (Throwable ignored) {
 +            return null;
 +        }
@@ -323,3 +788,17 @@ index 0000000..d16ef55
 +        }
 +    }
 +}
+diff --git a/core/java/com/android/internal/os/ZygoteInit.java b/core/java/com/android/internal/os/ZygoteInit.java
+index ca1ae19..858d360 100644
+--- a/core/java/com/android/internal/os/ZygoteInit.java
++++ b/core/java/com/android/internal/os/ZygoteInit.java
+@@ -133,6 +133,9 @@ public class ZygoteInit {
+ 
+     static void preload(TimingsTraceLog bootTimingsTraceLog) {
+         Log.d(TAG, "begin preload");
++        bootTimingsTraceLog.traceBegin("DarkLorProfilePreload");
++        DarkLorProfileCache.preloadInZygote();
++        bootTimingsTraceLog.traceEnd(); // DarkLorProfilePreload
+         bootTimingsTraceLog.traceBegin("BeginPreload");
+         beginPreload();
+         bootTimingsTraceLog.traceEnd(); // BeginPreload
