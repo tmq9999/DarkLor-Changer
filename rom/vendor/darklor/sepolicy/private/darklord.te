@@ -33,8 +33,10 @@ allow darklord toolbox_exec:file rx_file_perms;
 binder_use(darklord)
 binder_call(darklord, system_server)
 # system_server calls back into cmd's BnResultReceiver (IResultReceiver.send) over Binder
+# and writes `cmd activity broadcast` stdout directly to the pipe fd created by darklord.
 binder_call(system_server, darklord)
 allow system_server darklord:fd use;
+allow system_server darklord:fifo_file { getattr write };
 allow darklord package_service:service_manager find;
 allow darklord activity_service:service_manager find;
 

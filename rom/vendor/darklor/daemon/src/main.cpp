@@ -95,11 +95,10 @@ std::string LoadSecret(const std::string& path) {
 void DebugLog(const char* msg) {
     const int fd = ::open("/dev/kmsg", O_WRONLY | O_CLOEXEC);
     if (fd >= 0) {
-        static constexpr char kPrefix[] = "<6>darklord: ";
-        (void)WriteAll(fd, reinterpret_cast<const uint8_t*>(kPrefix), sizeof(kPrefix) - 1);
-        (void)WriteAll(fd, reinterpret_cast<const uint8_t*>(msg), std::strlen(msg));
-        static constexpr uint8_t kNl = '\n';
-        (void)WriteAll(fd, &kNl, 1);
+        std::string line = "<6>darklord: ";
+        line += msg;
+        line.push_back('\n');
+        (void)WriteAll(fd, reinterpret_cast<const uint8_t*>(line.data()), line.size());
         ::close(fd);
     }
 }

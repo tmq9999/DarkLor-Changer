@@ -81,6 +81,7 @@ def test_darklord_te_grants_tproxy_audit_and_storage_symlink_rules():
         "nlmsg_write",
         "darklord_exec:file rx_file_perms",
         "activity_service:service_manager find",
+        "allow system_server darklord:fifo_file { getattr write };",
         "allow darklord { storage_file mnt_user_file }:lnk_file r_file_perms;",
         "proc_net:file { open read getattr }",
     ):
