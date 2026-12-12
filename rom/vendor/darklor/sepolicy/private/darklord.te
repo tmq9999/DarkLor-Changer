@@ -24,5 +24,25 @@ allow darklord proc_net:file read;
 allow darklord self:global_capability_class_set { dac_override dac_read_search sys_admin net_admin };
 # /cache/darklor lives under the cache partition root — daemon must traverse it
 allow darklord cache_file:dir { search read getattr };
-# daemon triggers reboot after APPLY_AND_REBOOT
+
+# Execute /system/bin/pm (sh -> cmd), /system/bin/sh, and toybox/iptables helpers
+allow darklord system_file:file rx_file_perms;
+allow darklord shell_exec:file rx_file_perms;
+allow darklord toolbox_exec:file rx_file_perms;
+binder_use(darklord)
+binder_call(darklord, system_server)
+allow system_server darklord:fd use;
+allow darklord package_service:service_manager find;
+
+# Selective cleanup of sdcard/media tracking dotfiles and /data/system dir traversal
+allow darklord system_data_file:dir rw_dir_perms;
+allow darklord media_rw_data_file:dir { rw_dir_perms rmdir };
+allow darklord media_rw_data_file:file { getattr r_file_perms unlink };
+allow darklord { sdcard_type fuse }:dir { rw_dir_perms rmdir };
+allow darklord { sdcard_type fuse }:file { getattr r_file_perms unlink };
+allow darklord { storage_file mnt_user_file }:dir r_dir_perms;
+
+# Persist timezone/locale and trigger clean reboot after APPLY_AND_REBOOT
+set_prop(darklord, exported_system_prop)
+set_prop(darklord, system_prop)
 set_prop(darklord, powerctl_prop)

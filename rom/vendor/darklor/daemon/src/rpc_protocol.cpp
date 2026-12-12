@@ -9,7 +9,9 @@
 #include "darklor/wipe_engine.h"
 #include "darklor/early_init.h"
 
+#ifdef __ANDROID__
 #include <android-base/properties.h>
+#endif
 
 #include <algorithm>
 #include <array>
@@ -292,23 +294,37 @@ std::string PayloadValue(const RpcRequest& request, std::string_view key, std::s
     return it == request.payload.end() ? std::string(fallback) : it->second;
 }
 
+bool HasControlChars(std::string_view sv) {
+    return sv.find('\n') != std::string_view::npos ||
+           sv.find('\r') != std::string_view::npos ||
+           sv.find('\0') != std::string_view::npos;
+}
+
+std::optional<std::map<std::string, std::string>> ReadProfileKvFile(const char* path) {
+    const int fd = ::open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return std::nullopt;
+    std::string raw;
+    raw.resize(kProfileKvMaxSize + 1);
+    size_t total = 0;
+    while (total < raw.size()) {
+        const ssize_t n = ::read(fd, raw.data() + total, raw.size() - total);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            ::close(fd);
+            return std::nullopt;
+        }
+        if (n == 0) break;
+        total += static_cast<size_t>(n);
+    }
+    ::close(fd);
+    if (total == 0 || total > kProfileKvMaxSize) return std::nullopt;
+    raw.resize(total);
+    return ParseAndVerifyProfileKv(raw);
+}
+
 [[maybe_unused]] bool TriggerReboot() {
 #ifdef __ANDROID__
     return android::base::SetProperty("sys.powerctl", "reboot");
-#else
-    return true;
-#endif
-}
-
-// Writes /cache/recovery/command with --wipe_data then reboots into recovery.
-// The recovery executes the wipe automatically and reboots straight into the OS —
-// a fully unattended change+format cycle, no manual recovery interaction.
-[[maybe_unused]] bool TriggerRecoveryWipe() {
-#ifdef __ANDROID__
-    if (!AtomicWriteFile("/cache/recovery/command", "--wipe_data\n", 0644)) {
-        return false;
-    }
-    return android::base::SetProperty("sys.powerctl", "reboot,recovery");
 #else
     return true;
 #endif
@@ -478,56 +494,86 @@ RpcResponse RpcSession::Dispatch(const RpcRequest& request) {
         spec.wipe_packages = SplitList(PayloadValue(request, "wipe_packages"));
         spec.uninstall_packages = SplitList(PayloadValue(request, "uninstall_packages"));
         spec.exempt_packages = {"com.android.adbkeyboard", "com.darklor.audit"};
-        const auto plan = BuildWipePlan(spec, SplitList(PayloadValue(request, "installed_3p")));
+        const auto installed_3p = SplitList(PayloadValue(request, "installed_3p"));
+        const auto plan = BuildWipePlan(spec, installed_3p);
         response.data["planned_actions"] = U64ToString(plan.size());
         response.data["requires_reboot"] = "true";
         if (request.cmd == "APPLY_AND_REBOOT") {
-            if (!PayloadValue(request, "profile_kv").empty()) {
-                const auto parsed = ParseAndVerifyProfileKv(PayloadValue(request, "profile_kv"));
-                if (!parsed || !AtomicWriteFile("/cache/darklor/profile.kv", PayloadValue(request, "profile_kv"), 0640)) {
+            // 1. Validate and atomically write profile.kv (and profile.json if supplied).
+            const std::string kv = PayloadValue(request, "profile_kv");
+            const std::string json = PayloadValue(request, "profile_json");
+            std::optional<std::map<std::string, std::string>> parsed_kv;
+            if (!kv.empty()) {
+                parsed_kv = ParseAndVerifyProfileKv(kv);
+                if (!parsed_kv.has_value()) {
                     return Error(request, "ERR_BAD_PAYLOAD");
                 }
-            }
-            // Execute the wipe plan commands (pm clear / rm) best-effort as root.
-            size_t executed = 0;
-            for (const auto& cmd : plan) {
-                if (cmd.rfind("pm ", 0) == 0 || cmd.rfind("rm ", 0) == 0) {
-                    if (::system(cmd.c_str()) != -1) ++executed;
+                if (!AtomicWriteFile("/cache/darklor/profile.kv", kv, 0640)) {
+                    return Error(request, "ERR_IO");
                 }
             }
-            response.data["executed_actions"] = U64ToString(executed);
-            // Wipe userdata IN PLACE instead of recovery --wipe_data: the recovery
-            // formats /cache too and would delete the freshly written profile.kv.
-            // Deleting all of /data/* except /cache preserves the new profile while
-            // removing every trace of the old identity. FBE re-keys on next boot
-            // because nothing remains to decrypt, so no "data corrupt" recovery loop.
-            // Wipe every trace of the previous identity EXCEPT the FBE/keystore
-            // crypto context — deleting that is what made userdata undecryptable
-            // and dropped us into "Can't load Android system" recovery.
-            // /data/misc (vold/FBE metadata) and /data/misc/keystore (master key)
-            // are deliberately preserved so the partition still mounts cleanly.
-            // Wipe identity-bearing state WITHOUT touching /data/system —
-            // deleting it kills the framework's own service state and drops the
-            // phone into "Can't load Android system" rescue party. Crypto context
-            // (vold/keystore in /data/misc) is preserved too.
-            static const char* const kDataWipePrefixes[] = {
-                "/data/data/", "/data/user/",
-                "/data/user_de/", "/data/app/", "/data/dalvik-cache/",
-                "/data/property/", "/data/tombstones/",
-                "/data/vendor/", "/data/backup/", "/data/ss/",
-                "/data/anr/", "/data/ota/", "/data/ota_package/",
-                "/data/drm/", "/data/mediadrm/", "/data/nfc/",
-                "/data/secure_element/", "/data/connection_history/",
-            };
-            size_t wiped_paths = 0;
-            for (const char* prefix : kDataWipePrefixes) {
-                char buf[160];
-                const int n = std::snprintf(buf, sizeof(buf), "rm -rf %s* 2>/dev/null", prefix);
-                if (n > 0 && ::system(buf) != -1) ++wiped_paths;
+            if (!json.empty()) {
+                if (!AtomicWriteFile("/cache/darklor/profile.json", json, 0600)) {
+                    return Error(request, "ERR_IO");
+                }
             }
-            response.data["wiped_paths"] = U64ToString(wiped_paths);
-            // Reboot plain — profile.kv survives in /cache/darklor and the init
-            // overlay + early-init kernel state apply it on the way up.
+
+            // 2. Apply proxy_action (keep | clear | replace) before wipe & reboot.
+            const std::string proxy_action = PayloadValue(request, "proxy_action", "keep");
+            if (proxy_action != "keep" && proxy_action != "clear" && proxy_action != "replace") {
+                return Error(request, "ERR_BAD_PAYLOAD");
+            }
+            if (proxy_action == "clear") {
+                if (PayloadValue(request, "fail_closed") == "0") {
+                    if (!AtomicWriteFile("/cache/darklor/proxy.conf", "fail_closed=0\n", 0600)) {
+                        return Error(request, "ERR_IO");
+                    }
+                } else if (::unlink("/cache/darklor/proxy.conf") != 0 && errno != ENOENT) {
+                    return Error(request, "ERR_IO");
+                }
+            } else if (proxy_action == "replace") {
+                ProxySpec proxy;
+                proxy.scheme = PayloadValue(request, "scheme", "socks5");
+                proxy.host = PayloadValue(request, "host");
+                const unsigned long port_val = ParseUlong(PayloadValue(request, "port", "0"), 0);
+                proxy.port = (port_val > 0 && port_val <= 65535) ? static_cast<uint16_t>(port_val) : 0;
+                proxy.user = PayloadValue(request, "user");
+                proxy.pass = PayloadValue(request, "pass");
+                proxy.fail_closed = PayloadValue(request, "fail_closed", "1") != "0";
+                if ((proxy.scheme != "socks5" && proxy.scheme != "http") || proxy.host.empty() || proxy.port == 0 ||
+                    HasControlChars(proxy.host) || HasControlChars(proxy.user) || HasControlChars(proxy.pass)) {
+                    return Error(request, "ERR_BAD_PAYLOAD");
+                }
+                if (!AtomicWriteFile("/cache/darklor/proxy.conf", SerializeProxyConfig(proxy), 0600)) {
+                    return Error(request, "ERR_IO");
+                }
+            }
+
+            // 3. Execute FBE-preserving selective wipe (pm clear/uninstall + safe telemetry/dotfile cleanup).
+            const auto exec_res = ExecuteWipePlan(spec, installed_3p);
+            response.data["executed_actions"] = U64ToString(exec_res.executed_actions);
+            response.data["wiped_paths"] = U64ToString(exec_res.wiped_paths);
+
+            // 4. Persist timezone and locale properties from profile.kv when present.
+            if (!parsed_kv.has_value()) {
+                parsed_kv = ReadProfileKvFile("/cache/darklor/profile.kv");
+            }
+#ifdef __ANDROID__
+            if (parsed_kv.has_value()) {
+                const auto tz_it = parsed_kv->find("LOCATION_TIMEZONE");
+                if (tz_it != parsed_kv->end() && !tz_it->second.empty()) {
+                    android::base::SetProperty("persist.sys.timezone", tz_it->second);
+                }
+                const auto loc_it = parsed_kv->find("LOCATION_LOCALE");
+                if (loc_it != parsed_kv->end() && !loc_it->second.empty()) {
+                    android::base::SetProperty("persist.sys.locale", loc_it->second);
+                }
+            }
+#endif
+
+            // 5. Flush filesystem buffers cleanly before rebooting so profile & proxy state survive.
+            ::sync();
+            ::usleep(250000);
             response.data["rebooting"] = TriggerReboot() ? "true" : "false";
         }
     } else if (request.cmd == "SET_PROXY") {

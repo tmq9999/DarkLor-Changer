@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -15,7 +16,19 @@ struct WipeSpec {
     bool wipe_sdcard_all = false;
 };
 
+struct WipeExecResult {
+    size_t planned_actions = 0;
+    size_t executed_actions = 0;
+    size_t wiped_paths = 0;
+    size_t failed_actions = 0;
+};
+
 bool IsForbiddenTarget(std::string_view target);
+bool IsValidPackageName(std::string_view package);
+bool RemoveTreeContentsOnly(const std::string& dir_path);
 std::vector<std::string> BuildWipePlan(const WipeSpec& spec, const std::vector<std::string>& installed_3p);
+WipeExecResult ExecuteWipePlan(const WipeSpec& spec,
+                               const std::vector<std::string>& installed_3p,
+                               std::string_view root_prefix = {});
 
 }  // namespace darklor

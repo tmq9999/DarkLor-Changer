@@ -95,7 +95,8 @@ std::string LoadSecret(const std::string& path) {
 void DebugLog(const char* msg) {
     const int fd = ::open("/dev/kmsg", O_WRONLY | O_CLOEXEC);
     if (fd >= 0) {
-        (void)::write(fd, "<6>darklord: ", 15);
+        static constexpr char kPrefix[] = "<6>darklord: ";
+        (void)::write(fd, kPrefix, sizeof(kPrefix) - 1);
         (void)::write(fd, msg, std::strlen(msg));
         (void)::write(fd, "\n", 1);
         ::close(fd);

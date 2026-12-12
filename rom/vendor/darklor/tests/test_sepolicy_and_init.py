@@ -21,4 +21,48 @@ def test_failclosed_proxy_guard_runs_in_post_fs_data_before_zygote():
     rc = (BASE / "init/init.darklor.rc").read_text(encoding="utf-8")
     assert "on post-fs-data" in rc and "darklor_failclosed" in rc
     assert "service darklord /system/bin/darklord" in rc
-    assert "socket darklord stream 0660 root shell" in rc
+    assert "socket darklord stream+listen 0660 root shell u:object_r:darklord_socket:s0" in rc
+
+
+def _is_valid_darklord_socket_line(line: str) -> bool:
+    return bool(
+        re.fullmatch(
+            r"\s*socket\s+darklord\s+stream\+listen\s+0660\s+root\s+shell\s+u:object_r:darklord_socket:s0\s*",
+            line,
+        )
+    )
+
+
+def test_init_socket_contract_matches_stream_listen():
+    rc = (BASE / "init/init.darklor.rc").read_text(encoding="utf-8")
+    socket_lines = [line for line in rc.splitlines() if "socket darklord" in line]
+    assert len(socket_lines) == 1
+    assert _is_valid_darklord_socket_line(socket_lines[0])
+    assert "0666" not in rc
+
+    # Reject insecure or unlabeled mutations of the socket directive.
+    assert not _is_valid_darklord_socket_line("    socket darklord stream 0660 root shell")
+    assert not _is_valid_darklord_socket_line("    socket darklord stream+listen 0666 root shell u:object_r:darklord_socket:s0")
+    assert not _is_valid_darklord_socket_line("    socket darklord stream+listen 0660 root shell")
+
+
+def test_darklord_te_grants_safe_wipe_pm_and_timezone_without_neverallow_violations():
+    te = (BASE / "sepolicy/private/darklord.te").read_text(encoding="utf-8")
+    for required in (
+        "binder_use(darklord)",
+        "binder_call(darklord, system_server)",
+        "package_service:service_manager find",
+        "shell_exec:file",
+        "toolbox_exec:file",
+        "system_file:file",
+        "media_rw_data_file",
+        "exported_system_prop",
+        "system_prop",
+        "powerctl_prop",
+    ):
+        assert required in te, f"missing required darklord.te rule: {required}"
+
+    # Android 13 system/sepolicy neverallow forbids these for non-init/system_server domains.
+    assert "dropbox_data_file" not in te
+    assert "keystore_data_file" not in te
+    assert not re.search(r"system_data_file:file\b", te)
