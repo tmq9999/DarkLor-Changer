@@ -171,6 +171,33 @@ GET /setpif?serial=…&json=…  GET /setbattery?serial=…
 
 ## Status
 
+### Implementation state (2026-12-12)
+
+**Proven working on SM-G965N hardware:**
+- ROM LineageOS 20 + kernel 4.9.118 builds green end-to-end (`mka bacon` ~11 min on 32-core VPS), production-signed with private release-keys
+- Flash flow via Odin3 on Windows (sparse tar per-partition, ~2 GB total)
+- Device boots to LineageOS 20 cleanly after factory reset
+- `darklord` daemon: persistent root control service, HMAC-SHA256 challenge/response over `/dev/socket/darklord`, verified end-to-end over adb forward
+- RPC commands live: STATUS, SET_PROFILE, APPLY_AND_REBOOT, BACKUP/RESTORE stream scaffold, SET_PROXY/CLEAR_PROXY, SET_PIF, SET_KEYBOX, SET_BATTERY, RUN_SELF_AUDIT, EARLY_INIT (diagnostic)
+- Host .NET 10 controller: full API surface drives the daemon wire for real (44/44 tests green), coherent profile generation with brand-TAC IMEI/MCCMNC-IMSI/ICCID, geo-enriched location, MiChanger-compatible localhost API on 8899
+- Profile write to `/cache/darklor/profile.{json,kv}` confirmed on-device
+- Device auto-reboots after `/change` (sys.powerctl)
+
+**Open/incomplete (honest list):**
+- **Identity spoofing does not apply yet** — early-init kernel state push reports failure (`pushed: false`); init property overlay timing unproven; `/proc/cmdline`, `/proc/cpuinfo`, boot_id, wlan MAC, build props all stay stock after change
+- **Wipe/crypto flow conflict**: recovery `--wipe_data` formats `/cache` (loses profile.kv); in-place wipe loses FBE master key context → recovery "Can't load Android system" loop. Fix implemented (preserve `/data/misc`) but not yet validated
+- **No GMS/GApps** — bare LineageOS has no Google Play Services, so Play Integrity/attestation can't function. BiTGApps package ready at `host/Assets/flash/gapps_s9.zip` for recovery sideload, untested
+- Per-layer spoofing verification (EGL/Vulkan/Widevine/telephony/location runtime hooks) not yet exercised on-device
+- Host UI tabs wired but not yet used against live device beyond CLI tests
+
+**Next concrete steps (ordered):**
+1. Break `EARLY_INIT` diagnostic into per-stage reporting (kv-parse vs ctl-open vs ioctl) and fix the actual failing stage
+2. Validate in-place wipe preserving crypto context boots cleanly with identity applied
+3. Sideload BiTGApps, verify GMS boots, then wire keybox/PIF
+4. Run DarkLorAudit on-device and reconcile against AuditComparator expectations
+
+## Status
+
 MVP: ROM layers 1–4 + daemon + audit app + full host are implemented and unit/integration-tested. On-device validation (flash → change → audit) is the current milestone. See [CHANGELOG.md](CHANGELOG.md) for version history.
 
 ## License

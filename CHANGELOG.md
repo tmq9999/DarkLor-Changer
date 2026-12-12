@@ -18,8 +18,24 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/); versions
 - Daemon triggers reboot via sys.powerctl (powerctl_prop sepolicy)
 - Profile identity does NOT yet apply: init property overlay timing fixed via first_stage_mount for /cache; daemon `--early-init` kernel-state push implemented; wipe FBE-corruption fixed by gating keystore master-key deletion to deep wipe only
 
-### In progress
-- Final reflash with release-keys signing (kills test-keys "internal problem" dialog) + all daemon/sepolicy/fstab fixes, then verify identity spoofing applies on boot.
+### On-device validation state (2026-12-12, end of session)
+
+**Working on hardware (verified on SM-G965N):**
+- Full ROM build green, release-keys signed (dev-keys tag, clean `darklor.20261211.1` incremental — no more test-keys "internal problem" dialog)
+- Odin flash flow proven end-to-end (boot/recovery/system/vendor sparse tars)
+- `darklord` daemon runs persistent, HMAC-authenticated RPC verified live: AUTH_CHALLENGE/VERIFY/STATUS/SET_PROFILE/APPLY_AND_REBOOT
+- `/change` end-to-end accepted: coherent profile generated host-side, written to `/cache/darklor/profile.{json,kv}` (`profile_loaded: true`), daemon wipe plan executes, device auto-reboots
+- Kernel driver `/dev/darklor_ctl` present (`CONFIG_DARKLOR_STEALTH=y`); daemon `--early-init` kernel-state push implemented
+- `sys.powerctl` reboot works (powerctl_prop sepolicy); `EARLY_INIT` diagnostic RPC command exists
+
+**NOT working / open issues (root causes identified):**
+1. **Identity does not apply after change**: early-init kernel push reports `pushed: false`; init property overlay timing unproven. `/proc/cmdline`, cpuinfo, boot_id, wlan MAC stay stock.
+2. **Profile does not survive format**: recovery `--wipe_data` formats `/cache` too, deleting `/cache/darklor/profile.kv`. In-place wipe alternative loses FBE master key (`/data/misc`) → "Can't load Android system" recovery loop. Correct flow (preserving `/data/misc` crypto context) implemented but NOT yet validated on-device.
+3. **No GApps/GMS**: LineageOS base is bare; Play Integrity/PIF chain cannot function without GMS. BiTGApps zip extracted from MiChanger bundle at `host/Assets/flash/gapps_s9.zip` — needs recovery sideload (independent, untested).
+4. Props overlay (`DarklorOverlayProfileProperties`) correctness unverified even with first_stage_mount cache.
+5. `pushed: false` root cause unverified — needs the EARLY_INIT diagnostic broken into per-stage reporting.
+
+**Build/test state**: host suite 44/44 green incl. live on-device tests; ROM boots clean; recovery format-data required after flashes due to crypto mismatch cycles.
 
 ---
 
