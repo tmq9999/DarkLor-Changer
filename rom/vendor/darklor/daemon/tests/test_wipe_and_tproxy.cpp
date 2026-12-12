@@ -180,6 +180,7 @@ void TestRpcApplyAndRebootNeverWipesFbeOrSystemRoots() {
               apply_pos < sync_pos && sync_pos < usleep_pos && usleep_pos < reboot_pos,
           "APPLY_AND_REBOOT calls ::sync() and ::usleep(250000) before TriggerReboot()");
     Check(src.find(".pending_sys_wipe") != std::string::npos, "writes .pending_sys_wipe marker");
+    Check(src.find(".pending_keystore_wipe") != std::string::npos, "writes .pending_keystore_wipe marker");
     Check(src.find("timezone_applied") != std::string::npos && src.find("locale_applied") != std::string::npos,
           "surfaces timezone_applied and locale_applied");
     Check(src.find("failed_actions") != std::string::npos && src.find("pending_boot_wipe") != std::string::npos,
@@ -195,6 +196,8 @@ void TestRpcApplyAndRebootNeverWipesFbeOrSystemRoots() {
     Check(main_src.find("FD_CLOEXEC") != std::string::npos, "main.cpp sets FD_CLOEXEC on inherited socket");
     Check(wipe_src.find("::execv(exe_path, argv)") != std::string::npos, "wipe_engine uses execv without PATH lookup");
     Check(wipe_src.find("SIGKILL") != std::string::npos, "wipe_engine kills timed-out pm child");
+    Check(wipe_src.find("const bool run_sys_dir_wipes = !root_prefix.empty();") != std::string::npos,
+          "wipe_engine gates Android runtime /data/system & keystore unlinks cleanly to init/keystore2");
 }
 
 void TestExecuteWipePlanPreservesFbeMountRootsAndCleansTelemetry() {
@@ -418,7 +421,23 @@ void TestApplyAndRebootPreWriteValidationPreservesExistingProfileAndWritesPendin
     Check(!rp3.ok && rp3.error_code == "ERR_BAD_PAYLOAD", "unknown wipe mode rejected");
     Check(ReadTextFile(cache_dir + "/profile.kv") == orig_kv, "rejected wipe mode preserves profile.kv");
 
-    // 4. Valid APPLY_AND_REBOOT atomically writes profile.kv, profile.json, proxy.conf, and .pending_sys_wipe.
+    // 4. Valid standard APPLY_AND_REBOOT writes profile/proxy/.pending_sys_wipe and clears stale keystore marker.
+    Check(darklor::AtomicWriteFile(cache_dir + "/.pending_keystore_wipe", "1\n", 0640),
+          "seed stale .pending_keystore_wipe");
+    darklor::RpcRequest std_req = bad_port;
+    std_req.id = "p4s";
+    std_req.payload["port"] = "1080";
+    std_req.payload["mode"] = "standard";
+    const auto rps = session.Dispatch(std_req);
+    Check(rps.ok, "valid standard APPLY_AND_REBOOT succeeds");
+    Check(ReadTextFile(cache_dir + "/.pending_sys_wipe") == "standard\n",
+          "standard APPLY_AND_REBOOT writes .pending_sys_wipe");
+    Check(!PathExists(cache_dir + "/.pending_keystore_wipe"),
+          "standard APPLY_AND_REBOOT removes stale .pending_keystore_wipe");
+    Check(rps.data.count("pending_keystore_wipe") == 1 && rps.data.at("pending_keystore_wipe") == "false",
+          "standard response reports pending_keystore_wipe=false");
+
+    // 5. Valid deep APPLY_AND_REBOOT atomically writes profile.kv, profile.json, proxy.conf, and both markers.
     darklor::RpcRequest ok_req = bad_port;
     ok_req.id = "p4";
     ok_req.payload["port"] = "1080";
@@ -431,8 +450,12 @@ void TestApplyAndRebootPreWriteValidationPreservesExistingProfileAndWritesPendin
           "valid APPLY_AND_REBOOT writes proxy.conf");
     Check(ReadTextFile(cache_dir + "/.pending_sys_wipe") == "deep\n",
           "valid APPLY_AND_REBOOT writes .pending_sys_wipe mode marker");
+    Check(ReadTextFile(cache_dir + "/.pending_keystore_wipe") == "1\n",
+          "deep APPLY_AND_REBOOT writes .pending_keystore_wipe marker");
     Check(rp4.data.count("pending_boot_wipe") == 1 && rp4.data.at("pending_boot_wipe") == "true",
           "response reports pending_boot_wipe=true");
+    Check(rp4.data.count("pending_keystore_wipe") == 1 && rp4.data.at("pending_keystore_wipe") == "true",
+          "deep response reports pending_keystore_wipe=true");
     Check(rp4.data.count("failed_actions") == 1, "response surfaces failed_actions");
 
     darklor::RemoveTreeContentsOnly(cache_dir);

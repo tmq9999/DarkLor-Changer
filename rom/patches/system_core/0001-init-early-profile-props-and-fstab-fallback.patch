@@ -369,80 +369,149 @@ diff --git a/init/builtins.cpp b/init/builtins.cpp
 index 01db4f5da..111111111 100644
 --- a/init/builtins.cpp
 +++ b/init/builtins.cpp
-@@ -840,6 +840,105 @@ static Result<void> do_rmdir(const BuiltinArguments& args) {
+@@ -840,6 +840,171 @@ static Result<void> do_rmdir(const BuiltinArguments& args) {
      return {};
  }
  
-+static void DarklorRemoveEntryRecursive(const std::string& path) {
++static size_t DarklorRemoveEntryRecursive(const std::string& path) {
 +    struct stat st {};
 +    if (lstat(path.c_str(), &st) != 0) {
-+        return;
++        if (errno != ENOENT) {
++            PLOG(WARNING) << "darklor_pending_wipe: lstat(" << path << ") failed";
++            return 1;
++        }
++        return 0;
 +    }
 +    if (!S_ISDIR(st.st_mode)) {
-+        unlink(path.c_str());
-+        return;
++        if (unlink(path.c_str()) != 0 && errno != ENOENT) {
++            PLOG(WARNING) << "darklor_pending_wipe: unlink(" << path << ") failed";
++            return 1;
++        }
++        return 0;
 +    }
++    size_t errors = 0;
 +    std::unique_ptr<DIR, decltype(&closedir)> dir(opendir(path.c_str()), &closedir);
-+    if (dir) {
-+        while (struct dirent* ent = readdir(dir.get())) {
-+            const std::string_view name(ent->d_name);
-+            if (name == "." || name == "..") continue;
-+            DarklorRemoveEntryRecursive(path + "/" + std::string(name));
-+        }
-+    }
-+    rmdir(path.c_str());
-+}
-+
-+static void DarklorRemoveTreeContentsOnly(const std::string& dir_path) {
-+    struct stat st {};
-+    if (lstat(dir_path.c_str(), &st) != 0 || !S_ISDIR(st.st_mode)) {
-+        return;
-+    }
-+    std::unique_ptr<DIR, decltype(&closedir)> dir(opendir(dir_path.c_str()), &closedir);
 +    if (!dir) {
-+        return;
++        if (errno != ENOENT) {
++            PLOG(WARNING) << "darklor_pending_wipe: opendir(" << path << ") failed";
++            return 1;
++        }
++        return 0;
 +    }
 +    while (struct dirent* ent = readdir(dir.get())) {
 +        const std::string_view name(ent->d_name);
 +        if (name == "." || name == "..") continue;
-+        DarklorRemoveEntryRecursive(dir_path + "/" + std::string(name));
++        errors += DarklorRemoveEntryRecursive(path + "/" + std::string(name));
 +    }
++    dir.reset();
++    if (rmdir(path.c_str()) != 0 && errno != ENOENT) {
++        PLOG(WARNING) << "darklor_pending_wipe: rmdir(" << path << ") failed";
++        ++errors;
++    }
++    return errors;
 +}
 +
-+static void DarklorRemoveMatchingFiles(const std::string& dir_path,
-+                                       const std::function<bool(std::string_view)>& pred) {
++static size_t DarklorRemoveTreeContentsOnly(const std::string& dir_path) {
 +    struct stat st {};
-+    if (lstat(dir_path.c_str(), &st) != 0 || !S_ISDIR(st.st_mode)) {
-+        return;
++    if (lstat(dir_path.c_str(), &st) != 0) {
++        if (errno != ENOENT && errno != ENOTDIR) {
++            PLOG(WARNING) << "darklor_pending_wipe: lstat(" << dir_path << ") failed";
++            return 1;
++        }
++        return 0;
++    }
++    if (!S_ISDIR(st.st_mode)) {
++        return 0;
 +    }
 +    std::unique_ptr<DIR, decltype(&closedir)> dir(opendir(dir_path.c_str()), &closedir);
 +    if (!dir) {
-+        return;
++        if (errno != ENOENT) {
++            PLOG(WARNING) << "darklor_pending_wipe: opendir(" << dir_path << ") failed";
++            return 1;
++        }
++        return 0;
 +    }
++    size_t errors = 0;
 +    while (struct dirent* ent = readdir(dir.get())) {
 +        const std::string_view name(ent->d_name);
 +        if (name == "." || name == "..") continue;
-+        if (pred(name)) {
-+            DarklorRemoveEntryRecursive(dir_path + "/" + std::string(name));
++        errors += DarklorRemoveEntryRecursive(dir_path + "/" + std::string(name));
++    }
++    return errors;
++}
++
++static size_t DarklorRemoveMatchingFiles(const std::string& dir_path,
++                                         std::string_view prefix,
++                                         std::string_view contains) {
++    struct stat st {};
++    if (lstat(dir_path.c_str(), &st) != 0) {
++        if (errno != ENOENT && errno != ENOTDIR) {
++            PLOG(WARNING) << "darklor_pending_wipe: lstat(" << dir_path << ") failed";
++            return 1;
 +        }
++        return 0;
++    }
++    if (!S_ISDIR(st.st_mode)) {
++        return 0;
++    }
++    std::unique_ptr<DIR, decltype(&closedir)> dir(opendir(dir_path.c_str()), &closedir);
++    if (!dir) {
++        if (errno != ENOENT) {
++            PLOG(WARNING) << "darklor_pending_wipe: opendir(" << dir_path << ") failed";
++            return 1;
++        }
++        return 0;
++    }
++    size_t errors = 0;
++    while (struct dirent* ent = readdir(dir.get())) {
++        const std::string_view name(ent->d_name);
++        if (name == "." || name == "..") continue;
++        if (name.rfind(prefix, 0) == 0 &&
++            (contains.empty() || name.find(contains) != std::string_view::npos)) {
++            errors += DarklorRemoveEntryRecursive(dir_path + "/" + std::string(name));
++        }
++    }
++    return errors;
++}
++
++static void DarklorUnlinkMarker(const char* marker_path, size_t* errors) {
++    if (unlink(marker_path) < 0 && errno != ENOENT) {
++        PLOG(WARNING) << "darklor_pending_wipe: unlink(" << marker_path << ") failed";
++        ++(*errors);
 +    }
 +}
 +
 +static Result<void> do_darklor_pending_wipe(const BuiltinArguments& /*args*/) {
-+    static constexpr const char* kMarker = "/cache/darklor/.pending_sys_wipe";
++    static constexpr const char* kSysMarker = "/cache/darklor/.pending_sys_wipe";
++    static constexpr const char* kKeystoreMarker = "/cache/darklor/.pending_keystore_wipe";
 +    struct stat st {};
-+    if (lstat(kMarker, &st) != 0) {
++    if (lstat(kSysMarker, &st) != 0) {
++        if (errno != ENOENT) {
++            PLOG(WARNING) << "darklor_pending_wipe: lstat(" << kSysMarker << ") failed";
++        }
++        size_t cleanup_errors = 0;
++        DarklorUnlinkMarker(kKeystoreMarker, &cleanup_errors);
++        return {};
++    }
++    size_t errors = 0;
++    if (!S_ISREG(st.st_mode)) {
++        LOG(WARNING) << "darklor_pending_wipe: ignoring non-regular marker " << kSysMarker;
++        DarklorUnlinkMarker(kSysMarker, &errors);
++        DarklorUnlinkMarker(kKeystoreMarker, &errors);
 +        return {};
 +    }
 +    std::string raw_mode;
-+    if (!android::base::ReadFileToString(kMarker, &raw_mode)) {
-+        unlink(kMarker);
++    if (!android::base::ReadFileToString(kSysMarker, &raw_mode)) {
++        PLOG(WARNING) << "darklor_pending_wipe: failed reading " << kSysMarker;
++        DarklorUnlinkMarker(kSysMarker, &errors);
++        DarklorUnlinkMarker(kKeystoreMarker, &errors);
 +        return {};
 +    }
 +    const std::string mode = android::base::Trim(raw_mode);
 +    if (mode != "lite" && mode != "standard" && mode != "deep" && mode != "factory_reset") {
 +        LOG(WARNING) << "darklor_pending_wipe: ignoring invalid mode '" << mode << "'";
-+        unlink(kMarker);
++        DarklorUnlinkMarker(kSysMarker, &errors);
++        DarklorUnlinkMarker(kKeystoreMarker, &errors);
 +        return {};
 +    }
 +    for (const char* dir_path : {
@@ -452,30 +521,27 @@ index 01db4f5da..111111111 100644
 +             "/data/system/usagestats",
 +             "/data/system/sync",
 +         }) {
-+        DarklorRemoveTreeContentsOnly(dir_path);
++        errors += DarklorRemoveTreeContentsOnly(dir_path);
 +    }
-+    DarklorRemoveMatchingFiles("/data/system", [](std::string_view name) {
-+        return name.rfind("batterystats", 0) == 0;
-+    });
-+    DarklorRemoveMatchingFiles("/data/system/users/0", [](std::string_view name) {
-+        return name.rfind("accounts_", 0) == 0 && name.find(".db") != std::string_view::npos;
-+    });
-+    if (mode == "deep" || mode == "factory_reset") {
-+        DarklorRemoveMatchingFiles("/data/misc/keystore", [](std::string_view name) {
-+            return name.rfind("persistent.sqlite", 0) == 0;
-+        });
++    errors += DarklorRemoveMatchingFiles("/data/system", "batterystats", {});
++    errors += DarklorRemoveMatchingFiles("/data/system/users/0", "accounts_", ".db");
++    errors += DarklorRemoveMatchingFiles("/data/system_de/0", "accounts_de.db", {});
++    errors += DarklorRemoveMatchingFiles("/data/system_ce/0", "accounts_ce.db", {});
++    DarklorUnlinkMarker(kSysMarker, &errors);
++    DarklorUnlinkMarker(kKeystoreMarker, &errors);
++    if (errors > 0) {
++        LOG(WARNING) << "darklor_pending_wipe: completed mode=" << mode << " with errors=" << errors;
++    } else {
++        LOG(INFO) << "darklor_pending_wipe: completed safe boot wipe for mode=" << mode
++                  << " errors=0";
 +    }
-+    if (unlink(kMarker) < 0 && errno != ENOENT) {
-+        return ErrnoError() << "unlink(" << kMarker << ") failed";
-+    }
-+    LOG(INFO) << "darklor_pending_wipe: completed safe boot wipe for mode=" << mode;
 +    return {};
 +}
 +
  static Result<void> do_sysclktz(const BuiltinArguments& args) {
      struct timezone tz = {};
      if (!android::base::ParseInt(args[1], &tz.tz_minuteswest)) {
-@@ -1389,6 +1488,7 @@ const BuiltinFunctionMap& GetBuiltinFunctionMap() {
+@@ -1389,6 +1554,7 @@ const BuiltinFunctionMap& GetBuiltinFunctionMap() {
          {"copy",                    {2,     2,    {true,   do_copy}}},
          {"copy_per_line",           {2,     2,    {true,   do_copy_per_line}}},
          {"domainname",              {1,     1,    {true,   do_domainname}}},

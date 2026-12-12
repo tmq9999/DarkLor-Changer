@@ -190,6 +190,10 @@ def test_system_core_patch_defines_darklor_pending_wipe_builtin():
     assert "do_darklor_pending_wipe" in added
     assert '"darklor_pending_wipe"' in added
     assert "/cache/darklor/.pending_sys_wipe" in added
+    assert "/cache/darklor/.pending_keystore_wipe" in added
+    assert "S_ISREG" in added
+    assert "PLOG(WARNING)" in added
+    assert "errors=" in added
     for safe_target in (
         "/data/system/dropbox",
         "/data/system/procstats",
@@ -198,10 +202,15 @@ def test_system_core_patch_defines_darklor_pending_wipe_builtin():
         "/data/system/sync",
         "batterystats",
         "accounts_",
-        "/data/misc/keystore",
-        "persistent.sqlite",
+        "/data/system_de/0",
+        "accounts_de.db",
+        "/data/system_ce/0",
+        "accounts_ce.db",
     ):
         assert safe_target in added
+    # Keystore2 files belong exclusively to keystore domain (keystore2_main.rs), never init.
+    assert "/data/misc/keystore" not in added
+    assert "persistent.sqlite" not in added
     # Must never touch protected user/vendor/system roots.
     for forbidden in (
         '"/data/user/0"',

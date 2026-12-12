@@ -488,47 +488,57 @@ WipeExecResult ExecuteWipePlan(const WipeSpec& spec,
     }
 
     // 2. Native POSIX content-only removal of safe telemetry directories (preserving root dirs).
-    for (const char* rel_dir : {
-             "/data/system/dropbox",
-             "/data/system/procstats",
-             "/data/system/netstats",
-             "/data/system/usagestats",
-             "/data/system/sync",
-         }) {
-        if (IsForbiddenTarget(rel_dir)) continue;
-        size_t removed = 0;
-        const bool ok = RemoveTreeContentsOnlyCount(JoinWithRoot(root_prefix, rel_dir), &removed);
-        RecordOp(ok, removed, &res);
-    }
+    // On Android Enforcing builds, init (post-fs-data) and keystore2 handle /data/system/* and
+    // /data/misc/keystore/* in their authorized domains; skip here when root_prefix is empty
+    // to avoid SELinux AVC denials and spurious failed_actions while keeping sandbox tests active.
+#ifdef __ANDROID__
+    const bool run_sys_dir_wipes = !root_prefix.empty();
+#else
+    const bool run_sys_dir_wipes = true;
+#endif
+    if (run_sys_dir_wipes) {
+        for (const char* rel_dir : {
+                 "/data/system/dropbox",
+                 "/data/system/procstats",
+                 "/data/system/netstats",
+                 "/data/system/usagestats",
+                 "/data/system/sync",
+             }) {
+            if (IsForbiddenTarget(rel_dir)) continue;
+            size_t removed = 0;
+            const bool ok = RemoveTreeContentsOnlyCount(JoinWithRoot(root_prefix, rel_dir), &removed);
+            RecordOp(ok, removed, &res);
+        }
 
-    {
-        size_t removed = 0;
-        const bool ok = RemoveMatchingEntries(
-            JoinWithRoot(root_prefix, "/data/system"),
-            [](std::string_view name) { return name.starts_with("batterystats"); },
-            &removed);
-        RecordOp(ok, removed, &res);
-    }
+        {
+            size_t removed = 0;
+            const bool ok = RemoveMatchingEntries(
+                JoinWithRoot(root_prefix, "/data/system"),
+                [](std::string_view name) { return name.starts_with("batterystats"); },
+                &removed);
+            RecordOp(ok, removed, &res);
+        }
 
-    {
-        size_t removed = 0;
-        const bool ok = RemoveMatchingEntries(
-            JoinWithRoot(root_prefix, "/data/system/users/0"),
-            [](std::string_view name) {
-                return name.starts_with("accounts_") && name.find(".db") != std::string_view::npos;
-            },
-            &removed);
-        RecordOp(ok, removed, &res);
-    }
+        {
+            size_t removed = 0;
+            const bool ok = RemoveMatchingEntries(
+                JoinWithRoot(root_prefix, "/data/system/users/0"),
+                [](std::string_view name) {
+                    return name.starts_with("accounts_") && name.find(".db") != std::string_view::npos;
+                },
+                &removed);
+            RecordOp(ok, removed, &res);
+        }
 
-    // Keystore2 DB removal is strictly gated to explicit deep / factory_reset only.
-    if (spec.mode == "deep" || spec.mode == "factory_reset") {
-        size_t removed = 0;
-        const bool ok = RemoveMatchingEntries(
-            JoinWithRoot(root_prefix, "/data/misc/keystore"),
-            [](std::string_view name) { return name.starts_with("persistent.sqlite"); },
-            &removed);
-        RecordOp(ok, removed, &res);
+        // Keystore2 DB removal is strictly gated to explicit deep / factory_reset only.
+        if (spec.mode == "deep" || spec.mode == "factory_reset") {
+            size_t removed = 0;
+            const bool ok = RemoveMatchingEntries(
+                JoinWithRoot(root_prefix, "/data/misc/keystore"),
+                [](std::string_view name) { return name.starts_with("persistent.sqlite"); },
+                &removed);
+            RecordOp(ok, removed, &res);
+        }
     }
 
     // 3. Safe /sdcard (and /data/media/0 on-device backing dir) tracker dotfile / full media cleanup.

@@ -589,6 +589,17 @@ RpcResponse RpcSession::Dispatch(const RpcRequest& request) {
             }
             response.data["pending_boot_wipe"] = "true";
 
+            const bool pending_keystore_wipe = (spec.mode == "deep" || spec.mode == "factory_reset");
+            const std::string ks_marker = CachePath(".pending_keystore_wipe");
+            if (pending_keystore_wipe) {
+                if (!AtomicWriteFile(ks_marker, "1\n", 0640)) {
+                    return Error(request, "ERR_IO");
+                }
+            } else if (::unlink(ks_marker.c_str()) != 0 && errno != ENOENT) {
+                return Error(request, "ERR_IO");
+            }
+            response.data["pending_keystore_wipe"] = pending_keystore_wipe ? "true" : "false";
+
             // 3. Execute FBE-preserving selective wipe (pm clear/uninstall + safe telemetry/dotfile cleanup).
             const std::string_view root_prefix =
                 (cache_dir_ == "/cache/darklor") ? std::string_view{} : std::string_view(cache_dir_);

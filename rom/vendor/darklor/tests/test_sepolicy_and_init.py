@@ -75,3 +75,9 @@ def test_init_te_allows_unlinking_pending_wipe_marker():
     init_te = (BASE / "sepolicy/private/init.te").read_text(encoding="utf-8")
     assert "darklor_data_file:file" in init_te and "unlink" in init_te
     assert "darklor_data_file:dir" in init_te and "rw_dir_perms" in init_te
+
+
+def test_privileged_readers_allows_keystore_cache_dir_search():
+    pr_te = (BASE / "sepolicy/private/privileged_readers.te").read_text(encoding="utf-8")
+    assert "allow keystore cache_file:dir search;" in pr_te
+    assert "allow keystore darklor_data_file:file r_file_perms;" in pr_te
