@@ -506,10 +506,14 @@ RpcResponse RpcSession::Dispatch(const RpcRequest& request) {
             // and dropped us into "Can't load Android system" recovery.
             // /data/misc (vold/FBE metadata) and /data/misc/keystore (master key)
             // are deliberately preserved so the partition still mounts cleanly.
+            // Wipe identity-bearing state WITHOUT touching /data/system —
+            // deleting it kills the framework's own service state and drops the
+            // phone into "Can't load Android system" rescue party. Crypto context
+            // (vold/keystore in /data/misc) is preserved too.
             static const char* const kDataWipePrefixes[] = {
-                "/data/data/", "/data/system/", "/data/user/",
+                "/data/data/", "/data/user/",
                 "/data/user_de/", "/data/app/", "/data/dalvik-cache/",
-                "/data/local/", "/data/property/", "/data/tombstones/",
+                "/data/property/", "/data/tombstones/",
                 "/data/vendor/", "/data/backup/", "/data/ss/",
                 "/data/anr/", "/data/ota/", "/data/ota_package/",
                 "/data/drm/", "/data/mediadrm/", "/data/nfc/",
