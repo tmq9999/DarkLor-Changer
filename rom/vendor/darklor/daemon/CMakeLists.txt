@@ -15,6 +15,7 @@ add_library(darklor_core STATIC
     src/rpc_protocol.cpp
     src/sha256.cpp
     src/tproxy_manager.cpp
+    src/usb_net_ctl.cpp
     src/widevine_id.cpp
     src/wipe_engine.cpp
 )
@@ -37,7 +38,9 @@ target_compile_definitions(test_wipe_and_tproxy PRIVATE DARKLOR_DAEMON_SRC_DIR="
 add_darklor_test(test_widevine_hmac tests/test_widevine_hmac.cpp)
 add_darklor_test(test_daemon_ops tests/test_daemon_ops.cpp)
 target_compile_definitions(test_daemon_ops PRIVATE DARKLOR_DAEMON_SRC_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+add_darklor_test(test_usb_net tests/test_usb_net.cpp)
 
+find_package(Threads REQUIRED)
 add_executable(darklord src/main.cpp)
-target_link_libraries(darklord PRIVATE darklor_core)
+target_link_libraries(darklord PRIVATE darklor_core Threads::Threads)
 target_compile_options(darklord PRIVATE -Wall -Wextra -Werror)

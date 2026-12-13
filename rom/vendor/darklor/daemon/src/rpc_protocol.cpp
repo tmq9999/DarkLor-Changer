@@ -6,6 +6,7 @@
 #include "darklor/profile_kv.h"
 #include "darklor/sha256.h"
 #include "darklor/tproxy_manager.h"
+#include "darklor/usb_net_ctl.h"
 #include "darklor/wipe_engine.h"
 
 #ifdef __ANDROID__
@@ -579,11 +580,99 @@ bool ExtractAuditReportJson(std::string_view stdout_text, std::string* report_ou
     return true;
 }
 
-[[maybe_unused]] bool TriggerReboot() {
+[[maybe_unused]] bool TriggerRebootTarget(const std::string& target) {
 #ifdef __ANDROID__
-    return android::base::SetProperty("sys.powerctl", "reboot");
+    if (target.empty()) {
+        return android::base::SetProperty("sys.powerctl", "reboot");
+    }
+    if (target == "recovery" || target == "bootloader" || target == "download") {
+        return android::base::SetProperty("sys.powerctl", "reboot," + target);
+    }
+    return false;
 #else
+    return target.empty() || target == "recovery" || target == "bootloader" || target == "download";
+#endif
+}
+
+[[maybe_unused]] bool TriggerReboot() {
+    return TriggerRebootTarget({});
+}
+
+bool IsSafeFilename(std::string_view name) {
+    if (name.empty() || name.size() > 180 || name == "." || name == "..") return false;
+    if (name.find("..") != std::string_view::npos) return false;
+    for (const unsigned char c : name) {
+        if (c <= 0x1f || c >= 0x7f || c == '/' || c == '\\' || c == ':' || c == '\0') {
+            return false;
+        }
+    }
     return true;
+}
+
+bool IsSafeHttpUrl(std::string_view url) {
+    if (url.size() < 8 || url.size() > 2048) return false;
+    if (!url.starts_with("http://") && !url.starts_with("https://")) return false;
+    for (const unsigned char c : url) {
+        if (c <= 0x20 || c >= 0x7f || c == '"' || c == '\'' || c == '`' || c == '\\') {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool IsSafeBase64(std::string_view sv) {
+    if (sv.empty() || sv.size() > 16384) return false;
+    for (const unsigned char c : sv) {
+        const bool ok = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+                        (c >= '0' && c <= '9') || c == '+' || c == '/' || c == '=' ||
+                        c == '-' || c == '_';
+        if (!ok) return false;
+    }
+    return true;
+}
+
+bool IsSafeAsciiInput(std::string_view sv) {
+    if (sv.empty() || sv.size() > 4096) return false;
+    for (const unsigned char c : sv) {
+        if (c < 0x20 || c >= 0x7f) return false;
+    }
+    return true;
+}
+
+bool ApplyUsbModeDefault(const std::string& mode, const ProcessRunner& runner,
+                         const std::string& settings_bin, int timeout_ms) {
+#ifdef __ANDROID__
+    const bool enable_adb = (mode == "rndis_adb" || mode == "ncm_adb" || mode == "adb");
+    std::string usb_cfg = mode;
+    if (mode == "rndis_adb") usb_cfg = "rndis,adb";
+    else if (mode == "ncm_adb") usb_cfg = "ncm,adb";
+
+    if (!enable_adb) {
+        (void)runner.run({settings_bin, "put", "global", "adb_enabled", "0"}, timeout_ms, false);
+        (void)runner.run({settings_bin, "put", "global", "development_settings_enabled", "0"}, timeout_ms, false);
+        (void)android::base::SetProperty("ctl.stop", "adbd");
+    } else {
+        (void)runner.run({settings_bin, "put", "global", "development_settings_enabled", "1"}, timeout_ms, false);
+        (void)runner.run({settings_bin, "put", "global", "adb_enabled", "1"}, timeout_ms, false);
+    }
+    const bool p1 = android::base::SetProperty("persist.sys.usb.config", usb_cfg);
+    (void)android::base::SetProperty("sys.darklor.usb_mode", mode);
+    const bool p2 = android::base::SetProperty("sys.usb.config", usb_cfg);
+    if (enable_adb) {
+        (void)android::base::SetProperty("ctl.start", "adbd");
+    }
+    return p1 || p2;
+#else
+    (void)mode; (void)runner; (void)settings_bin; (void)timeout_ms;
+    return true;
+#endif
+}
+
+bool TriggerScrcpyServiceDefault(const std::string& action) {
+#ifdef __ANDROID__
+    return android::base::SetProperty("sys.darklor.scrcpy", action);
+#else
+    return action == "start" || action == "stop";
 #endif
 }
 
@@ -601,6 +690,10 @@ bool IsKnownCommand(std::string_view cmd) {
         "HOT_UPDATE_LOCATION", "SET_PROXY", "CLEAR_PROXY", "SET_KEYBOX", "CLEAR_KEYBOX",
         "SET_PIF", "SET_BATTERY", "BACKUP_STREAM", "RESTORE_STREAM", "RUN_SELF_AUDIT",
         "EARLY_INIT",
+        "LIST_PACKAGES", "INSTALL_APK", "UNINSTALL_PACKAGE", "WIPE_PACKAGE",
+        "PUSH_FILE", "INPUT_TEXT", "OPEN_URL", "REBOOT", "SET_ADB_MODE",
+        "SET_HIDE_DEV_OPTIONS", "START_SCREEN_STREAM", "STOP_SCREEN_STREAM",
+        "ATTACH_SCREEN_STREAM",
     };
     return std::find(std::begin(kCommands), std::end(kCommands), cmd) != std::end(kCommands);
 }
@@ -620,6 +713,24 @@ RpcSessionOptions NormalizeOptions(RpcSessionOptions opts) {
     }
     if (opts.audit_cmd_bin.empty()) {
         opts.audit_cmd_bin = "/system/bin/cmd";
+    }
+    if (opts.pm_bin.empty()) {
+        opts.pm_bin = "/system/bin/pm";
+    }
+    if (opts.am_bin.empty()) {
+        opts.am_bin = "/system/bin/am";
+    }
+    if (opts.settings_bin.empty()) {
+        opts.settings_bin = "/system/bin/settings";
+    }
+    if (opts.input_bin.empty()) {
+        opts.input_bin = "/system/bin/input";
+    }
+    if (opts.push_download_dir.empty()) {
+        opts.push_download_dir = "/sdcard/Download";
+    }
+    if (opts.scrcpy_args_path.empty()) {
+        opts.scrcpy_args_path = "/data/local/tmp/darklor_scrcpy.args";
     }
     ProcessRunner defaults = DefaultProcessRunner();
     if (!opts.process_runner.run) opts.process_runner.run = std::move(defaults.run);
@@ -808,6 +919,30 @@ RpcResponse RpcSession::Dispatch(const RpcRequest& request) {
         response.data["proxy_active"] = tproxy.IsActive() ? "true" : "false";
         response.data["keybox_present"] = ::access(CachePath("keybox.xml").c_str(), R_OK) == 0 ? "true" : "false";
         response.data["pif_present"] = ::access(CachePath("pif.json").c_str(), R_OK) == 0 ? "true" : "false";
+        const std::string hw_serial = ReadHardwareSerial();
+        const UsbNetSubnet subnet = DeriveUsbNetSubnet(hw_serial);
+        response.data["hw_serial"] = hw_serial;
+        response.data["usb_ip"] = subnet.phone_ip;
+        response.data["usb_iface"] = DetectActiveUsbNetInterface();
+        response.data["lan_ip"] = DetectLanIpv4();
+        response.data["usb_mode"] = ReadPersistedUsbMode(options_.cache_dir);
+        response.data["tcp_port"] = U64ToString(kControlTcpPort);
+        std::string hide_dev = "1";
+        if (parsed.has_value()) {
+            const auto h_it = parsed->find("ID_HIDE_DEV_OPTIONS");
+            if (h_it != parsed->end() && !h_it->second.empty()) {
+                hide_dev = h_it->second;
+            }
+        }
+        response.data["hide_dev_options"] = (hide_dev == "0" || hide_dev == "false") ? "false" : "true";
+#ifdef __ANDROID__
+        response.data["usb_config"] = android::base::GetProperty("sys.usb.config", "");
+        response.data["adbd_running"] =
+            android::base::GetProperty("init.svc.adbd", "") == "running" ? "true" : "false";
+#else
+        response.data["usb_config"] = ReadPersistedUsbMode(options_.cache_dir);
+        response.data["adbd_running"] = "false";
+#endif
     } else if (request.cmd == "SET_PROFILE") {
         const std::string kv = PayloadValue(request, "profile_kv");
         const auto parsed = ParseAndVerifyProfileKv(kv);
@@ -1270,6 +1405,262 @@ RpcResponse RpcSession::Dispatch(const RpcRequest& request) {
             response.data["kv_exists"] = exists ? "true" : "false";
             if (exists) response.data["kv_size"] = U64ToString(static_cast<unsigned long long>(stbuf.st_size));
         }
+    } else if (request.cmd == "LIST_PACKAGES") {
+        const std::string scope = PayloadValue(request, "scope", "third_party");
+        if (scope != "third_party" && scope != "all") {
+            return Error(request, "ERR_BAD_PAYLOAD");
+        }
+        std::vector<std::string> argv = {options_.pm_bin, "list", "packages"};
+        if (scope == "third_party") argv.emplace_back("-3");
+        const CommandResult res = options_.process_runner.run(argv, options_.audit_timeout_ms, true);
+        if (!res.launched || !res.ok) {
+            return Error(request, res.timed_out ? "ERR_TIMEOUT" : "ERR_CMD_FAILED");
+        }
+        std::vector<std::string> pkgs;
+        size_t pos = 0;
+        while (pos < res.stdout_data.size()) {
+            const size_t end = res.stdout_data.find('\n', pos);
+            std::string_view line = end == std::string_view::npos
+                                        ? std::string_view(res.stdout_data).substr(pos)
+                                        : std::string_view(res.stdout_data).substr(pos, end - pos);
+            while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.remove_suffix(1);
+            if (line.starts_with("package:")) line.remove_prefix(8);
+            if (IsValidPackageName(line)) pkgs.emplace_back(line);
+            if (end == std::string_view::npos) break;
+            pos = end + 1;
+        }
+        std::sort(pkgs.begin(), pkgs.end());
+        pkgs.erase(std::unique(pkgs.begin(), pkgs.end()), pkgs.end());
+        std::string joined;
+        for (size_t i = 0; i < pkgs.size(); ++i) {
+            if (i > 0) joined.push_back('\n');
+            joined += pkgs[i];
+        }
+        response.data["count"] = U64ToString(pkgs.size());
+        response.data["packages"] = std::move(joined);
+    } else if (request.cmd == "INSTALL_APK") {
+        constexpr size_t kMaxApkBytes = 512ULL * 1024 * 1024;
+        if (request.stream.empty() || request.stream.size() > kMaxApkBytes) {
+            return Error(request, "ERR_BAD_PAYLOAD");
+        }
+        const std::string tmp_apk = CachePath("tmp_install.apk");
+        const std::string_view apk_view(reinterpret_cast<const char*>(request.stream.data()),
+                                        request.stream.size());
+        if (!AtomicWriteFile(tmp_apk, apk_view, 0644)) {
+            return Error(request, "ERR_IO");
+        }
+        CommandResult res = options_.process_runner.run(
+            {options_.pm_bin, "install", "-r", "-g", tmp_apk}, options_.install_timeout_ms, true);
+        if (!res.ok) {
+            res = options_.process_runner.run(
+                {options_.pm_bin, "install", "-r", tmp_apk}, options_.install_timeout_ms, true);
+        }
+        (void)::unlink(tmp_apk.c_str());
+        if (!res.launched || !res.ok) {
+            RpcResponse err = Error(request, res.timed_out ? "ERR_TIMEOUT" : "ERR_INSTALL_FAILED");
+            err.data["output"] = res.stdout_data;
+            return err;
+        }
+        response.data["installed"] = "true";
+        response.data["bytes"] = U64ToString(request.stream.size());
+        response.data["output"] = res.stdout_data;
+    } else if (request.cmd == "UNINSTALL_PACKAGE" || request.cmd == "WIPE_PACKAGE") {
+        std::vector<std::string> pkgs = SplitList(PayloadValue(request, "packages"));
+        const std::string single = PayloadValue(request, "package");
+        if (!single.empty()) pkgs.push_back(single);
+        if (pkgs.empty()) {
+            return Error(request, "ERR_BAD_PAYLOAD");
+        }
+        for (const auto& p : pkgs) {
+            if (!IsValidPackageName(p)) {
+                return Error(request, "ERR_BAD_PAYLOAD");
+            }
+        }
+        const bool is_uninstall = (request.cmd == "UNINSTALL_PACKAGE");
+        std::vector<std::string> succeeded;
+        std::vector<std::string> failed;
+        for (const auto& p : pkgs) {
+            const std::vector<std::string> argv = is_uninstall
+                ? std::vector<std::string>{options_.pm_bin, "uninstall", p}
+                : std::vector<std::string>{options_.pm_bin, "clear", p};
+            const CommandResult res = options_.process_runner.run(argv, options_.audit_timeout_ms, true);
+            if (res.launched && res.ok) {
+                succeeded.push_back(p);
+            } else {
+                failed.push_back(p);
+            }
+        }
+        response.data[is_uninstall ? "uninstalled" : "wiped"] = JoinCsv(succeeded);
+        response.data["failed"] = JoinCsv(failed);
+        response.data["count"] = U64ToString(succeeded.size());
+        if (succeeded.empty() && !failed.empty()) {
+            RpcResponse err = Error(request, "ERR_CMD_FAILED");
+            err.data = std::move(response.data);
+            return err;
+        }
+    } else if (request.cmd == "PUSH_FILE") {
+        constexpr size_t kMaxPushBytes = 512ULL * 1024 * 1024;
+        const std::string filename = PayloadValue(request, "filename");
+        const std::string dest_req = PayloadValue(request, "dest_dir", options_.push_download_dir);
+        if (!IsSafeFilename(filename) || request.stream.empty() || request.stream.size() > kMaxPushBytes) {
+            return Error(request, "ERR_BAD_PAYLOAD");
+        }
+        const bool allowed_dir = (dest_req == options_.push_download_dir) ||
+                                 (dest_req == "/sdcard/Download") ||
+                                 (dest_req == "/data/local/tmp") ||
+                                 (dest_req == options_.cache_dir);
+        if (!allowed_dir) {
+            return Error(request, "ERR_BAD_PAYLOAD");
+        }
+        (void)::mkdir(dest_req.c_str(), 0755);
+        const std::string full_path = dest_req + "/" + filename;
+        const std::string_view data_view(reinterpret_cast<const char*>(request.stream.data()),
+                                         request.stream.size());
+        if (!AtomicWriteFile(full_path, data_view, 0644)) {
+            return Error(request, "ERR_IO");
+        }
+        response.data["pushed"] = "true";
+        response.data["path"] = full_path;
+        response.data["bytes"] = U64ToString(request.stream.size());
+    } else if (request.cmd == "INPUT_TEXT") {
+        const std::string text_b64 = PayloadValue(request, "text_b64");
+        const std::string text = PayloadValue(request, "text");
+        CommandResult res;
+        if (!text_b64.empty()) {
+            if (!IsSafeBase64(text_b64)) return Error(request, "ERR_BAD_PAYLOAD");
+            res = options_.process_runner.run(
+                {options_.am_bin, "broadcast", "-a", "ADB_INPUT_B64", "--es", "msg", text_b64},
+                options_.cmd_timeout_ms, true);
+        } else if (!text.empty()) {
+            if (!IsSafeAsciiInput(text)) return Error(request, "ERR_BAD_PAYLOAD");
+            res = options_.process_runner.run(
+                {options_.input_bin, "text", text}, options_.cmd_timeout_ms, true);
+        } else {
+            return Error(request, "ERR_BAD_PAYLOAD");
+        }
+        if (!res.launched || !res.ok) {
+            return Error(request, res.timed_out ? "ERR_TIMEOUT" : "ERR_CMD_FAILED");
+        }
+        response.data["sent"] = "true";
+    } else if (request.cmd == "OPEN_URL") {
+        const std::string url = PayloadValue(request, "url");
+        if (!IsSafeHttpUrl(url)) {
+            return Error(request, "ERR_BAD_PAYLOAD");
+        }
+        const CommandResult res = options_.process_runner.run(
+            {options_.am_bin, "start", "-a", "android.intent.action.VIEW", "-d", url},
+            options_.cmd_timeout_ms, true);
+        if (!res.launched || !res.ok) {
+            return Error(request, res.timed_out ? "ERR_TIMEOUT" : "ERR_CMD_FAILED");
+        }
+        response.data["opened"] = "true";
+    } else if (request.cmd == "REBOOT") {
+        const std::string target = PayloadValue(request, "target");
+        if (!target.empty() && target != "recovery" && target != "bootloader" && target != "download") {
+            return Error(request, "ERR_BAD_PAYLOAD");
+        }
+        ::sync();
+        bool ok = false;
+        if (options_.reboot_target_trigger) {
+            ok = options_.reboot_target_trigger(target);
+        } else if (target.empty() && options_.reboot_trigger) {
+            ok = options_.reboot_trigger();
+        } else {
+            ok = TriggerRebootTarget(target);
+        }
+        if (!ok) {
+            return Error(request, "ERR_REBOOT_FAILED");
+        }
+        response.data["rebooting"] = "true";
+        response.data["target"] = target.empty() ? "normal" : target;
+    } else if (request.cmd == "SET_ADB_MODE") {
+        const std::string normalized = NormalizeUsbMode(PayloadValue(request, "mode"));
+        if (!IsValidUsbMode(normalized)) {
+            return Error(request, "ERR_BAD_PAYLOAD");
+        }
+        if (!AtomicWriteFile(CachePath("usb_mode"), normalized + "\n", 0644)) {
+            return Error(request, "ERR_IO");
+        }
+        const bool applied = options_.usb_mode_applier
+            ? options_.usb_mode_applier(normalized)
+            : ApplyUsbModeDefault(normalized, options_.process_runner, options_.settings_bin,
+                                  options_.cmd_timeout_ms);
+        if (!applied) {
+            return Error(request, "ERR_CMD_FAILED");
+        }
+        response.data["usb_mode"] = normalized;
+        response.data["adb_enabled"] =
+            (normalized == "rndis_adb" || normalized == "ncm_adb" || normalized == "adb") ? "true" : "false";
+    } else if (request.cmd == "SET_HIDE_DEV_OPTIONS") {
+        const std::string raw = PayloadValue(request, "enabled");
+        if (raw != "0" && raw != "1" && raw != "true" && raw != "false") {
+            return Error(request, "ERR_BAD_PAYLOAD");
+        }
+        const bool hide = (raw == "1" || raw == "true");
+        const std::string write_err = MergeAndWriteProfileKv(
+            CachePath("profile.kv"), {{"ID_HIDE_DEV_OPTIONS", hide ? "1" : "0"}});
+        if (!write_err.empty()) {
+            return Error(request, write_err);
+        }
+        response.data["hide_dev_options"] = hide ? "true" : "false";
+    } else if (request.cmd == "START_SCREEN_STREAM") {
+        const std::string scid = PayloadValue(request, "scid");
+        if (!AllHexInRange(scid, 8, 8)) {
+            return Error(request, "ERR_BAD_PAYLOAD");
+        }
+        auto parse_bound = [&](const char* key, long long def_val, long long lo, long long hi, long long* out) -> bool {
+            const std::string raw = PayloadValue(request, key);
+            if (raw.empty()) {
+                *out = def_val;
+                return true;
+            }
+            long long v = 0;
+            if (!ParseStrictLong(raw, &v) || v < lo || v > hi) return false;
+            *out = v;
+            return true;
+        };
+        long long max_size = 720, max_fps = 30, bit_rate = 4000000;
+        if (!parse_bound("max_size", 720, 0, 2160, &max_size) ||
+            !parse_bound("max_fps", 30, 0, 120, &max_fps) ||
+            !parse_bound("video_bit_rate", 4000000, 0, 32000000, &bit_rate)) {
+            return Error(request, "ERR_BAD_PAYLOAD");
+        }
+        const bool control = PayloadValue(request, "control", "1") != "0";
+        const bool stay_awake = PayloadValue(request, "stay_awake", "1") != "0";
+        const bool power_on = PayloadValue(request, "power_on", "1") != "0";
+
+        std::string args = "scid=" + scid +
+                           "\nmax_size=" + LongToString(static_cast<long>(max_size)) +
+                           "\nmax_fps=" + LongToString(static_cast<long>(max_fps)) +
+                           "\nvideo_bit_rate=" + LongToString(static_cast<long>(bit_rate)) +
+                           "\ncontrol=" + (control ? "true" : "false") +
+                           "\nstay_awake=" + (stay_awake ? "true" : "false") +
+                           "\npower_on=" + (power_on ? "true" : "false") + "\n";
+        if (!AtomicWriteFile(options_.scrcpy_args_path, args, 0644)) {
+            return Error(request, "ERR_IO");
+        }
+#ifdef __ANDROID__
+        (void)::chown(options_.scrcpy_args_path.c_str(), 2000, 2000);
+#endif
+        const bool started = options_.scrcpy_trigger
+            ? options_.scrcpy_trigger("start")
+            : TriggerScrcpyServiceDefault("start");
+        if (!started) {
+            return Error(request, "ERR_CMD_FAILED");
+        }
+        response.data["started"] = "true";
+        response.data["scid"] = scid;
+    } else if (request.cmd == "STOP_SCREEN_STREAM") {
+        const bool stopped = options_.scrcpy_trigger
+            ? options_.scrcpy_trigger("stop")
+            : TriggerScrcpyServiceDefault("stop");
+        if (!stopped) {
+            return Error(request, "ERR_CMD_FAILED");
+        }
+        response.data["stopped"] = "true";
+    } else if (request.cmd == "ATTACH_SCREEN_STREAM") {
+        // Handled at transport level in main.cpp; unit-test dispatch returns ERR_BAD_STATE if called directly.
+        return Error(request, "ERR_BAD_STATE");
     }
     return response;
 }

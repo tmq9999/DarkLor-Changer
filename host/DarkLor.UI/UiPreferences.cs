@@ -16,6 +16,9 @@ public sealed class UiPreferences
     // Optional folder of APK/XAPK files to auto-install after Change Device (MiChanger parity).
     public string AutoInstallApkFolder { get; set; } = string.Empty;
 
+    // Hide Developer Options & ADB settings from apps (default ON; synced to ID_HIDE_DEV_OPTIONS).
+    public bool HideDeveloperOptions { get; set; } = true;
+
     private static readonly JsonSerializerOptions JsonOpts = new() { WriteIndented = true, PropertyNameCaseInsensitive = true };
 
     public static string DefaultPath =>

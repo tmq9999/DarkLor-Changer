@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using DarkLor.Core.Adb;
+using DarkLor.Core.Rpc;
 using DarkLor.Scrcpy.Wire;
 
 namespace DarkLor.Scrcpy;
@@ -11,8 +12,10 @@ public sealed class ScrcpyDeviceSession : IAsyncDisposable
 {
     private static readonly ConcurrentDictionary<uint, byte> LiveScids = new();
 
-    private readonly ScrcpyServerDeployer _deployer;
-    private readonly IAdbTransport _transport;
+    private readonly ScrcpyServerDeployer? _deployer;
+    private readonly IAdbTransport? _transport;
+    private readonly Func<CancellationToken, Task<DarkLorRpcClient>>? _directRpcFactory;
+    private readonly string _localJarPath;
     private readonly string _adbPath;
     private readonly ScrcpyServerOptions _options;
     private readonly StringBuilder _serverStderr = new();
@@ -27,6 +30,7 @@ public sealed class ScrcpyDeviceSession : IAsyncDisposable
     private int _localPort;
     private uint _scid;
     private bool _disposed;
+    private bool _directServerStarted;
     private CancellationTokenSource? _devMsgCts;
 
     public string Serial { get; }
@@ -45,7 +49,19 @@ public sealed class ScrcpyDeviceSession : IAsyncDisposable
         Serial = serial;
         _options = options ?? new ScrcpyServerOptions();
         _adbPath = adbPath;
+        _localJarPath = !string.IsNullOrWhiteSpace(jarPath) && File.Exists(jarPath) ? jarPath : ScrcpyServerDeployer.ResolveDefaultJarPath();
         _deployer = new ScrcpyServerDeployer(transport, jarPath);
+    }
+
+    // Zero-ADB Direct TCP constructor: deploys scrcpy-server.jar via PUSH_FILE, starts darklor_scrcpy
+    // via START_SCREEN_STREAM, and attaches video/control sockets via ATTACH_SCREEN_STREAM.
+    public ScrcpyDeviceSession(Func<CancellationToken, Task<DarkLorRpcClient>> directRpcFactory, string serial, ScrcpyServerOptions? options = null, string? jarPath = null)
+    {
+        _directRpcFactory = directRpcFactory;
+        Serial = serial;
+        _options = options ?? new ScrcpyServerOptions { TunnelForward = true };
+        _adbPath = string.Empty;
+        _localJarPath = !string.IsNullOrWhiteSpace(jarPath) && File.Exists(jarPath) ? jarPath : ScrcpyServerDeployer.ResolveDefaultJarPath();
     }
 
     private static uint AllocateUniqueScid()
@@ -60,7 +76,13 @@ public sealed class ScrcpyDeviceSession : IAsyncDisposable
 
     public async Task ConnectAsync(CancellationToken ct)
     {
-        await _deployer.EnsureDeployedAsync(Serial, ct);
+        if (_directRpcFactory != null)
+        {
+            await ConnectDirectTcpAsync(ct);
+            return;
+        }
+
+        await _deployer!.EnsureDeployedAsync(Serial, ct);
         _scid = AllocateUniqueScid();
         _abstractName = $"scrcpy_{_scid:x8}";
 
@@ -72,7 +94,7 @@ public sealed class ScrcpyDeviceSession : IAsyncDisposable
                 _listener.Start(2);
                 _localPort = ((IPEndPoint)_listener.LocalEndpoint).Port;
 
-                await _transport.RunAsync(Serial, $"reverse localabstract:{_abstractName} tcp:{_localPort}", ct);
+                await _transport!.RunAsync(Serial, $"reverse localabstract:{_abstractName} tcp:{_localPort}", ct);
                 var (revHandle, revCmd) = _deployer.StartServer(_adbPath, Serial, _scid, _options, line =>
                 {
                     lock (_serverStderr) _serverStderr.AppendLine(line);
@@ -105,11 +127,11 @@ public sealed class ScrcpyDeviceSession : IAsyncDisposable
         }
         else
         {
-            _localPort = await _transport.ForwardAsync(Serial, $"localabstract:{_abstractName}", ct);
+            _localPort = await _transport!.ForwardAsync(Serial, $"localabstract:{_abstractName}", ct);
             if (_localPort < 1)
                 throw new InvalidOperationException("ADB could not allocate the viewer's local port.");
 
-            var (handle, cmd) = _deployer.StartServer(_adbPath, Serial, _scid, _options, line =>
+            var (handle, cmd) = _deployer!.StartServer(_adbPath, Serial, _scid, _options, line =>
             {
                 lock (_serverStderr) _serverStderr.AppendLine(line);
             });
@@ -166,6 +188,94 @@ public sealed class ScrcpyDeviceSession : IAsyncDisposable
         {
             _devMsgCts = new CancellationTokenSource();
             _ = Task.Run(() => ReadDeviceMessagesLoopAsync(_devMsgCts.Token));
+        }
+    }
+
+    private async Task ConnectDirectTcpAsync(CancellationToken ct)
+    {
+        if (!File.Exists(_localJarPath))
+            throw new FileNotFoundException($"scrcpy-server.jar not found at {_localJarPath}.");
+
+        _scid = AllocateUniqueScid();
+        _abstractName = $"scrcpy_{_scid:x8}";
+        LaunchCommand = $"darklord://START_SCREEN_STREAM scid={_scid:x8}";
+
+        try
+        {
+            await using (var ctrlRpc = await _directRpcFactory!(ct))
+            {
+                await using (var jarFs = File.OpenRead(_localJarPath))
+                {
+                    await ctrlRpc.PushFileAsync("scrcpy-server.jar", jarFs, "/data/local/tmp", ct);
+                }
+                await ctrlRpc.StartScreenStreamAsync(
+                    _scid,
+                    _options.MaxSize > 0 ? _options.MaxSize : 720,
+                    _options.MaxFps > 0 ? _options.MaxFps : 30,
+                    _options.VideoBitRate > 0 ? _options.VideoBitRate : 4_000_000,
+                    _options.Control,
+                    _options.StayAwake,
+                    _options.PowerOn,
+                    ct);
+                _directServerStarted = true;
+            }
+
+            // Attach video socket (scrcpy tunnel_forward sends 1 dummy byte before control socket connects).
+            byte[] dummyBuf = new byte[1];
+            Exception? lastErr = null;
+            for (int attempt = 0; attempt < 25 && !ct.IsCancellationRequested; attempt++)
+            {
+                await Task.Delay(150, ct);
+                TcpClient? videoClient = null;
+                try
+                {
+                    await using var videoRpc = await _directRpcFactory!(ct);
+                    videoClient = await videoRpc.AttachScreenStreamAsync(_scid, ct);
+                    videoClient.NoDelay = true;
+                    using var dummyCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    dummyCts.CancelAfter(1500);
+                    int n = await videoClient.GetStream().ReadAsync(dummyBuf, 0, 1, dummyCts.Token);
+                    if (n == 1)
+                    {
+                        _tcp = videoClient;
+                        break;
+                    }
+                    videoClient.Dispose();
+                }
+                catch (Exception ex)
+                {
+                    lastErr = ex;
+                    try { videoClient?.Dispose(); } catch { }
+                }
+            }
+
+            if (_tcp == null)
+                throw new InvalidOperationException($"Failed to attach Zero-ADB scrcpy video stream: {lastErr?.Message}");
+
+            if (_options.Control)
+            {
+                await using var ctrlRpc = await _directRpcFactory!(ct);
+                var ctrlClient = await ctrlRpc.AttachScreenStreamAsync(_scid, ct);
+                ctrlClient.NoDelay = true;
+                _ctrlTcp = ctrlClient;
+            }
+
+            var reader = new VideoStreamReader(_tcp.GetStream(), true, false);
+            using var hdrCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            hdrCts.CancelAfter(5000);
+            await reader.ReadStreamHeaderAsync(hdrCts.Token);
+            _reader = reader;
+
+            if (_ctrlTcp is { Connected: true })
+            {
+                _devMsgCts = new CancellationTokenSource();
+                _ = Task.Run(() => ReadDeviceMessagesLoopAsync(_devMsgCts.Token));
+            }
+        }
+        catch
+        {
+            await CleanupPartialConnectAsync();
+            throw;
         }
     }
 
@@ -239,10 +349,18 @@ public sealed class ScrcpyDeviceSession : IAsyncDisposable
         using var cts = new CancellationTokenSource(3000);
         try
         {
-            if (!string.IsNullOrEmpty(_abstractName) && !_options.TunnelForward)
-                await _transport.RunAsync(Serial, $"reverse --remove localabstract:{_abstractName}", cts.Token);
-            if (_localPort > 0 && _options.TunnelForward)
-                await _transport.RemoveForwardAsync(Serial, _localPort, cts.Token);
+            if (_directServerStarted && _directRpcFactory != null)
+            {
+                await using var stopRpc = await _directRpcFactory(cts.Token);
+                await stopRpc.StopScreenStreamAsync(cts.Token);
+            }
+            if (_transport != null)
+            {
+                if (!string.IsNullOrEmpty(_abstractName) && !_options.TunnelForward)
+                    await _transport.RunAsync(Serial, $"reverse --remove localabstract:{_abstractName}", cts.Token);
+                if (_localPort > 0 && _options.TunnelForward)
+                    await _transport.RemoveForwardAsync(Serial, _localPort, cts.Token);
+            }
         }
         catch { }
     }

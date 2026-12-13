@@ -3,7 +3,7 @@ new file mode 100644
 index 0000000..766e765
 --- /dev/null
 +++ b/packages/SettingsProvider/src/com/android/providers/settings/DarkLorSettingsHooks.java
-@@ -0,0 +1,85 @@
+@@ -0,0 +1,89 @@
 +package com.android.providers.settings;
 +
 +import android.os.Binder;
@@ -30,6 +30,10 @@ index 0000000..766e765
 +    }
 +
 +    static boolean isHiddenSetting(String name) {
++        final String hideFlag = DarkLorProfileCache.profile("ID_HIDE_DEV_OPTIONS");
++        if ("0".equals(hideFlag) || "false".equalsIgnoreCase(hideFlag)) {
++            return false;
++        }
 +        return "adb_enabled".equals(name)
 +                || "adb_wifi_enabled".equals(name)
 +                || "development_settings_enabled".equals(name)

@@ -1,7 +1,13 @@
 diff --git a/configs/init/fstab.samsungexynos9810 b/configs/init/fstab.samsungexynos9810
-index 0000000..1111111 100644
+index 51f04b7..dd07296 100644
 --- a/configs/init/fstab.samsungexynos9810
 +++ b/configs/init/fstab.samsungexynos9810
-@@ -10,7 +10,7 @@
+@@ -3,7 +3,7 @@
+ 
+ /dev/block/platform/11120000.ufs/by-name/BOOT           /boot                   emmc    defaults                                                                                recoveryonly
+ /dev/block/platform/11120000.ufs/by-name/RECOVERY       /recovery               emmc    defaults                                                                                recoveryonly
 -/dev/block/platform/11120000.ufs/by-name/CACHE          /cache                  ext4    noatime,nosuid,nodev,noauto_da_alloc,discard,journal_checksum,data=ordered,errors=panic wait,check
 +/dev/block/platform/11120000.ufs/by-name/CACHE          /cache                  ext4    noatime,nosuid,nodev,noauto_da_alloc,discard,journal_checksum,data=ordered,errors=panic wait,check,first_stage_mount
+ /dev/block/platform/11120000.ufs/by-name/USERDATA       /data                   ext4    noatime,nosuid,nodev,noauto_da_alloc,discard,journal_checksum,data=ordered,errors=panic latemount,wait,check,fileencryption=aes-256-xts,reservedsize=128M,quota
+ /dev/block/platform/11120000.ufs/by-name/EFS            /mnt/vendor/efs         ext4    noatime,nosuid,nodev,noauto_da_alloc,discard,journal_checksum,data=ordered,errors=panic wait,check
+ /dev/block/platform/11120000.ufs/by-name/CPEFS          /mnt/vendor/cpefs       ext4    noatime,nosuid,nodev,noauto_da_alloc,discard,journal_checksum,data=ordered,errors=panic wait,check,nofail

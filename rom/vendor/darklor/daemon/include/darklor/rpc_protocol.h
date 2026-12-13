@@ -37,12 +37,22 @@ struct RpcSessionOptions {
     std::string ctl_device = "/dev/darklor_ctl";
     std::string tproxy_bin = "/system/bin/hev-socks5-tproxy";
     std::string audit_cmd_bin = "/system/bin/cmd";
+    std::string pm_bin = "/system/bin/pm";
+    std::string am_bin = "/system/bin/am";
+    std::string settings_bin = "/system/bin/settings";
+    std::string input_bin = "/system/bin/input";
+    std::string push_download_dir = "/sdcard/Download";
+    std::string scrcpy_args_path = "/data/local/tmp/darklor_scrcpy.args";
     uint16_t tproxy_local_port = 12345;
     int cmd_timeout_ms = 5000;
     int audit_timeout_ms = 20000;
+    int install_timeout_ms = 120000;
     ProcessRunner process_runner{};
     std::function<KernelPushResult(const std::string& kv_path, const std::string& ctl_path)> kernel_pusher{};
     std::function<bool()> reboot_trigger{};
+    std::function<bool(const std::string& target)> reboot_target_trigger{};
+    std::function<bool(const std::string& mode)> usb_mode_applier{};
+    std::function<bool(const std::string& action)> scrcpy_trigger{};
 };
 
 std::vector<uint8_t> EncodeRequest(const RpcRequest& request);
