@@ -322,7 +322,7 @@ void TestSetProxyAndClearProxyLifecycleAndRollback() {
           "fail-closed never disarmed when tproxy exits early");
     mock.kill_on_alive_check = false;
 
-    // 5. Re-apply then CLEAR_PROXY (fail_closed=1): arms fail-closed BEFORE teardown + stopping PID.
+    // 5. Re-apply then CLEAR_PROXY (default fail_closed=0): disarms fail-closed, tears down TPROXY, stops PID, unlinks proxy.conf.
     set_req.id = "p4";
     const auto r4 = session.Dispatch(set_req);
     Check(r4.ok, "re-apply proxy before clear");
@@ -332,25 +332,29 @@ void TestSetProxyAndClearProxyLifecycleAndRollback() {
 
     darklor::RpcRequest clear_req{"c1", "CLEAR_PROXY", {}, {}};
     const auto rc1 = session.Dispatch(clear_req);
-    Check(rc1.ok, "CLEAR_PROXY succeeds");
+    Check(rc1.ok, "CLEAR_PROXY default succeeds");
     Check(rc1.data.at("active") == "false", "CLEAR_PROXY active=false");
-    Check(rc1.data.at("fail_closed_armed") == "true", "CLEAR_PROXY keeps fail-closed armed");
+    Check(rc1.data.at("fail_closed_armed") == "false", "CLEAR_PROXY default disarms fail-closed");
     Check(rc1.data.at("stopped_pid") == darklor::LongToString(static_cast<long>(active_pid)), "CLEAR_PROXY reports stopped PID");
     Check(std::find(mock.stopped_pids.begin(), mock.stopped_pids.end(), active_pid) != mock.stopped_pids.end(),
           "CLEAR_PROXY stops tracked PID");
-    const int arm_idx = mock.FindCallIndex("/system/bin/iptables -A DARKLOR_FAILCLOSED -j DROP");
-    const int tear_idx = mock.FindCallIndex("/system/bin/iptables -t mangle -X DARKLOR_TPROXY");
-    Check(arm_idx >= 0 && tear_idx > arm_idx, "CLEAR_PROXY arms fail-closed before tearing down TPROXY");
+    Check(mock.FindCallIndex("/system/bin/iptables -X DARKLOR_FAILCLOSED") >= 0, "CLEAR_PROXY default disarms DARKLOR_FAILCLOSED");
+    Check(mock.FindCallIndex("/system/bin/iptables -t mangle -X DARKLOR_TPROXY") >= 0, "CLEAR_PROXY tears down DARKLOR_TPROXY");
     Check(!PathExists(dir + "/hev-socks5-tproxy.pid"), "CLEAR_PROXY removes pidfile");
     Check(!PathExists(dir + "/proxy.conf"), "CLEAR_PROXY removes proxy.conf");
 
-    // 6. CLEAR_PROXY with fail_closed=0 persists fail_closed=0 cleanly.
+    // 6. CLEAR_PROXY with explicit fail_closed=1 arms fail-closed BEFORE tearing down TPROXY and removes proxy.conf.
+    set_req.id = "p5";
+    Check(session.Dispatch(set_req).ok, "re-apply proxy before explicit fail-closed clear");
+    mock.ran_argvs.clear();
     clear_req.id = "c2";
-    clear_req.payload["fail_closed"] = "0";
+    clear_req.payload["fail_closed"] = "1";
     const auto rc2 = session.Dispatch(clear_req);
-    Check(rc2.ok && rc2.data.at("fail_closed_armed") == "false", "CLEAR_PROXY fail_closed=0 disarms");
-    Check(ReadTextFile(dir + "/proxy.conf") == "fail_closed=0\n" && FileMode(dir + "/proxy.conf") == 0600,
-          "CLEAR_PROXY fail_closed=0 writes 0600 marker");
+    Check(rc2.ok && rc2.data.at("fail_closed_armed") == "true", "CLEAR_PROXY fail_closed=1 keeps fail-closed armed");
+    const int arm_idx = mock.FindCallIndex("/system/bin/iptables -A DARKLOR_FAILCLOSED -j DROP");
+    const int tear_idx = mock.FindCallIndex("/system/bin/iptables -t mangle -X DARKLOR_TPROXY");
+    Check(arm_idx >= 0 && tear_idx > arm_idx, "CLEAR_PROXY fail_closed=1 arms fail-closed before tearing down TPROXY");
+    Check(!PathExists(dir + "/proxy.conf"), "CLEAR_PROXY fail_closed=1 removes proxy.conf");
 
     // 7. Reject shell-injection payload in SET_PROXY before spawning anything.
     mock.spawned_argvs.clear();

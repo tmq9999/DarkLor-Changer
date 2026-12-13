@@ -1,5 +1,8 @@
+import os
 import pathlib
 import re
+import shutil
+import subprocess
 
 BASE = pathlib.Path(__file__).resolve().parents[1]
 
@@ -115,3 +118,83 @@ def test_init_rc_sets_cache_and_keystore_marker_permissions_before_late_fs():
     ):
         assert snippet in rc, f"missing init.darklor.rc permission directive: {snippet}"
     assert rc.index("on post-fs\n") < rc.index("on post-fs-data\n")
+
+
+def _find_posix_sh():
+    candidates = [
+        "/bin/sh",
+        r"C:\Program Files\Git\bin\sh.exe",
+        r"C:\Program Files\Git\usr\bin\sh.exe",
+        shutil.which("sh"),
+        shutil.which("bash"),
+    ]
+    for candidate in candidates:
+        if not candidate or not os.path.isfile(candidate):
+            continue
+        if "WindowsApps" in candidate or "System32\\bash" in candidate:
+            continue
+        return candidate
+    return None
+
+
+def _run_failclosed_script(tmp_path, conf_content):
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    sh = _find_posix_sh()
+    assert sh is not None, "POSIX sh is required to verify darklor_failclosed.sh behavior"
+    script = BASE / "init/darklor_failclosed.sh"
+    log_file = tmp_path / "ipt.log"
+    fake_ipt4 = tmp_path / "fake_ipt4.sh"
+    fake_ipt6 = tmp_path / "fake_ipt6.sh"
+    fake_ipt4.write_text(
+        f"#!/bin/sh\necho \"iptables $@\" >> '{log_file.as_posix()}'\nexit 0\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    fake_ipt6.write_text(
+        f"#!/bin/sh\necho \"ip6tables $@\" >> '{log_file.as_posix()}'\nexit 0\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    os.chmod(fake_ipt4, 0o755)
+    os.chmod(fake_ipt6, 0o755)
+
+    conf_path = tmp_path / "proxy.conf"
+    if conf_content is not None:
+        conf_path.write_text(conf_content, encoding="utf-8", newline="\n")
+
+    env = os.environ.copy()
+    env["DARKLOR_PROXY_CONF"] = conf_path.as_posix()
+    env["IPTABLES"] = fake_ipt4.as_posix()
+    env["IP6TABLES"] = fake_ipt6.as_posix()
+    res = subprocess.run([sh, script.as_posix()], env=env, capture_output=True, text=True, check=False)
+    assert res.returncode == 0, f"darklor_failclosed.sh failed: rc={res.returncode} stderr={res.stderr}"
+    if not log_file.exists():
+        return []
+    return [line for line in log_file.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
+def test_failclosed_script_defaults_fail_open_and_only_arms_for_configured_proxy(tmp_path):
+    script_text = (BASE / "init/darklor_failclosed.sh").read_text(encoding="utf-8")
+    assert "fail_closed=0" in script_text
+    assert "[ -f \"$CONF\" ] || exit 0" in script_text
+    assert "\r\n" not in (BASE / "init/darklor_failclosed.sh").read_bytes().decode("latin1")
+
+    # 1. Absent proxy.conf -> NEVER blocks apps (Play Store / GMS have normal internet).
+    assert _run_failclosed_script(tmp_path / "absent", None) == []
+
+    # 2. proxy.conf with fail_closed=1 but missing/blank host= -> NEVER blocks.
+    assert _run_failclosed_script(tmp_path / "no_host", "fail_closed=1\n") == []
+    assert _run_failclosed_script(tmp_path / "blank_host", "host=   \t \nfail_closed=1\n") == []
+
+    # 3. proxy.conf with host= and fail_closed=0 (or omitted) -> NEVER blocks.
+    assert _run_failclosed_script(tmp_path / "fc_zero", "host=198.51.100.7\nport=1080\nfail_closed=0\n") == []
+    assert _run_failclosed_script(tmp_path / "fc_omitted", "host=198.51.100.7\nport=1080\n") == []
+
+    # 4. proxy.conf with non-empty host= AND fail_closed=1|true|yes -> arms DARKLOR_FAILCLOSED for v4 & v6.
+    for val in ("1", "true", "yes"):
+        calls = _run_failclosed_script(
+            tmp_path / f"fc_{val}",
+            f"scheme=socks5\nhost= 198.51.100.7 \r\nport=1080\nfail_closed={val}\r\n",
+        )
+        assert any("iptables -A DARKLOR_FAILCLOSED -p tcp -j REJECT" in c for c in calls), calls
+        assert any("ip6tables -A DARKLOR_FAILCLOSED -j DROP" in c for c in calls), calls

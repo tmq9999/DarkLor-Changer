@@ -970,7 +970,8 @@ RpcResponse RpcSession::Dispatch(const RpcRequest& request) {
         response.data["rules"] = U64ToString(res.applied_rules);
         response.data["fail_closed_armed"] = "false";
     } else if (request.cmd == "CLEAR_PROXY") {
-        const bool keep_fail_closed = PayloadValue(request, "fail_closed", "1") != "0";
+        // Default fail_closed=0 so clearing a proxy restores normal internet unless explicitly kept armed.
+        const bool keep_fail_closed = PayloadValue(request, "fail_closed", "0") == "1";
         TproxyManager tproxy(options_.cache_dir, options_.process_runner, options_.tproxy_local_port,
                              options_.tproxy_bin, options_.cmd_timeout_ms);
         const TproxyResult res = tproxy.Clear(keep_fail_closed);

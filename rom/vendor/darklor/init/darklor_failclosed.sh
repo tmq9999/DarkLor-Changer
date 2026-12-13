@@ -1,16 +1,59 @@
 #!/system/bin/sh
 
-CONF=/cache/darklor/proxy.conf
+CONF=${DARKLOR_PROXY_CONF:-/cache/darklor/proxy.conf}
 IPTABLES=${IPTABLES:-/system/bin/iptables}
 IP6TABLES=${IP6TABLES:-/system/bin/ip6tables}
 
-fail_closed=1
-if [ -f "$CONF" ]; then
-    value=$(/system/bin/toybox grep -E '^fail_closed=' "$CONF" | /system/bin/toybox tail -n 1 | /system/bin/toybox cut -d= -f2)
-    case "$value" in
-        0|false|no) fail_closed=0 ;;
+# Fail-open by default when no proxy is configured so Play Store, GMS, and user apps have internet.
+# Only arm DARKLOR_FAILCLOSED when proxy.conf exists with a non-empty host= AND fail_closed=1|true|yes.
+[ -f "$CONF" ] || exit 0
+
+trim_ws() {
+    s="$1"
+    cr=$(printf '\r')
+    while :; do
+        case "$s" in
+            *"$cr") s=${s%"$cr"} ;;
+            *) break ;;
+        esac
+    done
+    while :; do
+        case "$s" in
+            ' '*|'	'*) s=${s#?} ;;
+            *) break ;;
+        esac
+    done
+    while :; do
+        case "$s" in
+            *' '|*'	') s=${s%?} ;;
+            *) break ;;
+        esac
+    done
+    printf '%s' "$s"
+}
+
+host_val=""
+fc_val=""
+while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in
+        host=*)
+            host_val=${line#host=}
+            ;;
+        fail_closed=*)
+            fc_val=${line#fail_closed=}
+            ;;
     esac
-fi
+done < "$CONF"
+
+host_trimmed=$(trim_ws "$host_val")
+fc_trimmed=$(trim_ws "$fc_val")
+
+[ -n "$host_trimmed" ] || exit 0
+
+fail_closed=0
+case "$fc_trimmed" in
+    1|true|yes|TRUE|YES) fail_closed=1 ;;
+esac
 [ "$fail_closed" = "1" ] || exit 0
 
 $IPTABLES -N DARKLOR_FAILCLOSED 2>/dev/null || true

@@ -482,23 +482,14 @@ TproxyResult TproxyManager::Clear(bool keep_fail_closed) {
     }
     RemovePidFile();
 
-    // 4. Clean proxy config files; persist fail_closed=0 only when explicitly requested.
+    // 4. Clean proxy config files so reboot without a configured proxy stays fail-open.
     (void)::unlink(PathFor("hev-socks5-tproxy.yml").c_str());
     const std::string conf_path = PathFor("proxy.conf");
-    if (keep_fail_closed) {
-        if (::unlink(conf_path.c_str()) != 0 && errno != ENOENT) {
-            res.error_code = "ERR_IO";
-            res.failed_step = "unlink_proxy_conf";
-            res.fail_closed_armed = fail_closed_armed;
-            return res;
-        }
-    } else {
-        if (!AtomicWriteFile(conf_path, "fail_closed=0\n", 0600)) {
-            res.error_code = "ERR_IO";
-            res.failed_step = "write_fail_open_conf";
-            res.fail_closed_armed = false;
-            return res;
-        }
+    if (::unlink(conf_path.c_str()) != 0 && errno != ENOENT) {
+        res.error_code = "ERR_IO";
+        res.failed_step = "unlink_proxy_conf";
+        res.fail_closed_armed = fail_closed_armed;
+        return res;
     }
 
     if (keep_fail_closed && !fail_closed_armed) {
