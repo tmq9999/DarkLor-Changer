@@ -83,6 +83,10 @@ public sealed class DarkLorRpcClient : IAsyncDisposable
             payload["fail_closed"] = proxySpec.FailClosed ? "1" : "0";
         }
 
+        // Capture pre-reboot kernel boot_id (best-effort) so WaitForRebootAsync cannot
+        // return prematurely from the shutting-down OS before USB actually drops.
+        var preRebootBootId = await TryReadBootIdAsync(ct);
+
         // Send APPLY_AND_REBOOT strictly once (never auto-retry on timeout/disconnect).
         // The daemon may legitimately close the socket mid-reboot; only in-flight
         // transport drop errors are tolerated — a daemon ERR_* response or timeout is never swallowed.
@@ -101,10 +105,27 @@ public sealed class DarkLorRpcClient : IAsyncDisposable
             throw new DarkLorRpcException("APPLY_AND_REBOOT", "ERR_REBOOT_FAILED", "APPLY_AND_REBOOT reported rebooting=false");
 
         await CloseConnectionAsync(ct);
-        var state = await _transport.WaitForDeviceAsync(_hwSerial, bootTimeout, ct);
+        var state = await _transport.WaitForRebootAsync(_hwSerial, preRebootBootId, bootTimeout, ct);
         if (state != "device") throw new TimeoutException("Device did not return online");
         _authenticated = false;
         await ConnectAndAuthenticateAsync(CurrentSecret ?? throw new InvalidOperationException("secret unavailable"), ct);
+    }
+
+    private async Task<string?> TryReadBootIdAsync(CancellationToken ct)
+    {
+        try
+        {
+            var raw = await _transport.ShellAsync(_hwSerial, "cat /proc/sys/kernel/random/boot_id", ct);
+            return string.IsNullOrWhiteSpace(raw) ? null : raw.Trim();
+        }
+        catch (NotSupportedException)
+        {
+            return null;
+        }
+        catch (Exception ex) when (ex is IOException or SocketException or InvalidOperationException or TimeoutException)
+        {
+            return null;
+        }
     }
 
     public async Task<IReadOnlyDictionary<string, string>> GetStatusAsync(CancellationToken ct)
