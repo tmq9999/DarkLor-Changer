@@ -1,14 +1,14 @@
 diff --git a/media/libmedia/MediaCodecInfo.cpp b/media/libmedia/MediaCodecInfo.cpp
-index 1a2b3c4..2b3c4d5 100644
+index 86ad99778c..561c207bc4 100644
 --- a/media/libmedia/MediaCodecInfo.cpp
 +++ b/media/libmedia/MediaCodecInfo.cpp
-@@ -26,8 +26,47 @@
+@@ -25,8 +25,49 @@
  #include <media/stagefright/foundation/ADebug.h>
  #include <media/stagefright/foundation/AMessage.h>
  #include <binder/Parcel.h>
 +#include <sys/system_properties.h>
-+#include <unistd.h>
 +#include <strings.h>
++#include <unistd.h>
  
  namespace android {
 +namespace {
@@ -51,7 +51,8 @@ index 1a2b3c4..2b3c4d5 100644
 +}  // namespace
  
  /** This redundant redeclaration is needed for C++ pre 14 */
-@@ -183,12 +222,19 @@ sp<MediaCodecInfo> MediaCodecInfo::FromParcel(const Parcel &parcel) {
+ constexpr char MediaCodecInfo::Capabilities::FEATURE_ADAPTIVE_PLAYBACK[];
+@@ -184,6 +225,10 @@ sp<MediaCodecInfo> MediaCodecInfo::FromParcel(const Parcel &parcel) {
      AString owner = AString::FromParcel(parcel);
      Attributes attributes = static_cast<Attributes>(parcel.readInt32());
      uint32_t rank = parcel.readUint32();
@@ -62,8 +63,7 @@ index 1a2b3c4..2b3c4d5 100644
      sp<MediaCodecInfo> info = new MediaCodecInfo;
      info->mName = name;
      info->mOwner = owner;
-     info->mAttributes = attributes;
-     info->mRank = rank;
+@@ -192,6 +237,9 @@ sp<MediaCodecInfo> MediaCodecInfo::FromParcel(const Parcel &parcel) {
      size_t numAliases = static_cast<size_t>(parcel.readInt32());
      for (size_t i = 0; i < numAliases; i++) {
          AString alias = AString::FromParcel(parcel);
@@ -72,14 +72,61 @@ index 1a2b3c4..2b3c4d5 100644
 +        }
          info->mAliases.add(alias);
      }
+     size_t size = static_cast<size_t>(parcel.readInt32());
 diff --git a/media/libstagefright/MediaCodec.cpp b/media/libstagefright/MediaCodec.cpp
-index 3a4b5c6..4b5c6d7 100644
+index 3044c2091d..cb04cf6922 100644
 --- a/media/libstagefright/MediaCodec.cpp
 +++ b/media/libstagefright/MediaCodec.cpp
-@@ -755,11 +755,39 @@ sp<MediaCodec> MediaCodec::CreateByType(
-     return ret == OK ? codec : NULL; // NULL deallocates codec.
+@@ -25,6 +25,9 @@
+ #include <inttypes.h>
+ #include <stdlib.h>
+ #include <dlfcn.h>
++#include <strings.h>
++#include <sys/system_properties.h>
++#include <unistd.h>
+ 
+ #include <C2Buffer.h>
+ 
+@@ -1594,7 +1597,71 @@ static const CodecListCache &GetCodecListCache() {
+     return sCache;
  }
  
+-status_t MediaCodec::init(const AString &name) {
++static bool darklorShouldAliasExynosCodec() {
++    if (getuid() < 10000) return false;
++    char brand[PROP_VALUE_MAX] = {};
++    if (__system_property_get("ro.product.brand", brand) <= 0) return false;
++    return strcasecmp(brand, "samsung") != 0;
++}
++
++static AString darklorAliasCodecName(const AString &name) {
++    if (!name.startsWith("OMX.Exynos.")) return name;
++    struct MapEntry { const char *src; const char *dst; };
++    static constexpr MapEntry kMap[] = {
++        {"OMX.Exynos.avc.dec", "c2.qti.avc.decoder"},
++        {"OMX.Exynos.avc.dec.secure", "c2.qti.avc.decoder.secure"},
++        {"OMX.Exynos.h263.dec", "c2.qti.h263.decoder"},
++        {"OMX.Exynos.hevc.dec", "c2.qti.hevc.decoder"},
++        {"OMX.Exynos.hevc.dec.secure", "c2.qti.hevc.decoder.secure"},
++        {"OMX.Exynos.mpeg4.dec", "c2.qti.mpeg4.decoder"},
++        {"OMX.Exynos.vp8.dec", "c2.qti.vp8.decoder"},
++        {"OMX.Exynos.vp9.dec", "c2.qti.vp9.decoder"},
++        {"OMX.Exynos.vp9.dec.secure", "c2.qti.vp9.decoder.secure"},
++        {"OMX.Exynos.AVC.Encoder", "c2.qti.avc.encoder"},
++        {"OMX.Exynos.H263.Encoder", "c2.qti.h263.encoder"},
++        {"OMX.Exynos.HEVC.Encoder", "c2.qti.hevc.encoder"},
++        {"OMX.Exynos.MPEG4.Encoder", "c2.qti.mpeg4.encoder"},
++        {"OMX.Exynos.VP8.Encoder", "c2.qti.vp8.encoder"},
++        {"OMX.Exynos.VP9.Encoder", "c2.qti.vp9.encoder"},
++    };
++    for (const auto &e : kMap) {
++        if (strcmp(name.c_str(), e.src) == 0) return AString(e.dst);
++    }
++    AString out("c2.qti.");
++    out.append(name.c_str() + 11);
++    return out;
++}
++
 +static AString darklorUnaliasCodecName(const AString &name) {
 +    if (!name.startsWith("c2.qti.")) return name;
 +    struct MapEntry { const char *alias; const char *realName; };
@@ -108,63 +155,69 @@ index 3a4b5c6..4b5c6d7 100644
 +    return out;
 +}
 +
- // static
- sp<MediaCodec> MediaCodec::CreateByComponentName(
-         const sp<ALooper> &looper, const AString &name, status_t *err, pid_t pid, uid_t uid) {
-     sp<MediaCodec> codec = new MediaCodec(looper, pid, uid);
- 
--    const status_t ret = codec->init(name);
-+    const status_t ret = codec->init(darklorUnaliasCodecName(name));
-     if (err != NULL) {
-         *err = ret;
++status_t MediaCodec::init(const AString &requestedName) {
++    const AString name = darklorUnaliasCodecName(requestedName);
+     status_t err = mResourceManagerProxy->init();
+     if (err != OK) {
+         mCodec = NULL; // remove the codec
+@@ -2897,6 +2964,9 @@ status_t MediaCodec::getName(AString *name) const {
      }
+ 
+     CHECK(response->findString("name", name));
++    if (darklorShouldAliasExynosCodec()) {
++        *name = darklorAliasCodecName(*name);
++    }
+ 
+     return OK;
+ }
 diff --git a/media/libstagefright/MediaCodecList.cpp b/media/libstagefright/MediaCodecList.cpp
-index 5a6b7c8..6b7c8d9 100644
+index a3040f4f7d..33ab19efd2 100644
 --- a/media/libstagefright/MediaCodecList.cpp
 +++ b/media/libstagefright/MediaCodecList.cpp
-@@ -290,17 +290,41 @@ ssize_t MediaCodecList::findCodecByType(
+@@ -290,15 +290,44 @@ ssize_t MediaCodecList::findCodecByType(
      return -ENOENT;
  }
  
-+static const char *darklorUnaliasFindName(const char *name) {
-+    if (name == nullptr || strncmp(name, "c2.qti.", 7) != 0) return name;
-+    struct MapEntry { const char *alias; const char *realName; };
-+    static constexpr MapEntry kRevMap[] = {
-+        {"c2.qti.avc.decoder", "OMX.Exynos.avc.dec"},
-+        {"c2.qti.avc.decoder.secure", "OMX.Exynos.avc.dec.secure"},
-+        {"c2.qti.h263.decoder", "OMX.Exynos.h263.dec"},
-+        {"c2.qti.hevc.decoder", "OMX.Exynos.hevc.dec"},
-+        {"c2.qti.hevc.decoder.secure", "OMX.Exynos.hevc.dec.secure"},
-+        {"c2.qti.mpeg4.decoder", "OMX.Exynos.mpeg4.dec"},
-+        {"c2.qti.vp8.decoder", "OMX.Exynos.vp8.dec"},
-+        {"c2.qti.vp9.decoder", "OMX.Exynos.vp9.dec"},
-+        {"c2.qti.vp9.decoder.secure", "OMX.Exynos.vp9.dec.secure"},
-+        {"c2.qti.avc.encoder", "OMX.Exynos.AVC.Encoder"},
-+        {"c2.qti.h263.encoder", "OMX.Exynos.H263.Encoder"},
-+        {"c2.qti.hevc.encoder", "OMX.Exynos.HEVC.Encoder"},
-+        {"c2.qti.mpeg4.encoder", "OMX.Exynos.MPEG4.Encoder"},
-+        {"c2.qti.vp8.encoder", "OMX.Exynos.VP8.Encoder"},
-+        {"c2.qti.vp9.encoder", "OMX.Exynos.VP9.Encoder"},
++static const char *darklorPartnerCodecName(const char *name) {
++    if (name == nullptr) return nullptr;
++    struct MapEntry { const char *realName; const char *alias; };
++    static constexpr MapEntry kPairs[] = {
++        {"OMX.Exynos.avc.dec", "c2.qti.avc.decoder"},
++        {"OMX.Exynos.avc.dec.secure", "c2.qti.avc.decoder.secure"},
++        {"OMX.Exynos.h263.dec", "c2.qti.h263.decoder"},
++        {"OMX.Exynos.hevc.dec", "c2.qti.hevc.decoder"},
++        {"OMX.Exynos.hevc.dec.secure", "c2.qti.hevc.decoder.secure"},
++        {"OMX.Exynos.mpeg4.dec", "c2.qti.mpeg4.decoder"},
++        {"OMX.Exynos.vp8.dec", "c2.qti.vp8.decoder"},
++        {"OMX.Exynos.vp9.dec", "c2.qti.vp9.decoder"},
++        {"OMX.Exynos.vp9.dec.secure", "c2.qti.vp9.decoder.secure"},
++        {"OMX.Exynos.AVC.Encoder", "c2.qti.avc.encoder"},
++        {"OMX.Exynos.H263.Encoder", "c2.qti.h263.encoder"},
++        {"OMX.Exynos.HEVC.Encoder", "c2.qti.hevc.encoder"},
++        {"OMX.Exynos.MPEG4.Encoder", "c2.qti.mpeg4.encoder"},
++        {"OMX.Exynos.VP8.Encoder", "c2.qti.vp8.encoder"},
++        {"OMX.Exynos.VP9.Encoder", "c2.qti.vp9.encoder"},
 +    };
-+    for (const auto &e : kRevMap) {
++    for (const auto &e : kPairs) {
++        if (strcmp(name, e.realName) == 0) return e.alias;
 +        if (strcmp(name, e.alias) == 0) return e.realName;
 +    }
-+    return name;
++    return nullptr;
 +}
 +
  ssize_t MediaCodecList::findCodecByName(const char *name) const {
-+    const char *lookup = darklorUnaliasFindName(name);
++    const char *partner = darklorPartnerCodecName(name);
      Vector<AString> aliases;
      for (size_t i = 0; i < mCodecInfos.size(); ++i) {
 -        if (strcmp(mCodecInfos[i]->getCodecName(), name) == 0) {
-+        if (strcmp(mCodecInfos[i]->getCodecName(), name) == 0 ||
-+            strcmp(mCodecInfos[i]->getCodecName(), lookup) == 0) {
++        const char *cur = mCodecInfos[i]->getCodecName();
++        if (strcmp(cur, name) == 0 || (partner != nullptr && strcmp(cur, partner) == 0)) {
              return i;
          }
          mCodecInfos[i]->getAliases(&aliases);
          for (const AString &alias : aliases) {
 -            if (alias == name) {
-+            if (alias == name || alias == lookup) {
++            if (alias == name || (partner != nullptr && alias == partner)) {
                  return i;
              }
          }
