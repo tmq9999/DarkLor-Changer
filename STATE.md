@@ -1,18 +1,14 @@
 # DarkLor-Changer implementation state
 
-- Plan: `docs/superpowers/plans/2026-12-12-darklor-change-fix.md` (+ `docs/superpowers/plans/2026-12-12-darklor-stabilization.md` T1–T4)
-- Branch: `fix/change-bootloop` (base `master@b215c01`)
-- Updated: 2026-12-12 UTC
+- Plan: `docs/superpowers/plans/2026-12-13-rkp-keymint-attest-and-inspector.md` (prev: `2026-12-12-darklor-change-fix.md`)
+- Branch: `fix/rkp-keymint-attest` (base `main@f7abd46`)
+- Updated: 2026-12-13 UTC
 
 | Task | Status | Verification |
 |---|---|---|
-| Task 1 — Global `ro.hardware` safety + 7-partition `init` overlay + per-UID `bionic` + pinned `fstab`/USB serial | completed | Commits `8362e42..17dce35`; `dotnet test` + `pytest` + VPS `git apply --check` clean |
-| Task 2 — Safe POSIX `wipe_engine`, `init` + race-free `keystore2` boot wipe, `/cache` DAC `0771`/`0644`, SELinux | completed | Commits `60faea6..4148aa2`; CTest + `pytest` + VPS `secilc rc=0` (0 neverallow) |
-| Task 3 — Zygote preload (`DarkLorProfileCache` + PIF + GPU/Vulkan) + `cache_file` traversal | completed | Commit `39e2086`; Reviewer approved (0 Critical, 0 Important); VPS `clang++` + `secilc rc=0` |
-| Task 5 — Real Layer 4 hooks (Telephony, Location/GNSS, Sensors, PM, Android 13 Wifi/BT APEX, `0002` repair) + Vulkan `GetInstanceProcAddr` fix | completed | Commit `31036fc` (merged); 8 AOSP modules `javac` + `clang++` 0 errors; `pytest` 48/48 |
-| Task 6 (Daemon + SELinux) — Real `SET_PROXY`/`CLEAR_PROXY`, atomic `HOT_UPDATE_*`/`SET_BATTERY`, `RUN_SELF_AUDIT`, T1 `BACKUP_UNAVAILABLE`/`RESTORE_UNAVAILABLE` | completed | Commit `9ed7f5d` (merged); VPS CTest 5/5 `-Werror`; VPS `secilc rc=0` (`system_server darklord:fifo_file`) |
-| Task 6 (Host `.NET 10` + T1/T2/T4) — Real `ProfileCoherenceGenerator` in UI, `sdk_mode` API, `LOCATION_TIMEZONE`/`LOCALE`, `OperationOutcome`, fail-closed backup, `DarkLor.DeviceTests` isolation | completed | Commit `1df1968` (merged); `dotnet test host/DarkLorChanger.sln` 64/64; Release UI/API published to `host/dist/win-x64/` (0 warnings/0 errors) |
-| Task 4 — `rom/scripts/` update, VPS sync, full signed 4-partition LineageOS 20.0 build (`darklor.20261213.0513`) & live SM-G965N hardware gate | **VERIFIED ON HARDWARE** | Commits `b60e438..60217bb`; 60/60 `pytest`, 72/72 `dotnet test`, 1/1 `DarkLor.DeviceTests` live pass, 5/5 CTest `-Werror`, `secilc rc=0`; `CONFIG_NET_CLS_BPF=y` (`checkvintf COMPATIBLE rc=0`, 0 VINTF dialog); BiTGApps v5.1 `PRESIGNED` baked into `/system/priv-app/` + fail-open `darklor_failclosed.sh` (Play Store & Checkin work immediately post-reboot); keyboxless **`MEETS_BASIC_INTEGRITY` + `PLAY_RECOGNIZED` + `NO_ISSUES` PASS** on Xiaomi 15 (`24129PN74G`) via `spoofVendingSdk=32` + `CLEAR_KEYBOX` + hidden `ro.lineage.*`/`init.svc.darklor*`/`vendor_dlkm.*` (0 crashes, 0 `-1000`, 0 AVCs); RKP KeyMint 3.0 (`300/300`) X.509 signer verified ready for any unbanned private keybox; `com.android.settings` About Phone spoof + `persist.sys.locale=en-US` preserved; 11/11 artifacts in `host/Assets/flash/` SHA-256 verified |
+| Task 1–6 & ROM `darklor.20261213.0513` | merged to `main@f7abd46` | Pushed to private `origin main`; 60/60 `pytest`, 72/72 `dotnet test`, 1/1 live device test, `MEETS_BASIC_INTEGRITY` PASS keyboxless |
+| RKP KeyMint 3.0 CBOR `OID .2.1.30`, EC-only RSA fallback, `TITLE=`/StrongBox, Device-ID tags `710..717,723`, `bionic`/`init` `ro.boot.vbmeta.digest` sync, Host `KeyboxInspector` + `/inspectkeybox` + `/clearkeybox` | **LOCAL + BORINGSSL VERIFIED** | Commit `f14b32c`; 58/58 local Python tests, 78/78 `dotnet test`, Release host published to `host/dist/win-x64/`, live `.NET` `KeyboxInspector` verified against Google CRL (`ValidHardware \| RKP \| TEE \| Root=Google \| CRL=CLEAN`), VPS `/tmp` BoringSSL C++ harness (`libcrypto-host.so`) verified EC + RSA-fallback signing + RKP `verifiedBootHash` + `bionic` CBOR scanner, VPS `/tmp` `git apply --check` clean on all 3 ROM patches |
 
-## Next Milestone (Merge Approval)
-- Hardware gate passed on physical SM-G965N (`<sm-g965n-serial>`). Ready to merge `fix/change-bootloop` into `main` upon user approval.
+## Next Milestone (Waiting for VPS GDrive Backup `task-995`)
+- Waiting for running VPS -> Google Drive `full-source` backup (`gdrive:DarkLor-Backups/20261213-062244Z/lineage-source-no-out.tar.zst`) to finish before modifying `/root/android/lineage`.
+- Immediately on backup completion: sync the 3 patches to VPS, incremental build `keystore2` + `libc` + `init` + signed `AP_DarkLor.tar`, flash live SM-G965N, and re-test Play Integrity with the RKP keybox.
