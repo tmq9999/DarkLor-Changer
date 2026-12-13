@@ -2,7 +2,7 @@ diff --git a/libc/bionic/system_property_api.cpp b/libc/bionic/system_property_a
 index a641f12..d407fcc 100644
 --- a/libc/bionic/system_property_api.cpp
 +++ b/libc/bionic/system_property_api.cpp
-@@ -34,10 +34,685 @@
+@@ -34,10 +34,708 @@
  
  #include "private/bionic_defs.h"
  
@@ -214,6 +214,17 @@ index a641f12..d407fcc 100644
 +  return false;
 +}
 +
++template <size_t N>
++bool darklor_json_extract_any(const char* json, const char* const (&keys)[N], char* out,
++                              size_t out_size) {
++  for (size_t i = 0; i < N; ++i) {
++    if (darklor_json_extract(json, keys[i], out, out_size)) {
++      return true;
++    }
++  }
++  return false;
++}
++
 +void darklor_fill_pif_from_fingerprint(DarklorPifState* pif) {
 +  if (pif->fingerprint[0] == '\0') return;
 +  // Format: BRAND/PRODUCT/DEVICE:RELEASE/ID/INCREMENTAL:TYPE/TAGS
@@ -353,23 +364,35 @@ index a641f12..d407fcc 100644
 +  json[total] = '\0';
 +
 +  DarklorPifState& pif = g_darklor_prop_state.pif;
-+  darklor_json_extract(json, "FINGERPRINT", pif.fingerprint, sizeof(pif.fingerprint));
-+  darklor_json_extract(json, "BRAND", pif.brand, sizeof(pif.brand));
-+  darklor_json_extract(json, "MANUFACTURER", pif.manufacturer, sizeof(pif.manufacturer));
-+  darklor_json_extract(json, "MODEL", pif.model, sizeof(pif.model));
-+  darklor_json_extract(json, "DEVICE", pif.device, sizeof(pif.device));
-+  darklor_json_extract(json, "PRODUCT", pif.product, sizeof(pif.product));
-+  darklor_json_extract(json, "RELEASE", pif.release, sizeof(pif.release));
-+  darklor_json_extract(json, "SECURITY_PATCH", pif.security_patch, sizeof(pif.security_patch));
-+  darklor_json_extract(json, "ID", pif.id, sizeof(pif.id));
-+  darklor_json_extract(json, "INCREMENTAL", pif.incremental, sizeof(pif.incremental));
-+  if (!darklor_json_extract(json, "DEVICE_INITIAL_SDK_INT", pif.first_api_level,
-+                            sizeof(pif.first_api_level))) {
-+    darklor_json_extract(json, "FIRST_API_LEVEL", pif.first_api_level,
-+                         sizeof(pif.first_api_level));
-+  }
-+  darklor_json_extract(json, "HARDWARE", pif.hardware, sizeof(pif.hardware));
-+  darklor_json_extract(json, "BOARD", pif.board, sizeof(pif.board));
++  static constexpr const char* kFpKeys[] = {"FINGERPRINT", "fingerprint"};
++  static constexpr const char* kBrandKeys[] = {"BRAND", "brand"};
++  static constexpr const char* kMfrKeys[] = {"MANUFACTURER", "manufacturer"};
++  static constexpr const char* kModelKeys[] = {"MODEL", "model"};
++  static constexpr const char* kDeviceKeys[] = {"DEVICE", "device"};
++  static constexpr const char* kProdKeys[] = {"PRODUCT", "product"};
++  static constexpr const char* kRelKeys[] = {"RELEASE", "release"};
++  static constexpr const char* kPatchKeys[] = {"SECURITY_PATCH", "security_patch", "securityPatch"};
++  static constexpr const char* kIdKeys[] = {"ID", "id"};
++  static constexpr const char* kIncKeys[] = {"INCREMENTAL", "incremental"};
++  static constexpr const char* kApiKeys[] = {
++      "DEVICE_INITIAL_SDK_INT", "FIRST_API_LEVEL", "first_api_level", "device_initial_sdk_int",
++  };
++  static constexpr const char* kHwKeys[] = {"HARDWARE", "hardware"};
++  static constexpr const char* kBoardKeys[] = {"BOARD", "board"};
++
++  darklor_json_extract_any(json, kFpKeys, pif.fingerprint, sizeof(pif.fingerprint));
++  darklor_json_extract_any(json, kBrandKeys, pif.brand, sizeof(pif.brand));
++  darklor_json_extract_any(json, kMfrKeys, pif.manufacturer, sizeof(pif.manufacturer));
++  darklor_json_extract_any(json, kModelKeys, pif.model, sizeof(pif.model));
++  darklor_json_extract_any(json, kDeviceKeys, pif.device, sizeof(pif.device));
++  darklor_json_extract_any(json, kProdKeys, pif.product, sizeof(pif.product));
++  darklor_json_extract_any(json, kRelKeys, pif.release, sizeof(pif.release));
++  darklor_json_extract_any(json, kPatchKeys, pif.security_patch, sizeof(pif.security_patch));
++  darklor_json_extract_any(json, kIdKeys, pif.id, sizeof(pif.id));
++  darklor_json_extract_any(json, kIncKeys, pif.incremental, sizeof(pif.incremental));
++  darklor_json_extract_any(json, kApiKeys, pif.first_api_level, sizeof(pif.first_api_level));
++  darklor_json_extract_any(json, kHwKeys, pif.hardware, sizeof(pif.hardware));
++  darklor_json_extract_any(json, kBoardKeys, pif.board, sizeof(pif.board));
 +  darklor_fill_pif_from_fingerprint(&pif);
 +  pif.loaded = pif.fingerprint[0] != '\0' || pif.model[0] != '\0' || pif.brand[0] != '\0';
 +  free(json);
@@ -688,7 +711,7 @@ index a641f12..d407fcc 100644
  // This is public because it was exposed in the NDK. As of 2017-01, ~60 apps reference this symbol.
  // It is set to nullptr and never modified.
  __BIONIC_WEAK_VARIABLE_FOR_NATIVE_BRIDGE
-@@ -73,18 +748,24 @@ __BIONIC_WEAK_FOR_NATIVE_BRIDGE
+@@ -73,18 +771,24 @@ __BIONIC_WEAK_FOR_NATIVE_BRIDGE
  int __system_property_read(const prop_info* pi, char* name, char* value) {
 -  return system_properties.Read(pi, name, value);
 +  if (pi == nullptr || value == nullptr) return system_properties.Read(pi, name, value);

@@ -337,3 +337,6 @@ def test_verified_boot_defaults_and_bionic_pif_parity_for_gms_unstable():
     fn_body = bi[fn_start:]
     assert fn_body.index("darklor_match_verified_boot_prop") < fn_body.index("!g_darklor_prop_state.loaded")
     assert fn_body.index("darklor_is_gms_unstable_process") < fn_body.index("!g_darklor_prop_state.loaded")
+    # Parity with DarkLorProfileCache.java / PifCatalogService.cs lowercase & camelCase pif.json keys.
+    for alias in ('"fingerprint"', '"security_patch"', '"securityPatch"', '"first_api_level"', '"release"'):
+        assert alias in bi, f"bionic/0001 missing pif.json alias {alias}"

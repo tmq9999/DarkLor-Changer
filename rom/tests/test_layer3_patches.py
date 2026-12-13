@@ -56,6 +56,8 @@ def test_keystore2_patch_enforces_virtual_strongbox_and_no_unlocked_tee_fallback
     assert "EncodeKeyDescriptionDer" in p
     assert "CBB_add_asn1_bool(&rot_seq, 1)" in p
     assert "X509_check_private_key" in p
+    for alias in ('"release"', '"security_patch"', '"securityPatch"'):
+        assert alias in p, f"keystore2/0001 darklor_keybox.h missing pif.json alias {alias}"
 
 
 def test_keystore2_patch_handles_pending_keystore_wipe_before_db_open():
