@@ -3,6 +3,20 @@
 All notable changes to DarkLor-Changer are documented here, newest first.
 Format loosely follows [Keep a Changelog](https://keepachangelog.com/); versions track host/ROM milestones, not marketing releases.
 
+## [Unreleased] — Fail-open proxy fix, Xiaomi 15 live gate & Rootless RKP KeyMint 3.0 keybox signer (`darklor.20261213.0423`)
+
+### Fixed (`33e91a0..15ba70f`)
+- **Play Store / GMS internet unblock (`33e91a0`)**: changed `rom/vendor/darklor/init/darklor_failclosed.sh` default to `fail_closed=0` (only arms `DARKLOR_FAILCLOSED` when `/cache/darklor/proxy.conf` exists with a non-empty `host=` and `fail_closed=1`), defaulted `CLEAR_PROXY` to `keep_fail_closed=false`, and unlinked `proxy.conf` in `TproxyManager::Clear()`. Play Store & GMS Checkin now succeed immediately after clean reboot with 0 `ECONNREFUSED`.
+- **Verified-boot props & DroidGuard PIF isolation (`616a334`, `57d5178`, `e1e734f`, `e1c8f95`)**: populated missing `ro.boot.flash.locked=1`, `ro.boot.vbmeta.device_state=locked`, `ro.boot.veritymode=enforcing`, `ro.boot.warranty_bit=0`, `ro.warranty_bit=0`, `ro.is_ever_orange=0` in `system_core/0001`; overrode all 8 verified-boot props (incl. `ro.boot.verifiedbootstate=green`) for `uid >= 10000` in `bionic/0001` and tightened constructor guard to `getuid() != 0` (0 shell `cache_file` AVCs); isolated both Java `DarkLorProfileCache` and native `bionic/0001` inside `com.google.android.gms.unstable` to `/cache/darklor/pif.json` (with full uppercase/lowercase/camelCase parity) or certified stock fallback (never synthetic profile fingerprints) + added `AndroidKeyStoreSpi.engineGetCertificateChain` PIF fallback hook when `keybox.xml` is absent.
+- **Rootless RKP KeyMint 3.0 `keybox.xml` X.509 Attestation Signer (`57d5178`, `e1e734f`, `806c856`, `e1c8f95`, `15ba70f`)**: implemented BoringSSL + `libkeystore2_crypto` X.509 leaf signing in `keystore2/src/km_compat/km_compat.cpp` + `darklor_keybox.h` keeping real Trustonic TEE keypairs (`exportKey`) while signing canonical KeyMint 3.0 (`300/300` on RKP `1.3.6.1.4.1.11129.2.1.30`/`Droid CA*`, matching `O=TEE`/`O=StrongBox`, `CN=Android Keystore Key`, clamped `cert0` validity window, aligned fresh `osPatchLevel`/`vendorPatchLevel`/`bootPatchLevel`, and `attestationApplicationId`); removed `/proc/<pid>/cmdline` AVC path in `darklor_attest.rs`.
+
+### Verified on Physical SM-G965N (`2173758730027ece`, `darklor.20261213.0423`)
+- **Automated tests**: `pytest` **58/58**, `dotnet test host/DarkLorChanger.sln` **72/72**, `host/Assets/flash/SHA256SUMS.txt` **11/11** (`AP_DarkLor.tar` `353c992f...3213b`).
+- **Live Xiaomi 15 Global (`24129PN74G`)**: 43s reboot (`OperationOutcome.Verified`), 5-layer `RUN_SELF_AUDIT` (`Qualcomm sun`, `Adreno (TM) 830` GL+Vulkan, `Android 15`), `Settings -> About phone` verified, `persist.sys.locale=en-US`, Play Store & Checkin live post-reboot, **0** `keystore`/`darklord`/`shell` AVCs, **0** `ErrorCode(-1000)`, **0** VINTF warnings.
+- **Live RKP KeyMint 3.0 proof**: `Finsky` logged `Integrity key attestation record generated successfully.` (`rkp=1 attest_ver=300 km_ver=300 sec_lvl=1 aaid_len=69/101 chain_len=5`), and flipping `pif.json` `osVersion` `150000 -> 130000` flipped Google's signed Play Integrity JSON `deviceAttributes.sdkVersion` `35 -> 33` (confirming Google's backend verified & parsed our leaf cert chain; public Telegram `evokerrkey73.xml` returned `0/3`, consistent with server-side soft-revocation + `Accounts: 0` + no certified A13+ `pif.json`).
+
+---
+
 ## [Unreleased] — Hardware-verified Change fix, BiTGApps v5.1, VINTF clean & 5-layer audit (`darklor.20261213.0201`)
 
 ### Fixed (Live Hardware Gate Remediation — `2f4200a..770a22a`)
