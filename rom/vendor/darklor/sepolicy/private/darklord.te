@@ -66,6 +66,8 @@ set_prop(darklord, system_prop)
 set_prop(darklord, powerctl_prop)
 set_prop(darklord, usb_control_prop)
 set_prop(darklord, ctl_adbd_prop)
+get_prop(darklord, serialno_prop)
 
-# Silence benign libbase/init kmsg logging noise without opening kmsg_device access
+# Silence benign libbase/init kmsg logging and ip rt_tables lookup noise
 dontaudit darklord kmsg_device:chr_file write;
+dontaudit darklord net_data_file:dir search;

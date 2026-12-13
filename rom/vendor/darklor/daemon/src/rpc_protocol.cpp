@@ -670,6 +670,9 @@ bool ApplyUsbModeDefault(const std::string& mode, const ProcessRunner& runner,
 
 bool TriggerScrcpyServiceDefault(const std::string& action) {
 #ifdef __ANDROID__
+    if (action == "start") {
+        (void)android::base::SetProperty("sys.darklor.scrcpy", "idle");
+    }
     return android::base::SetProperty("sys.darklor.scrcpy", action);
 #else
     return action == "start" || action == "stop";

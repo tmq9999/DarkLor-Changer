@@ -42,7 +42,7 @@ struct RpcSessionOptions {
     std::string settings_bin = "/system/bin/settings";
     std::string input_bin = "/system/bin/input";
     std::string push_download_dir = "/sdcard/Download";
-    std::string scrcpy_args_path = "/data/local/tmp/darklor_scrcpy.args";
+    std::string scrcpy_args_path = "/cache/darklor/darklor_scrcpy.args";
     uint16_t tproxy_local_port = 12345;
     int cmd_timeout_ms = 5000;
     int audit_timeout_ms = 20000;

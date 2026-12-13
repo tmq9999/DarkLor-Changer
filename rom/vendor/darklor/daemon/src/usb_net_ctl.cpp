@@ -124,18 +124,34 @@ void EnforceUsbModeIfNeeded(const std::string& cache_dir) {
         return;
     }
     const std::string desired_mode = ReadPersistedUsbMode(cache_dir);
-    if (desired_mode != "rndis" && desired_mode != "ncm") {
+    std::string desired_cfg;
+    bool want_adb = false;
+    if (desired_mode == "rndis" || desired_mode == "ncm") {
+        desired_cfg = desired_mode;
+        want_adb = false;
+    } else if (desired_mode == "rndis_adb") {
+        desired_cfg = "rndis,adb";
+        want_adb = true;
+    } else if (desired_mode == "ncm_adb") {
+        desired_cfg = "ncm,adb";
+        want_adb = true;
+    } else {
         return;
     }
     const std::string current = android::base::GetProperty("sys.usb.config", "");
     const bool adbd_alive = android::base::GetProperty("init.svc.adbd", "") == "running";
-    if (current != desired_mode || adbd_alive) {
+    if (!want_adb && (current != desired_cfg || adbd_alive)) {
         (void)RunArgvWithTimeout({"/system/bin/settings", "put", "global", "adb_enabled", "0"}, 2000, false);
         (void)RunArgvWithTimeout({"/system/bin/settings", "put", "global", "development_settings_enabled", "0"}, 2000, false);
         (void)android::base::SetProperty("ctl.stop", "adbd");
-        (void)android::base::SetProperty("persist.sys.usb.config", desired_mode);
+        (void)android::base::SetProperty("persist.sys.usb.config", desired_cfg);
         (void)android::base::SetProperty("sys.darklor.usb_mode", desired_mode);
-        (void)android::base::SetProperty("sys.usb.config", desired_mode);
+        (void)android::base::SetProperty("sys.usb.config", desired_cfg);
+    } else if (want_adb && (current != desired_cfg || !adbd_alive)) {
+        (void)android::base::SetProperty("persist.sys.usb.config", desired_cfg);
+        (void)android::base::SetProperty("sys.darklor.usb_mode", desired_mode);
+        (void)android::base::SetProperty("sys.usb.config", desired_cfg);
+        (void)android::base::SetProperty("ctl.start", "adbd");
     }
 #else
     (void)cache_dir;

@@ -29,8 +29,11 @@ def test_zero_adb_sepolicy_and_usb_patch_contract():
     assert "shell_data_file" not in te
     assert "allowxperm darklord self:udp_socket ioctl" in te
     assert "r_dir_file(darklord, sysfs_net)" in te
+    assert "get_prop(darklord, serialno_prop)" in te
     pr_te = (ROOT / "rom/vendor/darklor/sepolicy/private/privileged_readers.te").read_text(encoding="utf-8")
     assert "shell" in pr_te and "cache_file:dir search" in pr_te
+    rpc_h = (ROOT / "rom/vendor/darklor/daemon/include/darklor/rpc_protocol.h").read_text(encoding="utf-8")
+    assert "/cache/darklor/darklor_scrcpy.args" in rpc_h
 
     usb_patch = (
         ROOT / "rom/patches/device_samsung_exynos9810-common/0001-darklor-usb-pinned-serial-and-init.patch"
