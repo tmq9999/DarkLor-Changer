@@ -12,6 +12,24 @@ public sealed record HostConfig
     {
         var json = File.ReadAllText(path);
         var config = JsonSerializer.Deserialize<HostConfig>(json, new JsonSerializerOptions { PropertyNameCaseInsensitive = true }) ?? new HostConfig();
+        if (string.IsNullOrWhiteSpace(config.DarklorAuthSecret))
+        {
+            using var doc = JsonDocument.Parse(json);
+            if (doc.RootElement.ValueKind == JsonValueKind.Object)
+            {
+                foreach (var prop in doc.RootElement.EnumerateObject())
+                {
+                    if ((prop.Name.Equals("DARKLOR_AUTH_SECRET", StringComparison.OrdinalIgnoreCase) ||
+                         prop.Name.Equals("DarklorAuthSecret", StringComparison.OrdinalIgnoreCase)) &&
+                        prop.Value.ValueKind == JsonValueKind.String &&
+                        !string.IsNullOrWhiteSpace(prop.Value.GetString()))
+                    {
+                        config = config with { DarklorAuthSecret = prop.Value.GetString() };
+                        break;
+                    }
+                }
+            }
+        }
         if (requireSecretForLiveDevice && string.IsNullOrWhiteSpace(config.DarklorAuthSecret))
         {
             throw new InvalidOperationException("DARKLOR_AUTH_SECRET is missing. Configure host/appsettings.local.json before connecting to a live phone.");

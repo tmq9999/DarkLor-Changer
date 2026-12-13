@@ -264,6 +264,70 @@ public class UiWiringTests
         Assert.Contains(transport.RunLog, c => c.Contains("install"));
     }
 
+    [Fact]
+    public async Task DevicesChangeTab_CatalogFilters_AndHotActions_SendRealDaemonRpcs()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString());
+        await using var daemon = new MockDarkLordServer(Secret);
+        await daemon.StartAsync();
+        var (services, transport) = MakeServices(daemon.Port, dir);
+        transport.DevicesOutput = "List of devices attached\nDEV_PRO_1\tdevice\n";
+
+        using var tab = CreateHeadless(() => new DevicesChangeTab(services));
+        await tab.RefreshDevicesAsync();
+
+        tab.SelectedBrand = "Xiaomi";
+        tab.SelectedOs = "15";
+        tab.SelectedCountryIso = "vn";
+        tab.SelectedSdkMode = "upward_safe";
+        var preview = tab.PreviewRandomProfile();
+        Assert.Equal("Xiaomi", preview.Build.Brand, ignoreCase: true);
+        Assert.Equal("15", preview.Build.Release);
+        Assert.Equal("vn", preview.Telephony.SimCountryIso, ignoreCase: true);
+
+        tab.ProxyInput = "198.51.100.42:1080:user1:pass1";
+        var setProxy = await tab.SetProxyAsync();
+        Assert.Equal(OperationOutcome.Accepted, setProxy!.Outcome);
+        Assert.Equal("SET_PROXY", daemon.LastCommand);
+
+        var clearProxy = await tab.ClearProxyAsync();
+        Assert.Equal(OperationOutcome.Accepted, clearProxy!.Outcome);
+        Assert.Equal("CLEAR_PROXY", daemon.LastCommand);
+
+        var sim = await tab.ChangeSimOnlyAsync();
+        Assert.Equal(OperationOutcome.Accepted, sim!.Outcome);
+        Assert.Equal("HOT_UPDATE_SIM", daemon.LastCommand);
+
+        var loc = await tab.ChangeLocationOnlyAsync();
+        Assert.Equal(OperationOutcome.Accepted, loc!.Outcome);
+        Assert.Equal("HOT_UPDATE_LOCATION", daemon.LastCommand);
+
+        var bat = await tab.ApplyBatteryAsync();
+        Assert.Equal(OperationOutcome.Accepted, bat!.Outcome);
+        Assert.Equal("SET_BATTERY", daemon.LastCommand);
+
+        var wipe = await tab.WipeOnlyAsync();
+        Assert.Equal(OperationOutcome.Accepted, wipe!.Outcome);
+        Assert.Equal("WIPE_CLEAN", daemon.LastCommand);
+    }
+
+    [Fact]
+    public void HostConfig_Load_AcceptsUpperSnakeDarklorAuthSecretKey()
+    {
+        var tmp = Path.Combine(Path.GetTempPath(), $"darklor-cfg-{Guid.NewGuid():N}.json");
+        try
+        {
+            File.WriteAllText(tmp, "{\"DARKLOR_AUTH_SECRET\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"Api\":{\"Port\":8899}}");
+            var cfg = HostConfig.Load(tmp, requireSecretForLiveDevice: true);
+            Assert.Equal("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", cfg.DarklorAuthSecret);
+            Assert.Equal(8899, cfg.Api.Port);
+        }
+        finally
+        {
+            try { File.Delete(tmp); } catch { }
+        }
+    }
+
     private sealed class FakeAdb : IAdbTransport
     {
         private readonly int _port;

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using DarkLor.Core;
 using DarkLor.Core.Backup;
 using DarkLor.Core.Devices;
@@ -22,34 +23,68 @@ public class BackupRestoreTab : UserControl
 
     public BackupRestoreTab() : this(null, enableVerifiedBackupRestore: false) { }
 
-    // Backup/Restore device actions are disabled by default until verified end-to-end
+    // Backup/Restore device actions remain disabled by default until verified end-to-end
     // on hardware (Stabilization T1). Callers/tests with a verified daemon may opt in.
     public BackupRestoreTab(HostServices? services, bool enableVerifiedBackupRestore = false)
     {
         _services = services;
-        _list = new ListBox { Dock = DockStyle.Fill };
-        var panel = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 56, AutoScroll = true, WrapContents = false };
-        _backupBtn = new Button { Text = Strings.Get("Btn_Backup"), Width = 130, Enabled = enableVerifiedBackupRestore };
-        _backupBtn.Click += async (_, _) => await BackupAsync();
-        _restoreBtn = new Button { Text = Strings.Get("Btn_Restore"), Width = 130, Enabled = enableVerifiedBackupRestore };
-        _restoreBtn.Click += async (_, _) => await RestoreAsync();
-        _statusLabel = new Label
-        {
-            Text = enableVerifiedBackupRestore ? Strings.Get("Msg_Ready") : Strings.Get("Msg_BackupDisabled"),
-            AutoSize = true,
-            Margin = new Padding(10, 8, 2, 2),
-            ForeColor = enableVerifiedBackupRestore ? Color.DarkSlateGray : Color.DarkOrange,
-        };
-        panel.Controls.Add(_backupBtn);
-        panel.Controls.Add(_restoreBtn);
-        panel.Controls.Add(_statusLabel);
+        DarkLorTheme.StyleControl(this);
 
-        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 2 };
-        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        layout.Controls.Add(_list, 0, 0);
-        layout.Controls.Add(panel, 0, 1);
-        Controls.Add(layout);
+        var banner = new Panel
+        {
+            Dock = DockStyle.Top,
+            Height = 40,
+            BackColor = DarkLorTheme.BgSurface,
+            Padding = new Padding(10, 8, 10, 8),
+        };
+        _statusLabel = DarkLorTheme.CreateLabel(
+            enableVerifiedBackupRestore ? Strings.Get("Msg_Ready") : Strings.Get("Msg_BackupDisabled"),
+            bold: true);
+        _statusLabel.ForeColor = enableVerifiedBackupRestore ? Color.FromArgb(74, 222, 128) : Color.FromArgb(251, 191, 36);
+        banner.Controls.Add(_statusLabel);
+
+        var grp = DarkLorTheme.CreateGroup("Danh sách file Backup (.tar.zst)");
+        grp.Dock = DockStyle.Fill;
+        _list = new ListBox { Dock = DockStyle.Fill };
+        DarkLorTheme.StyleListBox(_list);
+        grp.Controls.Add(_list);
+
+        var panel = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Bottom,
+            Height = 52,
+            BackColor = DarkLorTheme.BgSurface,
+            Padding = new Padding(8, 8, 8, 8),
+            AutoScroll = true,
+            WrapContents = false,
+        };
+        _backupBtn = DarkLorTheme.CreateButton(Strings.Get("Btn_Backup"), DarkLorTheme.AccentBlue, width: 130, height: 34);
+        _backupBtn.Enabled = enableVerifiedBackupRestore;
+        _backupBtn.Click += async (_, _) => await BackupAsync();
+
+        _restoreBtn = DarkLorTheme.CreateButton(Strings.Get("Btn_Restore"), DarkLorTheme.AccentTeal, width: 130, height: 34);
+        _restoreBtn.Enabled = enableVerifiedBackupRestore;
+        _restoreBtn.Click += async (_, _) => await RestoreAsync();
+
+        var refreshBtn = DarkLorTheme.CreateButton(Strings.Get("Btn_Refresh"), width: 110, height: 34);
+        refreshBtn.Click += (_, _) => RefreshList();
+
+        var openFolderBtn = DarkLorTheme.CreateButton("Mở thư mục Backup", width: 155, height: 34);
+        openFolderBtn.Click += (_, _) =>
+        {
+            var dir = _services?.BackupManager.RootDir;
+            if (!string.IsNullOrWhiteSpace(dir))
+            {
+                Directory.CreateDirectory(dir);
+                Process.Start(new ProcessStartInfo("explorer.exe", dir) { UseShellExecute = true });
+            }
+        };
+
+        panel.Controls.AddRange(new Control[] { _backupBtn, _restoreBtn, refreshBtn, openFolderBtn });
+
+        Controls.Add(grp);
+        Controls.Add(panel);
+        Controls.Add(banner);
 
         if (services != null) RefreshList();
     }
@@ -173,9 +208,9 @@ public class BackupRestoreTab : UserControl
         };
         _statusLabel.ForeColor = result.Outcome switch
         {
-            OperationOutcome.Verified => Color.DarkGreen,
-            OperationOutcome.Unverified or OperationOutcome.Accepted => Color.DarkOrange,
-            _ => Color.Firebrick,
+            OperationOutcome.Verified => Color.FromArgb(74, 222, 128),
+            OperationOutcome.Unverified or OperationOutcome.Accepted => Color.FromArgb(251, 191, 36),
+            _ => Color.FromArgb(248, 113, 113),
         };
     }
 }

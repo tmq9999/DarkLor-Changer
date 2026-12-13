@@ -11,35 +11,59 @@ internal static class Program
         ApplicationConfiguration.Initialize();
 
         HostServices? services = null;
-        var configPath = Path.Combine(AppContext.BaseDirectory, "appsettings.local.json");
-        var examplePath = Path.Combine(AppContext.BaseDirectory, "appsettings.example.json");
-        var secret = Environment.GetEnvironmentVariable("DARKLOR_AUTH_SECRET");
+        string? loadedConfigPath = null;
+        var envSecret = Environment.GetEnvironmentVariable("DARKLOR_AUTH_SECRET");
         try
         {
-            var path = File.Exists(configPath) ? configPath : examplePath;
+            var localPath = FindConfigFile("appsettings.local.json");
+            var examplePath = FindConfigFile("appsettings.example.json");
+            var path = localPath ?? examplePath;
+            loadedConfigPath = path;
+
             HostConfig config;
-            if (File.Exists(path))
+            if (path != null && File.Exists(path))
             {
                 config = HostConfig.Load(path);
-                if (!string.IsNullOrWhiteSpace(secret))
-                    config = config with { DarklorAuthSecret = secret };
+                if (!string.IsNullOrWhiteSpace(envSecret))
+                    config = config with { DarklorAuthSecret = envSecret };
             }
             else
             {
-                config = new HostConfig { DarklorAuthSecret = secret };
+                config = new HostConfig { DarklorAuthSecret = envSecret };
             }
+
             if (!string.IsNullOrWhiteSpace(config.DarklorAuthSecret))
             {
-                config = config with { BackupRoot = Path.Combine(AppContext.BaseDirectory, config.BackupRoot) };
+                var backupRoot = Path.IsPathRooted(config.BackupRoot)
+                    ? config.BackupRoot
+                    : Path.Combine(AppContext.BaseDirectory, config.BackupRoot);
+                config = config with { BackupRoot = backupRoot };
                 Directory.CreateDirectory(config.BackupRoot);
                 services = new HostServices(config);
             }
         }
         catch (Exception ex)
         {
-            MessageBox.Show($"Host services unavailable: {ex.Message}\nUI will run read-only.", "DarkLor", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            MessageBox.Show($"Host services unavailable: {ex.Message}\nUI will run read-only.", "DarkLor Changer", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
 
-        Application.Run(new MainForm(services));
+        Application.Run(new MainForm(services, loadedConfigPath));
+    }
+
+    private static string? FindConfigFile(string fileName)
+    {
+        var baseDir = new DirectoryInfo(AppContext.BaseDirectory);
+        for (var dir = baseDir; dir != null; dir = dir.Parent)
+        {
+            var direct = Path.Combine(dir.FullName, fileName);
+            if (File.Exists(direct)) return direct;
+            var underHost = Path.Combine(dir.FullName, "host", fileName);
+            if (File.Exists(underHost)) return underHost;
+        }
+        var cwdDirect = Path.Combine(Directory.GetCurrentDirectory(), fileName);
+        if (File.Exists(cwdDirect)) return cwdDirect;
+        var cwdHost = Path.Combine(Directory.GetCurrentDirectory(), "host", fileName);
+        if (File.Exists(cwdHost)) return cwdHost;
+        return null;
     }
 }

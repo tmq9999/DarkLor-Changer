@@ -12,10 +12,12 @@
   </ItemGroup>
   <Target Name="CopyAssets" AfterTargets="Publish">
     <ItemGroup>
-      <AssetFiles Include="..\Assets\**\*" />
+      <AssetFiles Include="..\Assets\**\*" Exclude="..\Assets\flash\**\*" />
       <CatalogFiles Include="..\..\shared\catalogs\**\*" />
     </ItemGroup>
     <Copy SourceFiles="@(AssetFiles)" DestinationFiles="@(AssetFiles->'$(PublishDir)\Assets\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
     <Copy SourceFiles="@(CatalogFiles)" DestinationFiles="@(CatalogFiles->'$(PublishDir)\shared\catalogs\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="..\appsettings.local.json" DestinationFolder="$(PublishDir)" Condition="Exists('..\appsettings.local.json')" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="..\appsettings.example.json" DestinationFolder="$(PublishDir)" Condition="Exists('..\appsettings.example.json')" SkipUnchangedFiles="true" />
   </Target>
 </Project>
