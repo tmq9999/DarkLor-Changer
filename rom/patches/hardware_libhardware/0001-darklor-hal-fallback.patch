@@ -1,0 +1,19 @@
+diff --git a/hardware.c b/hardware.c
+index 6e72ce9f..020f27df 100644
+--- a/hardware.c
++++ b/hardware.c
+@@ -234,6 +234,14 @@ int hw_get_module_by_class(const char *class_id, const char *inst,
+         }
+     }
+ 
++    /* DarkLor: resolve real star2lte/exynos9810 HALs when ro.hardware.* are spoofed for app UIDs. */
++    if (hw_module_exists(path, sizeof(path), name, "exynos9810") == 0) {
++        goto found;
++    }
++    if (hw_module_exists(path, sizeof(path), name, "mali") == 0) {
++        goto found;
++    }
++
+     /* Nothing found, try the default */
+     if (hw_module_exists(path, sizeof(path), name, "default") == 0) {
+         goto found;

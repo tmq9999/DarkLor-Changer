@@ -1,0 +1,31 @@
+diff --git a/opengl/libs/EGL/Loader.cpp b/opengl/libs/EGL/Loader.cpp
+index 65c3c49b1b..a3125b1a90 100644
+--- a/opengl/libs/EGL/Loader.cpp
++++ b/opengl/libs/EGL/Loader.cpp
+@@ -249,6 +249,11 @@ void* Loader::open(egl_connection_t* cnx)
+         }
+     }
+ 
++    if (!hnd) {
++        // DarkLor: fallback to physical Mali EGL driver when ro.hardware.egl is spoofed for apps.
++        hnd = attempt_to_load_system_driver(cnx, "mali", true);
++    }
++
+     if (!hnd) {
+         // Can't find graphics driver by appending system properties, now search for the exact name
+         // without any suffix of the GLES userspace driver in both locations.
+diff --git a/vulkan/libvulkan/driver.cpp b/vulkan/libvulkan/driver.cpp
+index 766451824a..d814830b7c 100644
+--- a/vulkan/libvulkan/driver.cpp
++++ b/vulkan/libvulkan/driver.cpp
+@@ -192,6 +192,10 @@ int LoadDriver(android_namespace_t* library_namespace,
+         if (so)
+             break;
+     }
++    if (!so && !library_namespace) {
++        // DarkLor: fallback to physical Mali Vulkan driver when ro.hardware.vulkan is spoofed.
++        so = android_load_sphal_library("vulkan.mali.so", LIB_DL_FLAGS);
++    }
+     if (!so)
+         return -ENOENT;
+ 

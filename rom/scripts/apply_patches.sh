@@ -43,6 +43,7 @@ apply_tree system/sepolicy system_core sepolicy_only
 apply_tree bionic bionic
 apply_tree device/samsung/exynos9810-common device_samsung_exynos9810-common
 apply_tree device/samsung/star2lte device_samsung_star2lte
+apply_tree hardware/libhardware hardware_libhardware
 apply_tree frameworks/native frameworks_native
 apply_tree frameworks/av frameworks_av
 apply_tree system/security system_security_keystore2
