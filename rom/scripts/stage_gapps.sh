@@ -28,7 +28,7 @@ mkdir -p \
 extract_tar_xz() {
   local member="$1"
   local target="$2"
-  unzip -p "${GAPPS_ZIP}" "${member}" | tar -xJf - -C "${target}"
+  unzip -p "${GAPPS_ZIP}" "${member}" | tar --no-same-owner --no-same-permissions -xJf - -C "${target}"
 }
 
 echo ">>> Extracting core BiTGApps APKs (excluding SetupWizard, GoogleRestore, ExtServices, ExtShared, PlayStoreOverlay)"
@@ -131,5 +131,9 @@ for i in "${!COPY_FILES[@]}"; do
     printf '    $(DARKLOR_GAPPS_DIR)/%s:$(TARGET_COPY_OUT_SYSTEM)/%s\n' "${rel}" "${rel}" >> "${DEST_DIR}/gapps.mk"
   fi
 done
+
+# Normalize permissions (BiTGApps tarballs contain 0740/non-root entries that break sandboxed cp)
+find "${DEST_DIR}" -type d -exec chmod 0755 {} +
+find "${DEST_DIR}" -type f -exec chmod 0644 {} +
 
 echo ">>> Staged GApps into ${DEST_DIR} (${#PRIV_APPS[@]} priv-apps, ${#SYS_APPS[@]} system apps, ${total} copied config/jar/cert files)"
