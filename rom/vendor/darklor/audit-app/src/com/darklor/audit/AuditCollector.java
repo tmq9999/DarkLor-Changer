@@ -5,11 +5,14 @@ import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.pm.FeatureInfo;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.hardware.Sensor;
 import android.hardware.SensorManager;
 import android.location.LocationManager;
+import android.media.MediaCodecInfo;
+import android.media.MediaCodecList;
 import android.media.MediaDrm;
 import android.net.ConnectivityManager;
 import android.net.Network;
@@ -18,18 +21,56 @@ import android.net.wifi.WifiInfo;
 import android.net.wifi.WifiManager;
 import android.os.BatteryManager;
 import android.os.Build;
+import android.os.Process;
 import android.provider.Settings;
+import android.security.keystore.KeyGenParameterSpec;
+import android.security.keystore.KeyProperties;
 import android.telephony.TelephonyManager;
+import android.util.Base64;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.lang.reflect.Method;
+import java.nio.charset.StandardCharsets;
+import java.security.KeyPairGenerator;
+import java.security.KeyStore;
+import java.security.cert.Certificate;
+import java.security.spec.ECGenParameterSpec;
 import java.util.List;
 import java.util.UUID;
 
 public final class AuditCollector {
     private static final UUID WIDEVINE = new UUID(0xedef8ba979d64aceL, 0xa3c827dcd51d21edL);
+    private static final String[] VERIFIED_BOOT_AND_ID_PROPS = new String[] {
+            "ro.boot.vbmeta.digest",
+            "ro.boot.verifiedbootstate",
+            "ro.boot.flash.locked",
+            "ro.boot.vbmeta.device_state",
+            "ro.boot.veritymode",
+            "ro.product.first_api_level",
+            "ro.modversion",
+            "gsm.version.ril-impl",
+            "ro.com.google.clientidbase",
+            "ro.com.google.clientidbase.ms",
+            "ro.com.google.clientidbase.am",
+            "ro.com.google.clientidbase.yt",
+            "ro.com.google.clientidbase.gmm",
+            "ro.hardware.egl",
+            "ro.hardware.vulkan",
+            "ro.hardware.gralloc",
+            "ro.hardware.keystore",
+            "ro.build.tags",
+            "ro.build.type",
+            "ro.build.flavor",
+            "ro.build.description",
+            "ro.bootloader",
+            "gsm.version.baseband",
+            "ro.board.platform",
+            "ro.hardware",
+            "ro.product.board",
+    };
+
     private AuditCollector() {}
     static { System.loadLibrary("darklor_audit_probe"); }
     private static native String nativeProbeJson();
@@ -116,6 +157,7 @@ public final class AuditCollector {
         JSONObject out = new JSONObject();
         JSONObject probe = new JSONObject(nativeProbeJson());
         out.put("schema_version", 1);
+        out.put("uid", Process.myUid());
         out.put("profile_id", System.getProperty("darklor.profile_id", "unknown"));
         out.put("kernel", probe.getJSONObject("kernel"));
 
@@ -142,17 +184,29 @@ public final class AuditCollector {
                 .put("prop_patch", getSystemProperty("ro.build.version.security_patch", Build.VERSION.SECURITY_PATCH)));
         out.put("properties", props);
 
+        JSONObject vbProps = new JSONObject();
+        for (String key : VERIFIED_BOOT_AND_ID_PROPS) {
+            vbProps.put(key, getSystemProperty(key, ""));
+        }
+        out.put("verified_boot_props", vbProps);
+        if (probe.has("all_props")) {
+            out.put("all_props", probe.getJSONObject("all_props"));
+            out.put("all_props_count", probe.optInt("all_props_count", 0));
+            out.put("all_props_total", probe.optInt("all_props_total", 0));
+            out.put("all_props_truncated", probe.optBoolean("all_props_truncated", false));
+        }
+
         JSONObject gfxDrm = probe.getJSONObject("native_gfx_drm");
-        try {
-            String wv = widevineId();
-            if (wv != null && wv.matches("[0-9a-fA-F]{64}")) {
-                gfxDrm.put("widevine_device_unique_id_hex", wv);
-            }
-        } catch (Throwable ignored) {
-            // Keep 64-hex zero fallback when Widevine MediaDrm is unavailable.
+        JSONObject wvInfo = collectWidevine();
+        gfxDrm.put("widevine", wvInfo);
+        String wvHex = wvInfo.optString("device_unique_id_hex", "");
+        if (wvHex.matches("[0-9a-fA-F]{64}")) {
+            gfxDrm.put("widevine_device_unique_id_hex", wvHex);
         }
         out.put("native_gfx_drm", gfxDrm);
 
+        out.put("media_codecs", collectMediaCodecs());
+        out.put("attestation", collectAttestation());
         out.put("framework", framework(c));
 
         JSONObject stealth = probe.getJSONObject("stealth_integrity");
@@ -163,6 +217,92 @@ public final class AuditCollector {
                 safeSettingGlobal(cr, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, "0"));
         stealth.put("mock_location_visible", safeSettingSecure(cr, "mock_location", "0"));
         out.put("stealth_integrity", stealth);
+        return out;
+    }
+
+    private static JSONArray collectMediaCodecs() {
+        JSONArray arr = new JSONArray();
+        try {
+            MediaCodecList list = new MediaCodecList(MediaCodecList.ALL_CODECS);
+            MediaCodecInfo[] infos = list.getCodecInfos();
+            if (infos != null) {
+                for (MediaCodecInfo info : infos) {
+                    if (info == null) continue;
+                    arr.put(new JSONObject()
+                            .put("name", info.getName() == null ? "" : info.getName())
+                            .put("canonical_name", info.getCanonicalName() == null ? "" : info.getCanonicalName())
+                            .put("is_encoder", info.isEncoder())
+                            .put("is_hardware_accelerated", info.isHardwareAccelerated())
+                            .put("is_vendor", info.isVendor()));
+                }
+            }
+        } catch (Throwable ignored) {
+            // Return partial or empty codec list on MediaCodecList failure.
+        }
+        return arr;
+    }
+
+    private static JSONObject collectAttestation() {
+        JSONObject res = new JSONObject();
+        try {
+            res.put("ec", generateAttestedKey("darklor_audit_ec", true));
+        } catch (Throwable t) {
+            try {
+                res.put("ec", new JSONObject().put("ok", false).put("error", t.toString()));
+            } catch (Exception ignored) {}
+        }
+        try {
+            res.put("rsa", generateAttestedKey("darklor_audit_rsa", false));
+        } catch (Throwable t) {
+            try {
+                res.put("rsa", new JSONObject().put("ok", false).put("error", t.toString()));
+            } catch (Exception ignored) {}
+        }
+        return res;
+    }
+
+    private static JSONObject generateAttestedKey(String alias, boolean isEc) throws Exception {
+        JSONObject out = new JSONObject();
+        KeyStore ks = KeyStore.getInstance("AndroidKeyStore");
+        ks.load(null);
+        try {
+            ks.deleteEntry(alias);
+        } catch (Throwable ignored) {}
+        try {
+            KeyPairGenerator kpg = KeyPairGenerator.getInstance(
+                    isEc ? KeyProperties.KEY_ALGORITHM_EC : KeyProperties.KEY_ALGORITHM_RSA,
+                    "AndroidKeyStore");
+            KeyGenParameterSpec.Builder b = new KeyGenParameterSpec.Builder(
+                    alias,
+                    KeyProperties.PURPOSE_SIGN | KeyProperties.PURPOSE_VERIFY)
+                    .setDigests(KeyProperties.DIGEST_SHA256)
+                    .setAttestationChallenge("darklor-adversarial-audit".getBytes(StandardCharsets.UTF_8));
+            if (isEc) {
+                b.setAlgorithmParameterSpec(new ECGenParameterSpec("secp256r1"));
+            } else {
+                b.setKeySize(2048);
+                b.setSignaturePaddings(KeyProperties.SIGNATURE_PADDING_RSA_PKCS1);
+            }
+            kpg.initialize(b.build());
+            kpg.generateKeyPair();
+            Certificate[] chain = ks.getCertificateChain(alias);
+            JSONArray chainB64 = new JSONArray();
+            if (chain != null) {
+                for (Certificate cert : chain) {
+                    chainB64.put(Base64.encodeToString(cert.getEncoded(), Base64.NO_WRAP));
+                }
+            }
+            out.put("ok", chainB64.length() > 0);
+            out.put("chain_len", chainB64.length());
+            out.put("chain_b64", chainB64);
+        } catch (Throwable t) {
+            out.put("ok", false);
+            out.put("error", t.getClass().getName() + ": " + (t.getMessage() == null ? "" : t.getMessage()));
+        } finally {
+            try {
+                ks.deleteEntry(alias);
+            } catch (Throwable ignored) {}
+        }
         return out;
     }
 
@@ -236,7 +376,9 @@ public final class AuditCollector {
                     for (Sensor s : list) {
                         sensors.put(new JSONObject()
                                 .put("name", s.getName() == null ? "" : s.getName())
-                                .put("vendor", s.getVendor() == null ? "" : s.getVendor()));
+                                .put("vendor", s.getVendor() == null ? "" : s.getVendor())
+                                .put("type", s.getType())
+                                .put("string_type", s.getStringType() == null ? "" : s.getStringType()));
                     }
                 }
             }
@@ -263,6 +405,7 @@ public final class AuditCollector {
         f.put("battery", batObj);
 
         JSONArray pk = new JSONArray();
+        JSONArray features = new JSONArray();
         try {
             PackageManager pm = c.getPackageManager();
             if (pm != null) {
@@ -274,24 +417,51 @@ public final class AuditCollector {
                         }
                     }
                 }
+                FeatureInfo[] feats = pm.getSystemAvailableFeatures();
+                if (feats != null) {
+                    for (FeatureInfo fi : feats) {
+                        if (fi != null && fi.name != null) {
+                            features.put(fi.name);
+                        }
+                    }
+                }
             }
         } catch (Throwable ignored) {
-            // Return empty array on package query failure.
+            // Return empty arrays on package query failure.
         }
         f.put("visible_packages", pk);
+        f.put("system_features", features);
         return f;
     }
 
-    static String widevineId() throws Exception {
-        MediaDrm drm = new MediaDrm(WIDEVINE);
+    private static String safeDrmProp(MediaDrm drm, String key) {
         try {
-            byte[] id = drm.getPropertyByteArray("deviceUniqueId");
-            if (id == null) return "";
-            StringBuilder hex = new StringBuilder(id.length * 2);
-            for (byte b : id) hex.append(String.format("%02x", b));
-            return hex.toString();
-        } finally {
-            drm.close();
+            String v = drm.getPropertyString(key);
+            return v == null ? "" : v;
+        } catch (Throwable ignored) {
+            return "";
         }
+    }
+
+    private static JSONObject collectWidevine() {
+        JSONObject wv = new JSONObject();
+        try (MediaDrm drm = new MediaDrm(WIDEVINE)) {
+            byte[] id = drm.getPropertyByteArray("deviceUniqueId");
+            StringBuilder hex = new StringBuilder(id == null ? 0 : id.length * 2);
+            if (id != null) {
+                for (byte b : id) hex.append(String.format("%02x", b));
+            }
+            wv.put("device_unique_id_hex", hex.toString());
+            wv.put("security_level", safeDrmProp(drm, "securityLevel"));
+            wv.put("vendor", safeDrmProp(drm, "vendor"));
+            wv.put("version", safeDrmProp(drm, "version"));
+            wv.put("description", safeDrmProp(drm, "description"));
+            wv.put("algorithms", safeDrmProp(drm, "algorithms"));
+        } catch (Throwable t) {
+            try {
+                wv.put("error", t.getClass().getSimpleName());
+            } catch (Exception ignored) {}
+        }
+        return wv;
     }
 }
