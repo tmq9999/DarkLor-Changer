@@ -1,8 +1,9 @@
 diff --git a/libc/bionic/system_property_api.cpp b/libc/bionic/system_property_api.cpp
-index a641f12..d407fcc 100644
+index a641f12..e15a8b0 100644
 --- a/libc/bionic/system_property_api.cpp
 +++ b/libc/bionic/system_property_api.cpp
-@@ -34,10 +34,709 @@
+@@ -33,11 +33,971 @@
+ #include <system_properties/system_properties.h>
  
  #include "private/bionic_defs.h"
  
@@ -15,16 +16,17 @@ index a641f12..d407fcc 100644
  static SystemProperties system_properties;
  static_assert(__is_trivially_constructible(SystemProperties),
                "System Properties must be trivially constructable");
- 
++
 +namespace {
 +
 +constexpr char DARKLOR_PROFILE_PATH[] = "/cache/darklor/profile.kv";
 +constexpr char DARKLOR_PIF_PATH[] = "/cache/darklor/pif.json";
++constexpr char DARKLOR_KEYBOX_PATH[] = "/cache/darklor/keybox.xml";
 +constexpr size_t DARKLOR_PROFILE_MAX = 65536;
 +constexpr size_t DARKLOR_PIF_MAX = 16384;
 +
 +constexpr const char* kDarklorPartitions[] = {
-+    "", "system.", "vendor.", "odm.", "product.", "system_ext.", "bootimage.",
++    "", "system.", "vendor.", "odm.", "product.", "system_ext.", "bootimage.", "vendor_dlkm.",
 +};
 +
 +// Certified stock star2ltexx fallback for com.google.android.gms.unstable when pif.json is absent.
@@ -65,20 +67,65 @@ index a641f12..d407fcc 100644
 +
 +struct DarklorPropState {
 +  bool loaded = false;
++  bool has_keybox = false;
 +  pid_t preload_pid = 0;
 +  int sdk = 0;
 +  bool downward_full = false;
++  int spoof_vending_sdk = -1;     // -1 = unset (auto when !has_keybox), 0 = false, 1 = true
++  int spoof_vending_finger = -1;  // -1 = unset, 0 = false, 1 = true
 +  char hardware[PROP_VALUE_MAX] = {};
 +  char serialno[PROP_VALUE_MAX] = {};
 +  char board[PROP_VALUE_MAX] = {};
 +  char platform[PROP_VALUE_MAX] = {};
 +  char release[PROP_VALUE_MAX] = {};
 +  char security_patch[PROP_VALUE_MAX] = {};
++  char brand[PROP_VALUE_MAX] = {};
++  char manufacturer[PROP_VALUE_MAX] = {};
++  char model[PROP_VALUE_MAX] = {};
++  char device[PROP_VALUE_MAX] = {};
++  char product[PROP_VALUE_MAX] = {};
++  char fingerprint[256] = {};
++  char id[PROP_VALUE_MAX] = {};
++  char display_id[PROP_VALUE_MAX] = {};
++  char incremental[PROP_VALUE_MAX] = {};
++  char build_date[PROP_VALUE_MAX] = {};
++  char build_date_utc[PROP_VALUE_MAX] = {};
 +  char native_sdk_prop_packages[4096] = {};
 +  DarklorPifState pif;
 +};
 +
 +DarklorPropState g_darklor_prop_state;
++
++bool darklor_starts_with(const char* s, const char* prefix) {
++  if (s == nullptr || prefix == nullptr) return false;
++  return strncmp(s, prefix, strlen(prefix)) == 0;
++}
++
++bool darklor_is_hidden_prop(const char* name) {
++  if (name == nullptr) return false;
++  return darklor_starts_with(name, "ro.lineage.") ||
++         darklor_starts_with(name, "persist.lineage.") ||
++         darklor_starts_with(name, "ro.lineagelegal.") ||
++         darklor_starts_with(name, "init.svc.darklor") ||
++         darklor_starts_with(name, "init.svc_debug_pid.darklor") ||
++         darklor_starts_with(name, "ro.darklor.");
++}
++
++bool darklor_ascii_ieq_n(const char* a, const char* b, size_t n) {
++  for (size_t i = 0; i < n; ++i) {
++    unsigned char ca = static_cast<unsigned char>(a[i]);
++    unsigned char cb = static_cast<unsigned char>(b[i]);
++    if (ca >= 'A' && ca <= 'Z') ca = static_cast<unsigned char>(ca - 'A' + 'a');
++    if (cb >= 'A' && cb <= 'Z') cb = static_cast<unsigned char>(cb - 'A' + 'a');
++    if (ca != cb) return false;
++  }
++  return true;
++}
++
++bool darklor_is_json_delim(char c) {
++  return c == '\0' || c == ' ' || c == '\t' || c == '\r' || c == '\n' ||
++         c == ',' || c == '}' || c == ']';
++}
 +
 +void darklor_copy_slice(const char* src, size_t len, char* out, size_t out_size) {
 +  if (out == nullptr || out_size == 0) return;
@@ -225,6 +272,81 @@ index a641f12..d407fcc 100644
 +  return false;
 +}
 +
++bool darklor_json_extract_bool(const char* json, const char* key, int* out_tristate) {
++  if (json == nullptr || key == nullptr || out_tristate == nullptr) return false;
++  const size_t key_len = strlen(key);
++  const char* p = json;
++  while ((p = strchr(p, '"')) != nullptr) {
++    ++p;
++    const char* key_start = p;
++    while (*p != '\0' && *p != '"') {
++      if (*p == '\\' && p[1] != '\0') {
++        p += 2;
++      } else {
++        ++p;
++      }
++    }
++    if (*p != '"') return false;
++    const size_t found_len = static_cast<size_t>(p - key_start);
++    ++p;
++    const char* after = p;
++    while (*after == ' ' || *after == '\t' || *after == '\r' || *after == '\n') ++after;
++    if (*after != ':') continue;
++    ++after;
++    while (*after == ' ' || *after == '\t' || *after == '\r' || *after == '\n') ++after;
++    if (found_len != key_len || strncmp(key_start, key, key_len) != 0) {
++      continue;
++    }
++    if (*after == '"') {
++      ++after;
++      const char* vstart = after;
++      while (*after != '\0' && *after != '"') ++after;
++      if (*after != '"') return false;
++      const size_t vlen = static_cast<size_t>(after - vstart);
++      if ((vlen == 4 && darklor_ascii_ieq_n(vstart, "true", 4)) ||
++          (vlen == 1 && vstart[0] == '1')) {
++        *out_tristate = 1;
++        return true;
++      }
++      if ((vlen == 5 && darklor_ascii_ieq_n(vstart, "false", 5)) ||
++          (vlen == 1 && vstart[0] == '0')) {
++        *out_tristate = 0;
++        return true;
++      }
++      return false;
++    }
++    if (darklor_ascii_ieq_n(after, "true", 4) && darklor_is_json_delim(after[4])) {
++      *out_tristate = 1;
++      return true;
++    }
++    if (darklor_ascii_ieq_n(after, "false", 5) && darklor_is_json_delim(after[5])) {
++      *out_tristate = 0;
++      return true;
++    }
++    if (after[0] == '1' && darklor_is_json_delim(after[1])) {
++      *out_tristate = 1;
++      return true;
++    }
++    if (after[0] == '0' && darklor_is_json_delim(after[1])) {
++      *out_tristate = 0;
++      return true;
++    }
++    return false;
++  }
++  return false;
++}
++
++template <size_t N>
++bool darklor_json_extract_bool_any(const char* json, const char* const (&keys)[N],
++                                   int* out_tristate) {
++  for (size_t i = 0; i < N; ++i) {
++    if (darklor_json_extract_bool(json, keys[i], out_tristate)) {
++      return true;
++    }
++  }
++  return false;
++}
++
 +void darklor_fill_pif_from_fingerprint(DarklorPifState* pif) {
 +  if (pif->fingerprint[0] == '\0') return;
 +  // Format: BRAND/PRODUCT/DEVICE:RELEASE/ID/INCREMENTAL:TYPE/TAGS
@@ -330,6 +452,39 @@ index a641f12..d407fcc 100644
 +  darklor_kv_value(kv, "BUILD_SECURITY_PATCH",
 +                   g_darklor_prop_state.security_patch,
 +                   sizeof(g_darklor_prop_state.security_patch));
++  darklor_kv_value(kv, "BUILD_BRAND",
++                   g_darklor_prop_state.brand,
++                   sizeof(g_darklor_prop_state.brand));
++  darklor_kv_value(kv, "BUILD_MANUFACTURER",
++                   g_darklor_prop_state.manufacturer,
++                   sizeof(g_darklor_prop_state.manufacturer));
++  darklor_kv_value(kv, "BUILD_MODEL",
++                   g_darklor_prop_state.model,
++                   sizeof(g_darklor_prop_state.model));
++  darklor_kv_value(kv, "BUILD_DEVICE",
++                   g_darklor_prop_state.device,
++                   sizeof(g_darklor_prop_state.device));
++  darklor_kv_value(kv, "BUILD_PRODUCT",
++                   g_darklor_prop_state.product,
++                   sizeof(g_darklor_prop_state.product));
++  darklor_kv_value(kv, "BUILD_FINGERPRINT",
++                   g_darklor_prop_state.fingerprint,
++                   sizeof(g_darklor_prop_state.fingerprint));
++  darklor_kv_value(kv, "BUILD_ID",
++                   g_darklor_prop_state.id,
++                   sizeof(g_darklor_prop_state.id));
++  darklor_kv_value(kv, "BUILD_DISPLAY_ID",
++                   g_darklor_prop_state.display_id,
++                   sizeof(g_darklor_prop_state.display_id));
++  darklor_kv_value(kv, "BUILD_INCREMENTAL",
++                   g_darklor_prop_state.incremental,
++                   sizeof(g_darklor_prop_state.incremental));
++  darklor_kv_value(kv, "BUILD_DATE",
++                   g_darklor_prop_state.build_date,
++                   sizeof(g_darklor_prop_state.build_date));
++  darklor_kv_value(kv, "BUILD_DATE_UTC",
++                   g_darklor_prop_state.build_date_utc,
++                   sizeof(g_darklor_prop_state.build_date_utc));
 +
 +  g_darklor_prop_state.loaded =
 +      g_darklor_prop_state.sdk > 0 ||
@@ -338,7 +493,8 @@ index a641f12..d407fcc 100644
 +      g_darklor_prop_state.board[0] != '\0' ||
 +      g_darklor_prop_state.platform[0] != '\0' ||
 +      g_darklor_prop_state.release[0] != '\0' ||
-+      g_darklor_prop_state.security_patch[0] != '\0';
++      g_darklor_prop_state.security_patch[0] != '\0' ||
++      g_darklor_prop_state.fingerprint[0] != '\0';
 +  free(kv);
 +}
 +
@@ -379,6 +535,10 @@ index a641f12..d407fcc 100644
 +  };
 +  static constexpr const char* kHwKeys[] = {"HARDWARE", "hardware"};
 +  static constexpr const char* kBoardKeys[] = {"BOARD", "board"};
++  static constexpr const char* kVendingSdkKeys[] = {"spoofVendingSdk", "spoof_vending_sdk"};
++  static constexpr const char* kVendingFingerKeys[] = {
++      "spoofVendingFinger", "spoof_vending_finger",
++  };
 +
 +  darklor_json_extract_any(json, kFpKeys, pif.fingerprint, sizeof(pif.fingerprint));
 +  darklor_json_extract_any(json, kBrandKeys, pif.brand, sizeof(pif.brand));
@@ -393,6 +553,9 @@ index a641f12..d407fcc 100644
 +  darklor_json_extract_any(json, kApiKeys, pif.first_api_level, sizeof(pif.first_api_level));
 +  darklor_json_extract_any(json, kHwKeys, pif.hardware, sizeof(pif.hardware));
 +  darklor_json_extract_any(json, kBoardKeys, pif.board, sizeof(pif.board));
++  darklor_json_extract_bool_any(json, kVendingSdkKeys, &g_darklor_prop_state.spoof_vending_sdk);
++  darklor_json_extract_bool_any(json, kVendingFingerKeys,
++                                &g_darklor_prop_state.spoof_vending_finger);
 +  darklor_fill_pif_from_fingerprint(&pif);
 +  pif.loaded = pif.fingerprint[0] != '\0' || pif.model[0] != '\0' || pif.brand[0] != '\0';
 +  free(json);
@@ -400,10 +563,11 @@ index a641f12..d407fcc 100644
 +
 +__attribute__((constructor)) void darklor_preload_prop_state() {
 +  // This constructor runs in zygote (uid 0) before app specialization so untrusted_app inherits
-+  // read-only profile.kv + pif.json state without opening /cache/darklor at runtime, and uid 2000
-+  // shell tools never trigger cache_file search AVCs.
++  // read-only profile.kv + pif.json + keybox presence without opening /cache/darklor at runtime,
++  // and uid 2000 shell tools never trigger cache_file search AVCs.
 +  g_darklor_prop_state.preload_pid = getpid();
 +  if (getuid() != 0) return;
++  g_darklor_prop_state.has_keybox = (access(DARKLOR_KEYBOX_PATH, R_OK) == 0);
 +  darklor_preload_profile_kv();
 +  darklor_preload_pif_json();
 +}
@@ -529,6 +693,33 @@ index a641f12..d407fcc 100644
 +  return is_unstable;
 +}
 +
++bool darklor_is_vending_process() {
++  if (getuid() < 10000) return false;
++  const pid_t pid = getpid();
++  if (pid == g_darklor_prop_state.preload_pid) return false;
++  static pid_t cached_pid = 0;
++  static bool cached_result = false;
++  if (__atomic_load_n(&cached_pid, __ATOMIC_ACQUIRE) == pid) {
++    return __atomic_load_n(&cached_result, __ATOMIC_RELAXED);
++  }
++  char proc_name[256];
++  if (!darklor_process_name(proc_name, sizeof(proc_name)) ||
++      darklor_is_pre_initialized_name(proc_name)) {
++    return false;
++  }
++  const bool is_vending =
++      strcmp(proc_name, "com.android.vending") == 0 ||
++      darklor_starts_with(proc_name, "com.android.vending:");
++  __atomic_store_n(&cached_result, is_vending, __ATOMIC_RELAXED);
++  __atomic_store_n(&cached_pid, pid, __ATOMIC_RELEASE);
++  return is_vending;
++}
++
++bool darklor_should_spoof_vending_sdk() {
++  if (g_darklor_prop_state.spoof_vending_sdk == 0) return false;
++  return !g_darklor_prop_state.has_keybox || g_darklor_prop_state.spoof_vending_sdk == 1;
++}
++
 +const char* darklor_match_verified_boot_prop(const char* name) {
 +  if (strcmp(name, "ro.boot.verifiedbootstate") == 0) return "green";
 +  if (strcmp(name, "ro.boot.flash.locked") == 0) return "1";
@@ -637,6 +828,49 @@ index a641f12..d407fcc 100644
 +  if (darklor_is_release_prop(name) && g_darklor_prop_state.release[0] != '\0') {
 +    return g_darklor_prop_state.release;
 +  }
++  // Spoof vendor_dlkm partition properties (not overlaid globally in init) so lineage_star2lte
++  // and darklor.* incremental strings never leak to app UIDs.
++  if (darklor_starts_with(name, "ro.product.vendor_dlkm.")) {
++    const char* suffix = name + 23;
++    if (strcmp(suffix, "brand") == 0 && g_darklor_prop_state.brand[0] != '\0') {
++      return g_darklor_prop_state.brand;
++    }
++    if (strcmp(suffix, "manufacturer") == 0 && g_darklor_prop_state.manufacturer[0] != '\0') {
++      return g_darklor_prop_state.manufacturer;
++    }
++    if (strcmp(suffix, "model") == 0 && g_darklor_prop_state.model[0] != '\0') {
++      return g_darklor_prop_state.model;
++    }
++    if (strcmp(suffix, "device") == 0 && g_darklor_prop_state.device[0] != '\0') {
++      return g_darklor_prop_state.device;
++    }
++    if (strcmp(suffix, "name") == 0 && g_darklor_prop_state.product[0] != '\0') {
++      return g_darklor_prop_state.product;
++    }
++  }
++  if (darklor_starts_with(name, "ro.vendor_dlkm.build.")) {
++    const char* suffix = name + 21;
++    if (strcmp(suffix, "fingerprint") == 0 && g_darklor_prop_state.fingerprint[0] != '\0') {
++      return g_darklor_prop_state.fingerprint;
++    }
++    if (strcmp(suffix, "id") == 0 && g_darklor_prop_state.id[0] != '\0') {
++      return g_darklor_prop_state.id;
++    }
++    if (strcmp(suffix, "display.id") == 0 && g_darklor_prop_state.display_id[0] != '\0') {
++      return g_darklor_prop_state.display_id;
++    }
++    if (strcmp(suffix, "version.incremental") == 0 && g_darklor_prop_state.incremental[0] != '\0') {
++      return g_darklor_prop_state.incremental;
++    }
++    if (strcmp(suffix, "date") == 0 && g_darklor_prop_state.build_date[0] != '\0') {
++      return g_darklor_prop_state.build_date;
++    }
++    if (strcmp(suffix, "date.utc") == 0 && g_darklor_prop_state.build_date_utc[0] != '\0') {
++      return g_darklor_prop_state.build_date_utc;
++    }
++    if (strcmp(suffix, "tags") == 0) return "release-keys";
++    if (strcmp(suffix, "type") == 0) return "user";
++  }
 +  return nullptr;
 +}
 +
@@ -647,6 +881,9 @@ index a641f12..d407fcc 100644
 +  }
 +  const uid_t uid = getuid();
 +  if (uid >= 10000) {
++    if (darklor_is_hidden_prop(name)) {
++      return "";
++    }
 +    // Always enforce locked verified-boot state for apps even when profile.kv is absent.
 +    if (const char* vb = darklor_match_verified_boot_prop(name)) {
 +      return vb;
@@ -657,6 +894,18 @@ index a641f12..d407fcc 100644
 +        return pif_val;
 +      }
 +      return value;
++    }
++    // spoofVendingSdk native parity: pin com.android.vending strictly to "32" (never < 32,
++    // matching Phonesky 54.9.11 minSdk=32) when keybox.xml is absent or explicitly requested.
++    if (darklor_is_vending_process()) {
++      if (strcmp(name, "ro.build.version.sdk") == 0) {
++        return darklor_should_spoof_vending_sdk() ? "32" : value;
++      }
++      if (g_darklor_prop_state.spoof_vending_finger == 1 && g_darklor_prop_state.pif.loaded) {
++        if (const char* pif_val = darklor_match_pif_prop(name)) {
++          return pif_val;
++        }
++      }
 +    }
 +  }
 +  if (!g_darklor_prop_state.loaded) {
@@ -693,6 +942,19 @@ index a641f12..d407fcc 100644
 +                    serial);
 +}
 +
++struct DarklorForeachForward {
++  void (*propfn)(const prop_info* pi, void* cookie);
++  void* cookie;
++};
++
++void darklor_foreach_trampoline(const prop_info* pi, void* cookie) {
++  DarklorForeachForward* forward = static_cast<DarklorForeachForward*>(cookie);
++  if (pi != nullptr && getuid() >= 10000 && darklor_is_hidden_prop(pi->name)) {
++    return;
++  }
++  forward->propfn(pi, forward->cookie);
++}
++
 +int darklor_apply_prop_override(const char* name, char* value, int fallback_len) {
 +  if (value == nullptr) return fallback_len;
 +  char prop_storage[PROP_VALUE_MAX];
@@ -708,14 +970,29 @@ index a641f12..d407fcc 100644
 +}
 +
 +}  // namespace
-+
+ 
  // This is public because it was exposed in the NDK. As of 2017-01, ~60 apps reference this symbol.
  // It is set to nullptr and never modified.
  __BIONIC_WEAK_VARIABLE_FOR_NATIVE_BRIDGE
-@@ -73,18 +772,24 @@ __BIONIC_WEAK_FOR_NATIVE_BRIDGE
+@@ -65,27 +1025,44 @@
+ }
+ 
+ __BIONIC_WEAK_FOR_NATIVE_BRIDGE
+ const prop_info* __system_property_find(const char* name) {
++  if (name != nullptr && getuid() >= 10000 && darklor_is_hidden_prop(name)) {
++    return nullptr;
++  }
+   return system_properties.Find(name);
+ }
+ 
+ __BIONIC_WEAK_FOR_NATIVE_BRIDGE
  int __system_property_read(const prop_info* pi, char* name, char* value) {
 -  return system_properties.Read(pi, name, value);
 +  if (pi == nullptr || value == nullptr) return system_properties.Read(pi, name, value);
++  if (getuid() >= 10000 && darklor_is_hidden_prop(pi->name)) {
++    value[0] = '\0';
++    return 0;
++  }
 +  char local_name[PROP_NAME_MAX];
 +  char* name_out = name != nullptr ? name : local_name;
 +  const int result = system_properties.Read(pi, name_out, value);
@@ -735,8 +1012,24 @@ index a641f12..d407fcc 100644
  __BIONIC_WEAK_FOR_NATIVE_BRIDGE
  int __system_property_get(const char* name, char* value) {
 -  return system_properties.Get(name, value);
++  if (name != nullptr && getuid() >= 10000 && darklor_is_hidden_prop(name)) {
++    if (value != nullptr) value[0] = '\0';
++    return 0;
++  }
 +  const int result = system_properties.Get(name, value);
 +  return darklor_apply_prop_override(name, value, result);
  }
  
  __BIONIC_WEAK_FOR_NATIVE_BRIDGE
+ int __system_property_update(prop_info* pi, const char* value, unsigned int len) {
+@@ -126,6 +1103,8 @@
+ }
+ 
+ __BIONIC_WEAK_FOR_NATIVE_BRIDGE
+ int __system_property_foreach(void (*propfn)(const prop_info* pi, void* cookie), void* cookie) {
+-  return system_properties.Foreach(propfn, cookie);
+-}
++  if (propfn == nullptr) return system_properties.Foreach(propfn, cookie);
++  DarklorForeachForward forward = {propfn, cookie};
++  return system_properties.Foreach(darklor_foreach_trampoline, &forward);
++}

@@ -340,3 +340,43 @@ def test_verified_boot_defaults_and_bionic_pif_parity_for_gms_unstable():
     # Parity with DarkLorProfileCache.java / PifCatalogService.cs lowercase & camelCase pif.json keys.
     for alias in ('"fingerprint"', '"security_patch"', '"securityPatch"', '"first_api_level"', '"release"'):
         assert alias in bi, f"bionic/0001 missing pif.json alias {alias}"
+
+
+def test_bionic_patch_hides_custom_rom_props_spoofs_vendor_dlkm_and_vending_sdk32():
+    p = _patch("bionic", "0001-bionic-per-uid-sdk-hook.patch")
+    added = "\n".join(_added_lines(p))
+
+    # Custom-ROM / DarkLor prop hiding strictly for app UIDs (>= 10000).
+    assert "darklor_is_hidden_prop" in added
+    for prefix in (
+        '"ro.lineage."',
+        '"persist.lineage."',
+        '"ro.lineagelegal."',
+        '"init.svc.darklor"',
+        '"init.svc_debug_pid.darklor"',
+        '"ro.darklor."',
+    ):
+        assert prefix in added, f"bionic/0001 missing hidden prefix {prefix}"
+    assert "__system_property_find(" in p
+    assert "__system_property_foreach(" in p
+    assert "darklor_foreach_trampoline" in added
+
+    # vendor_dlkm partition coverage for both PIF (gms.unstable) and general app identity spoofing.
+    partitions = _extract_c_string_array(added, "kDarklorPartitions")
+    assert "vendor_dlkm." in partitions
+    assert '"ro.product.vendor_dlkm."' in added
+    assert '"ro.vendor_dlkm.build."' in added
+
+    # spoofVendingSdk native parity: strictly "32" for com.android.vending, preloaded in Zygote (uid==0).
+    assert '"/cache/darklor/keybox.xml"' in added
+    assert '"spoofVendingSdk"' in added and '"spoof_vending_sdk"' in added
+    assert "darklor_is_vending_process" in added
+    assert '"com.android.vending"' in added
+    assert "darklor_should_spoof_vending_sdk" in added
+    assert '"32"' in added
+
+    # Vending SDK=32 override must execute BEFORE checking !g_darklor_prop_state.loaded.
+    fn_start = added.index("darklor_override_prop_value(")
+    fn_body = added[fn_start:]
+    assert fn_body.index("darklor_is_vending_process") < fn_body.index("!g_darklor_prop_state.loaded")
+

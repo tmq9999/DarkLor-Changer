@@ -719,6 +719,53 @@ void TestRealProcessExecSubprocessControls() {
     Check(bad_pid < 0, "SpawnDetachedArgv detects immediate exec failure");
 }
 
+void TestSetAndClearKeyboxLifecycle() {
+    const std::string dir = MakeSandboxDir("keybox");
+    const std::string secret(64, 'f');
+
+    darklor::RpcSessionOptions opts;
+    opts.cache_dir = dir;
+    darklor::RpcSession session(secret, opts);
+    Authenticate(session, secret);
+
+    const auto st0 = session.Dispatch(darklor::RpcRequest{"k0", "STATUS", {}, {}});
+    Check(st0.ok && st0.data.at("keybox_present") == "false", "initial STATUS keybox_present=false");
+
+    // Idempotent CLEAR_KEYBOX when absent succeeds cleanly.
+    const auto clr0 = session.Dispatch(darklor::RpcRequest{"k1", "CLEAR_KEYBOX", {}, {}});
+    Check(clr0.ok && clr0.data.at("cleared") == "true" && clr0.data.at("keybox_present") == "false",
+          "CLEAR_KEYBOX succeeds when keybox.xml absent");
+
+    // Empty SET_KEYBOX fails closed.
+    const auto bad_set = session.Dispatch(darklor::RpcRequest{"k2", "SET_KEYBOX", {}, {}});
+    Check(!bad_set.ok && bad_set.error_code == "ERR_BAD_PAYLOAD", "empty SET_KEYBOX rejected");
+
+    // Valid SET_KEYBOX installs keybox.xml 0644.
+    const std::string sample_xml = "<AndroidAttestation><NumberOfKeyboxes>1</NumberOfKeyboxes></AndroidAttestation>";
+    darklor::RpcRequest set_req;
+    set_req.id = "k3";
+    set_req.cmd = "SET_KEYBOX";
+    set_req.stream.assign(sample_xml.begin(), sample_xml.end());
+    const auto set_ok = session.Dispatch(set_req);
+    Check(set_ok.ok && set_ok.data.at("installed") == "true", "SET_KEYBOX installs keybox.xml");
+    Check(PathExists(dir + "/keybox.xml") && FileMode(dir + "/keybox.xml") == 0644,
+          "keybox.xml written with 0644 perms");
+
+    const auto st1 = session.Dispatch(darklor::RpcRequest{"k4", "STATUS", {}, {}});
+    Check(st1.ok && st1.data.at("keybox_present") == "true", "STATUS reports keybox_present=true");
+
+    // CLEAR_KEYBOX unlinks keybox.xml cleanly.
+    const auto clr1 = session.Dispatch(darklor::RpcRequest{"k5", "CLEAR_KEYBOX", {}, {}});
+    Check(clr1.ok && clr1.data.at("cleared") == "true" && clr1.data.at("keybox_present") == "false",
+          "CLEAR_KEYBOX removes installed keybox.xml");
+    Check(!PathExists(dir + "/keybox.xml"), "keybox.xml unlinked from disk");
+
+    const auto st2 = session.Dispatch(darklor::RpcRequest{"k6", "STATUS", {}, {}});
+    Check(st2.ok && st2.data.at("keybox_present") == "false", "STATUS reports keybox_present=false after clear");
+
+    CleanupSandboxDir(dir);
+}
+
 }  // namespace
 
 int main() {
@@ -730,6 +777,7 @@ int main() {
     TestBackupAndRestoreFailClosed();
     TestDaemonPolishFixes();
     TestRealProcessExecSubprocessControls();
+    TestSetAndClearKeyboxLifecycle();
     if (g_failures == 0) {
         std::cout << "test_daemon_ops: all tests passed\n";
         return EXIT_SUCCESS;

@@ -587,11 +587,20 @@ bool ExtractAuditReportJson(std::string_view stdout_text, std::string* report_ou
 #endif
 }
 
+bool SyncDirectory(const std::string& dir) {
+    const int dir_fd = ::open(dir.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (dir_fd < 0) return false;
+    const bool ok = ::fsync(dir_fd) == 0;
+    ::close(dir_fd);
+    return ok;
+}
+
 bool IsKnownCommand(std::string_view cmd) {
     static constexpr std::string_view kCommands[] = {
         "STATUS", "SET_PROFILE", "WIPE_CLEAN", "APPLY_AND_REBOOT", "HOT_UPDATE_SIM",
-        "HOT_UPDATE_LOCATION", "SET_PROXY", "CLEAR_PROXY", "SET_KEYBOX", "SET_PIF",
-        "SET_BATTERY", "BACKUP_STREAM", "RESTORE_STREAM", "RUN_SELF_AUDIT", "EARLY_INIT",
+        "HOT_UPDATE_LOCATION", "SET_PROXY", "CLEAR_PROXY", "SET_KEYBOX", "CLEAR_KEYBOX",
+        "SET_PIF", "SET_BATTERY", "BACKUP_STREAM", "RESTORE_STREAM", "RUN_SELF_AUDIT",
+        "EARLY_INIT",
     };
     return std::find(std::begin(kCommands), std::end(kCommands), cmd) != std::end(kCommands);
 }
@@ -992,6 +1001,14 @@ RpcResponse RpcSession::Dispatch(const RpcRequest& request) {
             return Error(request, "ERR_BAD_PAYLOAD");
         }
         response.data["installed"] = "true";
+    } else if (request.cmd == "CLEAR_KEYBOX") {
+        const std::string kb_path = CachePath("keybox.xml");
+        if (::unlink(kb_path.c_str()) != 0 && errno != ENOENT) {
+            return Error(request, "ERR_IO");
+        }
+        (void)SyncDirectory(options_.cache_dir);
+        response.data["cleared"] = "true";
+        response.data["keybox_present"] = "false";
     } else if (request.cmd == "SET_PIF") {
         const std::string json = PayloadValue(request, "pif_json");
         if (json.empty() || !AtomicWriteFile(CachePath("pif.json"), json, 0644)) {
