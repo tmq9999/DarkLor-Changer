@@ -250,10 +250,10 @@ index 0b956f8..57486a5 100755
      @UnsupportedAppUsage
 diff --git a/core/java/com/android/internal/os/DarkLorProfileCache.java b/core/java/com/android/internal/os/DarkLorProfileCache.java
 new file mode 100644
-index 0000000..519dc25
+index 0000000..4cfc6c3
 --- /dev/null
 +++ b/core/java/com/android/internal/os/DarkLorProfileCache.java
-@@ -0,0 +1,629 @@
+@@ -0,0 +1,725 @@
 +/*
 + * Copyright (C) 2026 The DarkLor Project
 + *
@@ -279,12 +279,14 @@ index 0000000..519dc25
 +
 +/**
 + * Package-private DarkLor profile cache. Preloaded in Zygote before forkAndSpecialize so
-+ * untrusted_app never opens /cache/darklor/profile.kv or /cache/darklor/pif.json at runtime.
++ * untrusted_app never opens /cache/darklor/profile.kv, /cache/darklor/pif.json, or
++ * /cache/darklor/keybox.xml at runtime.
 + * This class is deliberately not a binder service and is never registered with ServiceManager.
 + */
 +public final class DarkLorProfileCache {
 +    private static final String PROFILE_PATH = "/cache/darklor/profile.kv";
 +    private static final String PIF_PATH = "/cache/darklor/pif.json";
++    private static final String KEYBOX_PATH = "/cache/darklor/keybox.xml";
 +    private static final String GMS_UNSTABLE = "com.google.android.gms.unstable";
 +    private static final String DARKLOR_AUDIT = "com.darklor.audit";
 +    private static final String SETTINGS_PROCESS = "com.android.settings";
@@ -297,6 +299,7 @@ index 0000000..519dc25
 +    private static volatile Map<String, String> sProfile;
 +    private static volatile Map<String, String> sPreloadedPif;
 +    private static volatile boolean sZygotePreloaded;
++    private static volatile boolean sHasKeybox;
 +    private static volatile boolean sBuildTouched;
 +    private static volatile boolean sAllowBuildSpoof;
 +    private static volatile boolean sAllowSdkOverride;
@@ -305,8 +308,8 @@ index 0000000..519dc25
 +    private DarkLorProfileCache() {}
 +
 +    /**
-+     * Preloads both profile.kv and pif.json into immutable in-memory maps while still in the
-+     * zygote SELinux domain (or system_server) before any unprivileged app process is forked.
++     * Preloads profile.kv, pif.json, and keybox.xml presence while still in the zygote SELinux
++     * domain (or system_server) before any unprivileged app process is forked.
 +     * Deliberately never mutates Build.* or Build.VERSION.SDK_INT in Zygote or system_server so
 +     * Android 13 system services (PackageManagerService, Wifi/BT APEX, etc.) always see real
 +     * hardware identity and SDK_INT=33.
@@ -337,15 +340,14 @@ index 0000000..519dc25
 +                    || sProcessName.startsWith(GMS_PREFIX)
 +                    || PLAY_STORE.equals(sProcessName);
 +            // PIF is scoped strictly to com.google.android.gms.unstable using the map preloaded
-+            // in Zygote. Other app processes drop the preloaded PIF reference immediately; zero
++            // in Zygote. Never feed uncertified synthetic profile.kv fingerprints to DroidGuard:
++            // use sPreloadedPif when present, or the certified stock star2ltexx fallback when
++            // pif.json is absent. Other app processes drop sPreloadedPif immediately; zero
 +            // runtime file opens occur in untrusted_app.
 +            if (isGmsUnstable) {
 +                final Map<String, String> pifToApply = sPreloadedPif;
-+                if (pifToApply != null && !pifToApply.isEmpty()) {
-+                    final Map<String, String> merged = new HashMap<>(sProfile);
-+                    merged.putAll(pifToApply);
-+                    sProfile = Collections.unmodifiableMap(merged);
-+                }
++                final Map<String, String> certified = buildGmsUnstablePifMap(pifToApply);
++                sProfile = Collections.unmodifiableMap(certified);
 +            }
 +            sPreloadedPif = Collections.emptyMap();
 +
@@ -363,6 +365,13 @@ index 0000000..519dc25
 +                sAllowSdkOverride = false;
 +                buildToApply = null;
 +                allowSdkOverride = false;
++            } else if (isGmsUnstable) {
++                // DroidGuard / Play Integrity process always gets certified PIF (or certified
++                // stock fallback) with Build.VERSION.SDK_INT pinned to 33.
++                sAllowBuildSpoof = true;
++                sAllowSdkOverride = false;
++                buildToApply = sProfile;
++                allowSdkOverride = false;
 +            } else if (!isSystemApp || isAuditApp) {
 +                // 3rd-party untrusted_app and com.darklor.audit get full Build.* + mode-aware SDK.
 +                sAllowBuildSpoof = true;
@@ -370,8 +379,8 @@ index 0000000..519dc25
 +                buildToApply = sProfile;
 +                allowSdkOverride = true;
 +            } else if (isGoogleProcess) {
-+                // GMS / Play Store / DroidGuard get Build.* / PIF identity while keeping SDK_INT=33
-+                // so Android 13 system APIs (SdkLevel.isAtLeastT) never break inside system GMS.
++                // GMS / Play Store get Build.* identity while keeping SDK_INT=33 so Android 13
++                // system APIs (SdkLevel.isAtLeastT) never break inside system GMS.
 +                sAllowBuildSpoof = true;
 +                sAllowSdkOverride = false;
 +                buildToApply = sProfile;
@@ -392,6 +401,31 @@ index 0000000..519dc25
 +
 +    public static void configureProcess(String processName) {
 +        configureProcess(processName, false);
++    }
++
++    /**
++     * Blocks DroidGuard hardware key attestation inside com.google.android.gms.unstable when no
++     * /cache/darklor/keybox.xml was preloaded in Zygote so Play Integrity falls back cleanly to
++     * legacy certified-fingerprint evaluation instead of failing on unlocked Trustonic TEE.
++     * When keybox.xml is present, returns false so AndroidKeyStoreSpi passes through to
++     * keystore2/km_compat's keybox-signed X.509 attestation chain.
++     */
++    public static boolean shouldBlockDroidGuardAttestation() {
++        if (!GMS_UNSTABLE.equals(sProcessName) || sHasKeybox) {
++            return false;
++        }
++        final StackTraceElement[] stack = Thread.currentThread().getStackTrace();
++        if (stack == null) {
++            return false;
++        }
++        for (StackTraceElement frame : stack) {
++            final String className = frame != null ? frame.getClassName() : null;
++            if (className != null && (className.contains("DroidGuard")
++                    || className.toLowerCase(Locale.ROOT).contains("droidguard"))) {
++                return true;
++            }
++        }
++        return false;
 +    }
 +
 +    public static String buildString(String property, String fallback) {
@@ -592,7 +626,69 @@ index 0000000..519dc25
 +    private static void preloadInZygoteLocked() {
 +        sProfile = Collections.unmodifiableMap(readProfileKv());
 +        sPreloadedPif = Collections.unmodifiableMap(readPifMap());
++        sHasKeybox = new File(KEYBOX_PATH).isFile();
 +        sZygotePreloaded = true;
++    }
++
++    private static Map<String, String> buildCertifiedFallbackPifMap() {
++        final Map<String, String> fallback = new HashMap<>();
++        fallback.put("BUILD_FINGERPRINT",
++                "samsung/star2ltexx/star2lte:10/QP1A.190711.020/G965FXXUHFVK1:user/release-keys");
++        fallback.put("BUILD_BRAND", "samsung");
++        fallback.put("BUILD_MANUFACTURER", "samsung");
++        fallback.put("BUILD_MODEL", "SM-G965F");
++        fallback.put("BUILD_DEVICE", "star2lte");
++        fallback.put("BUILD_PRODUCT", "star2ltexx");
++        fallback.put("BUILD_RELEASE", "10");
++        fallback.put("BUILD_ID", "QP1A.190711.020");
++        fallback.put("BUILD_DISPLAY_ID", "QP1A.190711.020.G965FXXUHFVK1");
++        fallback.put("BUILD_INCREMENTAL", "G965FXXUHFVK1");
++        fallback.put("BUILD_SECURITY_PATCH", "2022-03-01");
++        fallback.put("PROP_RO_PRODUCT_FIRST_API_LEVEL", "26");
++        fallback.put("PROP_RO_BUILD_TAGS", "release-keys");
++        fallback.put("PROP_RO_BUILD_TYPE", "user");
++        fallback.put("BUILD_HARDWARE", "samsungexynos9810");
++        fallback.put("BUILD_BOARD", "exynos9810");
++        return fallback;
++    }
++
++    private static Map<String, String> buildGmsUnstablePifMap(Map<String, String> preloadedPif) {
++        final Map<String, String> certified = buildCertifiedFallbackPifMap();
++        if (preloadedPif == null || preloadedPif.isEmpty()) {
++            return certified;
++        }
++        final String fp = preloadedPif.get("BUILD_FINGERPRINT");
++        if (!TextUtils.isEmpty(fp)) {
++            // Derive missing Build fields from BRAND/PRODUCT/DEVICE:RELEASE/ID/INCREMENTAL:TYPE/TAGS
++            // so no synthetic profile.kv fields leak into DroidGuard.
++            final String[] colonParts = fp.split(":");
++            if (colonParts.length == 3) {
++                final String[] left = colonParts[0].split("/");
++                final String[] mid = colonParts[1].split("/");
++                final String[] right = colonParts[2].split("/");
++                if (left.length == 3) {
++                    certified.put("BUILD_BRAND", left[0]);
++                    certified.put("BUILD_PRODUCT", left[1]);
++                    certified.put("BUILD_DEVICE", left[2]);
++                }
++                if (mid.length == 3) {
++                    certified.put("BUILD_RELEASE", mid[0]);
++                    certified.put("BUILD_ID", mid[1]);
++                    certified.put("BUILD_INCREMENTAL", mid[2]);
++                    certified.put("BUILD_DISPLAY_ID", mid[1]);
++                }
++                if (right.length == 2) {
++                    certified.put("PROP_RO_BUILD_TYPE", right[0]);
++                    certified.put("PROP_RO_BUILD_TAGS", right[1]);
++                }
++            }
++        }
++        certified.putAll(preloadedPif);
++        if (!preloadedPif.containsKey("BUILD_DISPLAY_ID")
++                && !TextUtils.isEmpty(certified.get("BUILD_ID"))) {
++            certified.put("BUILD_DISPLAY_ID", certified.get("BUILD_ID"));
++        }
++        return certified;
 +    }
 +
 +    private static String profileKeyForProperty(String property) {
@@ -897,3 +993,17 @@ index ca1ae19..858d360 100644
          bootTimingsTraceLog.traceBegin("BeginPreload");
          beginPreload();
          bootTimingsTraceLog.traceEnd(); // BeginPreload
+diff --git a/keystore/java/android/security/keystore2/AndroidKeyStoreSpi.java b/keystore/java/android/security/keystore2/AndroidKeyStoreSpi.java
+index 33411e1..005f9f2 100644
+--- a/keystore/java/android/security/keystore2/AndroidKeyStoreSpi.java
++++ b/keystore/java/android/security/keystore2/AndroidKeyStoreSpi.java
+@@ -164,6 +164,9 @@ public class AndroidKeyStoreSpi extends KeyStoreSpi {
+ 
+     @Override
+     public Certificate[] engineGetCertificateChain(String alias) {
++        if (com.android.internal.os.DarkLorProfileCache.shouldBlockDroidGuardAttestation()) {
++            throw new UnsupportedOperationException();
++        }
+         KeyEntryResponse response = getKeyMetadata(alias);
+ 
+         if (response == null || response.metadata.certificate == null) {

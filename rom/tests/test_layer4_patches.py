@@ -378,3 +378,53 @@ def test_settings_battery_and_sensor_boot_safety_hardening():
     assert "Matcher.quoteReplacement(mapped)" in p0004
 
 
+def test_gms_unstable_uses_certified_pif_fallback_and_droidguard_keystore_hook():
+    p = _patch("frameworks_base", "0001-darklor-profile-cache-and-build-pif-sdk.patch")
+
+    # keybox presence is recorded once in Zygote (preloadInZygoteLocked), never touched in app runtime.
+    assert 'private static final String KEYBOX_PATH = "/cache/darklor/keybox.xml";' in p
+    preload_locked_idx = p.index("private static void preloadInZygoteLocked()")
+    preload_locked_end = p.index("\n+    }", preload_locked_idx)
+    preload_locked_body = p[preload_locked_idx:preload_locked_end]
+    assert "sHasKeybox = new File(KEYBOX_PATH).isFile();" in preload_locked_body
+
+    # com.google.android.gms.unstable must NEVER merge uncertified synthetic sProfile (profile.kv).
+    cfg_idx = p.index("void configureProcess(")
+    cfg_end = p.index("\n+    }", cfg_idx)
+    cfg_body = p[cfg_idx:cfg_end]
+    assert "buildGmsUnstablePifMap(" in cfg_body
+    assert "new HashMap<>(sProfile)" not in cfg_body
+    assert "new File(KEYBOX_PATH)" not in cfg_body
+
+    # Certified stock fallback values must be present for when pif.json is absent.
+    for needle in (
+        "samsung/star2ltexx/star2lte:10/QP1A.190711.020/G965FXXUHFVK1:user/release-keys",
+        '"SM-G965F"',
+        '"star2lte"',
+        '"star2ltexx"',
+        '"QP1A.190711.020"',
+        '"G965FXXUHFVK1"',
+        '"2022-03-01"',
+        '"PROP_RO_PRODUCT_FIRST_API_LEVEL", "26"',
+        '"samsungexynos9810"',
+        '"exynos9810"',
+    ):
+        assert needle in p, f"missing certified fallback field in 0001: {needle}"
+
+    # DroidGuard KeyStore attestation fallback hook must gate on GMS_UNSTABLE + !sHasKeybox + stack trace.
+    block_idx = p.index("public static boolean shouldBlockDroidGuardAttestation()")
+    block_end = p.index("\n+    }", block_idx)
+    block_body = p[block_idx:block_end]
+    assert "!GMS_UNSTABLE.equals(sProcessName) || sHasKeybox" in block_body
+    assert "Thread.currentThread().getStackTrace()" in block_body
+    assert '"DroidGuard"' in block_body
+    assert '"droidguard"' in block_body
+    assert "new File(" not in block_body
+
+    # AndroidKeyStoreSpi.engineGetCertificateChain must invoke the hook and throw UnsupportedOperationException.
+    assert "diff --git a/keystore/java/android/security/keystore2/AndroidKeyStoreSpi.java" in p
+    assert "com.android.internal.os.DarkLorProfileCache.shouldBlockDroidGuardAttestation()" in p
+    assert "throw new UnsupportedOperationException();" in p
+
+
+
