@@ -215,18 +215,23 @@ public static class IntegrityProvisioner
         }
     }
 
-    private static string? ResolveDefaultPifPath()
+    public static bool HasBundledPif() => ResolveDefaultPifPath(includeRepoShared: false) != null;
+
+    private static string? ResolveDefaultPifPath(bool includeRepoShared = true)
     {
         var candidates = new List<string>
         {
             Path.Combine(AppContext.BaseDirectory, "Assets", "pif.json"),
             Path.Combine(AppContext.BaseDirectory, "pif.json"),
         };
-        var dir = new DirectoryInfo(AppContext.BaseDirectory);
-        while (dir != null)
+        if (includeRepoShared)
         {
-            candidates.Add(Path.Combine(dir.FullName, "shared", "pif", "pixel_beta_latest.json"));
-            dir = dir.Parent;
+            var dir = new DirectoryInfo(AppContext.BaseDirectory);
+            while (dir != null)
+            {
+                candidates.Add(Path.Combine(dir.FullName, "shared", "pif", "pixel_beta_latest.json"));
+                dir = dir.Parent;
+            }
         }
         return candidates.FirstOrDefault(File.Exists);
     }

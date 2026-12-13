@@ -970,8 +970,12 @@ public sealed class DevicesChangeTab : UserControl
 
             Log($"Bắt đầu Đổi danh tính [{serial}] -> {profile.Build.Brand} {profile.Build.Model} (Android {profile.Build.Release}, wipe={wipeMode})");
 
-            // Admin-configured auto Keybox/PIF before reboot (if configured)
-            if (!string.IsNullOrWhiteSpace(_prefs.KeyboxSource) && _prefs.AutoApplyKeyboxOnChange)
+            // Admin-configured auto Keybox / PIF before reboot (supports ProfileServer, local keybox, or bundled Assets/pif.json)
+            var wantKeybox = _prefs.AutoApplyKeyboxOnChange &&
+                (!string.IsNullOrWhiteSpace(_prefs.KeyboxSource) || !string.IsNullOrWhiteSpace(_prefs.ProfileServerUrl));
+            var wantPif = _prefs.AutoApplyPifOnChange &&
+                (!string.IsNullOrWhiteSpace(_prefs.ProfileServerUrl) || IntegrityProvisioner.HasBundledPif());
+            if (wantKeybox || wantPif)
             {
                 try
                 {
