@@ -56,6 +56,7 @@ def test_star2lte_defconfig_enables_tproxy_and_stealth():
         "CONFIG_NF_TPROXY_IPV4=y", "CONFIG_NF_TPROXY_IPV6=y",
         "CONFIG_IP_ADVANCED_ROUTER=y", "CONFIG_IP_MULTIPLE_TABLES=y",
         "CONFIG_NETFILTER_XT_MATCH_OWNER=y", "CONFIG_NETFILTER_XT_MATCH_MARK=y",
+        "CONFIG_NET_CLS_BPF=y",
     ]:
         assert cfg in p
 
@@ -217,6 +218,10 @@ def test_bionic_patch_spoofs_hardware_serial_and_sdk_allowlist_per_uid():
     assert '"build.version.release_or_codename"' in added
     assert '"build.version.release_or_preview_display"' in added
     assert "darklor_is_release_prop" in added
+    assert "darklor_is_settings_process" in added
+    assert '"com.android.settings"' in added
+    assert '"<pre-initialized>"' in added
+    assert '"zygote64"' in added
     assert "getuid() >= 10000" in added or "getuid() < 10000" in added
     assert "__system_property_get" in p
     assert "__system_property_read_callback" in p

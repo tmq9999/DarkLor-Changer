@@ -53,3 +53,6 @@ allow darklord { storage_file mnt_user_file }:lnk_file r_file_perms;
 set_prop(darklord, exported_system_prop)
 set_prop(darklord, system_prop)
 set_prop(darklord, powerctl_prop)
+
+# Silence benign libbase/init kmsg logging noise without opening kmsg_device access
+dontaudit darklord kmsg_device:chr_file write;

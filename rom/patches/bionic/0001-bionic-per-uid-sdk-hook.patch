@@ -2,7 +2,7 @@ diff --git a/libc/bionic/system_property_api.cpp b/libc/bionic/system_property_a
 index a641f12..d407fcc 100644
 --- a/libc/bionic/system_property_api.cpp
 +++ b/libc/bionic/system_property_api.cpp
-@@ -34,10 +34,295 @@
+@@ -34,10 +34,333 @@
  
  #include "private/bionic_defs.h"
  
@@ -24,6 +24,7 @@ index a641f12..d407fcc 100644
 +
 +struct DarklorPropState {
 +  bool loaded = false;
++  pid_t preload_pid = 0;
 +  int sdk = 0;
 +  bool downward_full = false;
 +  char hardware[PROP_VALUE_MAX] = {};
@@ -92,6 +93,7 @@ index a641f12..d407fcc 100644
 +__attribute__((constructor)) void darklor_preload_prop_state() {
 +  // This constructor runs in zygote before app specialization so untrusted_app inherits
 +  // read-only state without needing permission to open /cache/darklor/profile.kv at runtime.
++  g_darklor_prop_state.preload_pid = getpid();
 +  int fd = open(DARKLOR_PROFILE_PATH, O_RDONLY | O_CLOEXEC);
 +  if (fd < 0) return;
 +  char* kv = static_cast<char*>(malloc(DARKLOR_PROFILE_MAX + 1));
@@ -232,11 +234,29 @@ index a641f12..d407fcc 100644
 +  return false;
 +}
 +
-+const char* darklor_override_prop_value(const char* name, const char* value, char* storage,
-+                                        size_t storage_size) {
-+  if (name == nullptr || !(getuid() >= 10000) || !g_darklor_prop_state.loaded) {
-+    return value;
++bool darklor_is_settings_process() {
++  if (getuid() != 1000) return false;
++  const pid_t pid = getpid();
++  if (pid == g_darklor_prop_state.preload_pid) return false;
++  static pid_t cached_pid = 0;
++  static bool cached_result = false;
++  if (cached_pid == pid) return cached_result;
++  char proc_name[256];
++  if (!darklor_process_name(proc_name, sizeof(proc_name)) || proc_name[0] == '\0') {
++    return false;
 +  }
++  if (strcmp(proc_name, "zygote") == 0 || strcmp(proc_name, "zygote64") == 0 ||
++      strcmp(proc_name, "usap64") == 0 || strcmp(proc_name, "usap32") == 0 ||
++      strcmp(proc_name, "<pre-initialized>") == 0) {
++    return false;
++  }
++  const bool is_settings = strcmp(proc_name, "com.android.settings") == 0;
++  cached_pid = pid;
++  cached_result = is_settings;
++  return is_settings;
++}
++
++const char* darklor_match_identity_prop(const char* name) {
 +  if ((strcmp(name, "ro.hardware") == 0 || strcmp(name, "ro.boot.hardware") == 0) &&
 +      g_darklor_prop_state.hardware[0] != '\0') {
 +    return g_darklor_prop_state.hardware;
@@ -258,9 +278,27 @@ index a641f12..d407fcc 100644
 +  if (darklor_is_release_prop(name) && g_darklor_prop_state.release[0] != '\0') {
 +    return g_darklor_prop_state.release;
 +  }
-+  if (strcmp(name, "ro.build.version.sdk") == 0 && darklor_should_override_sdk()) {
-+    snprintf(storage, storage_size, "%d", g_darklor_prop_state.sdk);
-+    return storage;
++  return nullptr;
++}
++
++const char* darklor_override_prop_value(const char* name, const char* value, char* storage,
++                                        size_t storage_size) {
++  if (name == nullptr || !g_darklor_prop_state.loaded) {
++    return value;
++  }
++  if (strcmp(name, "ro.build.version.sdk") == 0) {
++    if (darklor_should_override_sdk()) {
++      snprintf(storage, storage_size, "%d", g_darklor_prop_state.sdk);
++      return storage;
++    }
++    return value;
++  }
++  const char* matched = darklor_match_identity_prop(name);
++  if (matched == nullptr) {
++    return value;
++  }
++  if (getuid() >= 10000 || darklor_is_settings_process()) {
++    return matched;
 +  }
 +  return value;
 +}
@@ -298,7 +336,7 @@ index a641f12..d407fcc 100644
  // This is public because it was exposed in the NDK. As of 2017-01, ~60 apps reference this symbol.
  // It is set to nullptr and never modified.
  __BIONIC_WEAK_VARIABLE_FOR_NATIVE_BRIDGE
-@@ -73,18 +358,24 @@ __BIONIC_WEAK_FOR_NATIVE_BRIDGE
+@@ -73,18 +396,24 @@ __BIONIC_WEAK_FOR_NATIVE_BRIDGE
  int __system_property_read(const prop_info* pi, char* name, char* value) {
 -  return system_properties.Read(pi, name, value);
 +  if (pi == nullptr || value == nullptr) return system_properties.Read(pi, name, value);

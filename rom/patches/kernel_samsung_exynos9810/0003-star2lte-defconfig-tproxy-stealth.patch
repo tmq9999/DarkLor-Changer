@@ -2,6 +2,15 @@ diff --git a/arch/arm64/configs/exynos9810-star2lte_defconfig b/arch/arm64/confi
 index 3c87a22..dac72a5 100644
 --- a/arch/arm64/configs/exynos9810-star2lte_defconfig
 +++ b/arch/arm64/configs/exynos9810-star2lte_defconfig
+@@ -1072,7 +1072,7 @@
+ # CONFIG_NET_CLS_RSVP6 is not set
+ # CONFIG_NET_CLS_FLOW is not set
+ CONFIG_NET_CLS_CGROUP=y
+-# CONFIG_NET_CLS_BPF is not set
++CONFIG_NET_CLS_BPF=y
+ # CONFIG_NET_CLS_FLOWER is not set
+ # CONFIG_NET_CLS_MATCHALL is not set
+ CONFIG_NET_EMATCH=y
 @@ -5945,3 +5945,11 @@ CONFIG_OID_REGISTRY=y
  CONFIG_SG_POOL=y
  CONFIG_ARCH_HAS_SG_CHAIN=y

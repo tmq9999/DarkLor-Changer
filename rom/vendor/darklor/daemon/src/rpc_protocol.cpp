@@ -919,7 +919,7 @@ RpcResponse RpcSession::Dispatch(const RpcRequest& request) {
             response.data["wiped_paths"] = U64ToString(exec_res.wiped_paths);
             response.data["failed_actions"] = U64ToString(exec_res.failed_actions);
 
-            // 4. Persist timezone and locale properties from profile.kv when present.
+            // 4. Persist timezone from profile.kv when present; never mutate system UI language.
             if (!parsed_kv.has_value()) {
                 parsed_kv = ReadProfileKvFile(kv_path.c_str());
             }
@@ -930,13 +930,9 @@ RpcResponse RpcSession::Dispatch(const RpcRequest& request) {
                     response.data["timezone_applied"] =
                         android::base::SetProperty("persist.sys.timezone", tz_it->second) ? "true" : "false";
                 }
-                const auto loc_it = parsed_kv->find("LOCATION_LOCALE");
-                if (loc_it != parsed_kv->end() && !loc_it->second.empty()) {
-                    response.data["locale_applied"] =
-                        android::base::SetProperty("persist.sys.locale", loc_it->second) ? "true" : "false";
-                }
             }
 #endif
+            response.data["locale_preserved"] = "true";
 
             // 5. Flush filesystem buffers cleanly before rebooting so profile & proxy state survive.
             ::sync();
@@ -1108,11 +1104,8 @@ RpcResponse RpcSession::Dispatch(const RpcRequest& request) {
             response.data["timezone_applied"] =
                 android::base::SetProperty("persist.sys.timezone", tz_it->second) ? "true" : "false";
         }
-        if (const auto loc_it = updates.find("LOCATION_LOCALE"); loc_it != updates.end()) {
-            response.data["locale_applied"] =
-                android::base::SetProperty("persist.sys.locale", loc_it->second) ? "true" : "false";
-        }
 #endif
+        response.data["locale_preserved"] = "true";
         response.data["applied"] = "true";
         response.data["profile_updated"] = "true";
         response.data["updated_keys"] = JoinCsv(updated_keys);

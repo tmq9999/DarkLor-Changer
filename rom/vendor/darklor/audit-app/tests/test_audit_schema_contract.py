@@ -46,3 +46,28 @@ def test_audit_collector_populates_every_schema_required_key():
         '/proc/version', '/proc/sys/kernel/random/boot_id', '/sys/class/net/wlan0/address',
     ]:
         assert needle in src
+
+
+def test_audit_collector_handles_unprivileged_android13_restrictions_safely():
+    java = (ROOT / 'src/com/darklor/audit/AuditCollector.java').read_text(encoding='utf-8')
+    # Build.getSerial() and BluetoothAdapter.getName() throw SecurityException for unprivileged Android 13 apps.
+    assert 'safeSerial()' in java
+    assert 'catch (SecurityException' in java
+    assert 'ro.boot.serialno' in java
+    assert 'android.os.SystemProperties' in java
+    assert 'ro.hardware' in java
+    assert 'ro.product.board' in java
+    assert 'ro.board.platform' in java
+    assert 'ro.build.version.release' in java
+    assert 'ro.vendor.build.security_patch' in java
+    assert 'widevineId()' in java
+    assert 'hasVpnTransport' in java
+    assert 'Settings.Global.ADB_ENABLED' in java
+    assert 'Settings.Global.DEVELOPMENT_SETTINGS_ENABLED' in java
+
+    native = (ROOT / 'jni/native_probe.cpp').read_text(encoding='utf-8')
+    assert 'eglCreatePbufferSurface' in native
+    assert 'glGetString(GL_VENDOR)' in native
+    assert 'vkCreateInstance' in native
+    assert 'vkGetPhysicalDeviceProperties' in native
+    assert '/proc/meminfo' in native

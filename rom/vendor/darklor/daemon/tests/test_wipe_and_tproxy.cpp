@@ -182,8 +182,10 @@ void TestRpcApplyAndRebootNeverWipesFbeOrSystemRoots() {
     Check(src.find(".pending_sys_wipe") != std::string::npos, "writes .pending_sys_wipe marker");
     Check(src.find("ks/pending_wipe") != std::string::npos, "writes ks/pending_wipe marker");
     Check(src.find("0644") != std::string::npos, "shared profile/keybox/pif/marker readable by privileged readers");
-    Check(src.find("timezone_applied") != std::string::npos && src.find("locale_applied") != std::string::npos,
-          "surfaces timezone_applied and locale_applied");
+    Check(src.find("timezone_applied") != std::string::npos && src.find("locale_preserved") != std::string::npos,
+          "surfaces timezone_applied and locale_preserved");
+    Check(src.find("persist.sys.locale") == std::string::npos && src.find("locale_applied") == std::string::npos,
+          "never mutates persist.sys.locale so system UI language stays user default");
     Check(src.find("failed_actions") != std::string::npos && src.find("pending_boot_wipe") != std::string::npos,
           "surfaces failed_actions and pending_boot_wipe");
 

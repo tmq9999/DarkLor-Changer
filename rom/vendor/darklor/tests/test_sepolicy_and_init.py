@@ -84,6 +84,7 @@ def test_darklord_te_grants_tproxy_audit_and_storage_symlink_rules():
         "allow system_server darklord:fifo_file { getattr write };",
         "allow darklord { storage_file mnt_user_file }:lnk_file r_file_perms;",
         "proc_net:file { open read getattr }",
+        "dontaudit darklord kmsg_device:chr_file write;",
     ):
         assert required in te, f"missing required operational darklord.te rule: {required}"
     assert "create_stream_socket_perms" not in te
