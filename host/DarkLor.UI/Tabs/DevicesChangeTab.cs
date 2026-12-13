@@ -463,10 +463,10 @@ public sealed class DevicesChangeTab : UserControl
             BackColor = DarkLorTheme.BgSurface,
             Padding = new Padding(6, 6, 0, 0),
         };
-        _chkHideDevOptions.Text = "Ẩn Developer Options";
+        _chkHideDevOptions.Text = "Ẩn Dev Options";
         _chkHideDevOptions.Checked = _prefs.HideDeveloperOptions;
         DarkLorTheme.StyleCheckBox(_chkHideDevOptions);
-        _chkHideDevOptions.Margin = new Padding(0, 2, 12, 0);
+        _chkHideDevOptions.Margin = new Padding(0, 2, 10, 0);
         _chkHideDevOptions.CheckedChanged += async (_, _) =>
         {
             _prefs.HideDeveloperOptions = _chkHideDevOptions.Checked;
@@ -484,10 +484,10 @@ public sealed class DevicesChangeTab : UserControl
                 }
             }
         };
-        _chkRandomCarrier.Text = "Random nhà mạng"; _chkRandomCarrier.Checked = true; DarkLorTheme.StyleCheckBox(_chkRandomCarrier); _chkRandomCarrier.Margin = new Padding(0, 2, 12, 0);
-        _chkProxyFailClosed.Text = "Fail-closed Proxy"; _chkProxyFailClosed.Checked = true; DarkLorTheme.StyleCheckBox(_chkProxyFailClosed); _chkProxyFailClosed.Margin = new Padding(0, 2, 12, 0);
-        _chkProxyAutoGeo.Text = "Auto Geo theo IP Proxy"; _chkProxyAutoGeo.Checked = true; DarkLorTheme.StyleCheckBox(_chkProxyAutoGeo); _chkProxyAutoGeo.Margin = new Padding(0, 2, 12, 0);
-        _chkProxyOnChange.Text = "Tự bật Proxy khi Change"; _chkProxyOnChange.Checked = false; DarkLorTheme.StyleCheckBox(_chkProxyOnChange); _chkProxyOnChange.Margin = new Padding(0, 2, 0, 0);
+        _chkRandomCarrier.Text = "Random nhà mạng"; _chkRandomCarrier.Checked = true; DarkLorTheme.StyleCheckBox(_chkRandomCarrier); _chkRandomCarrier.Margin = new Padding(0, 2, 10, 0);
+        _chkProxyFailClosed.Text = "Fail-closed Proxy"; _chkProxyFailClosed.Checked = true; DarkLorTheme.StyleCheckBox(_chkProxyFailClosed); _chkProxyFailClosed.Margin = new Padding(0, 2, 10, 0);
+        _chkProxyAutoGeo.Text = "Auto Geo IP"; _chkProxyAutoGeo.Checked = true; DarkLorTheme.StyleCheckBox(_chkProxyAutoGeo); _chkProxyAutoGeo.Margin = new Padding(0, 2, 10, 0);
+        _chkProxyOnChange.Text = "Bật Proxy khi Change"; _chkProxyOnChange.Checked = false; DarkLorTheme.StyleCheckBox(_chkProxyOnChange); _chkProxyOnChange.Margin = new Padding(0, 2, 0, 0);
         chkRow.Controls.AddRange(new Control[] { _chkHideDevOptions, _chkRandomCarrier, _chkProxyFailClosed, _chkProxyAutoGeo, _chkProxyOnChange });
         grid.Controls.Add(chkRow, 0, 3);
         grid.SetColumnSpan(chkRow, 4);

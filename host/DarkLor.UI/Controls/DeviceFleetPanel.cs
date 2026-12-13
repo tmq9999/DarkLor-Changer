@@ -249,7 +249,7 @@ public sealed class DeviceFleetPanel : UserControl
         _grid.Columns.Add(new DataGridViewTextBoxColumn
         {
             HeaderText = "Integrity",
-            Width = 105,
+            Width = 124,
             AutoSizeMode = DataGridViewAutoSizeColumnMode.None,
             ReadOnly = true,
         });
