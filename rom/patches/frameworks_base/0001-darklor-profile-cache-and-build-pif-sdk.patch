@@ -250,10 +250,10 @@ index 0b956f8..57486a5 100755
      @UnsupportedAppUsage
 diff --git a/core/java/com/android/internal/os/DarkLorProfileCache.java b/core/java/com/android/internal/os/DarkLorProfileCache.java
 new file mode 100644
-index 0000000..ce23a30
+index 0000000..519dc25
 --- /dev/null
 +++ b/core/java/com/android/internal/os/DarkLorProfileCache.java
-@@ -0,0 +1,619 @@
+@@ -0,0 +1,629 @@
 +/*
 + * Copyright (C) 2026 The DarkLor Project
 + *
@@ -287,6 +287,7 @@ index 0000000..ce23a30
 +    private static final String PIF_PATH = "/cache/darklor/pif.json";
 +    private static final String GMS_UNSTABLE = "com.google.android.gms.unstable";
 +    private static final String DARKLOR_AUDIT = "com.darklor.audit";
++    private static final String SETTINGS_PROCESS = "com.android.settings";
 +    private static final String PLAY_STORE = "com.android.vending";
 +    private static final String GMS_PREFIX = "com.google.android.gms";
 +    private static final int MAX_SDK_INT = 33;
@@ -331,6 +332,7 @@ index 0000000..ce23a30
 +            ensureProfileLoadedLocked();
 +            final boolean isGmsUnstable = GMS_UNSTABLE.equals(sProcessName);
 +            final boolean isAuditApp = DARKLOR_AUDIT.equals(sProcessName);
++            final boolean isSettingsProcess = SETTINGS_PROCESS.equals(sProcessName);
 +            final boolean isGoogleProcess = isGmsUnstable
 +                    || sProcessName.startsWith(GMS_PREFIX)
 +                    || PLAY_STORE.equals(sProcessName);
@@ -347,7 +349,15 @@ index 0000000..ce23a30
 +            }
 +            sPreloadedPif = Collections.emptyMap();
 +
-+            if (!isAppUid()) {
++            if (isSettingsProcess) {
++                // Separate Zygote-forked Settings app process (UID 1000, never system_server):
++                // spoof Build.* (Android version, security patch, model, hardware, serial, display)
++                // for Settings -> About phone while keeping Build.VERSION.SDK_INT pinned to 33.
++                sAllowBuildSpoof = true;
++                sAllowSdkOverride = false;
++                buildToApply = sProfile;
++                allowSdkOverride = false;
++            } else if (!isAppUid()) {
 +                // Keep Zygote, system_server, phone, nfc, and other UID < 10000 processes real.
 +                sAllowBuildSpoof = false;
 +                sAllowSdkOverride = false;
@@ -386,7 +396,7 @@ index 0000000..ce23a30
 +
 +    public static String buildString(String property, String fallback) {
 +        sBuildTouched = true;
-+        if (!isAppUid() || !sAllowBuildSpoof) {
++        if (!sAllowBuildSpoof) {
 +            return fallback;
 +        }
 +        if ("ro.build.version.sdk".equals(property)) {
@@ -422,7 +432,7 @@ index 0000000..ce23a30
 +
 +    public static long buildLong(String property, long fallback) {
 +        sBuildTouched = true;
-+        if (!isAppUid() || !sAllowBuildSpoof) {
++        if (!sAllowBuildSpoof) {
 +            return fallback;
 +        }
 +        final String profileKey = profileKeyForProperty(property);
@@ -440,7 +450,7 @@ index 0000000..ce23a30
 +
 +    public static String buildSerial(String fallback) {
 +        sBuildTouched = true;
-+        if (!isAppUid() || !sAllowBuildSpoof) {
++        if (!sAllowBuildSpoof) {
 +            return fallback;
 +        }
 +        return profileOr("HARDWARE_SERIAL_NO", fallback);
@@ -664,7 +674,7 @@ index 0000000..ce23a30
 +
 +    private static void applyMapToBuildFields(Map<String, String> values,
 +            boolean allowSdkOverride) {
-+        if (values == null || values.isEmpty() || !isAppUid()) return;
++        if (values == null || values.isEmpty() || !sAllowBuildSpoof) return;
 +        setStaticStringField(Build.class, "BRAND", values.get("BUILD_BRAND"));
 +        setStaticStringField(Build.class, "MANUFACTURER", values.get("BUILD_MANUFACTURER"));
 +        setStaticStringField(Build.class, "MODEL", values.get("BUILD_MODEL"));
@@ -702,7 +712,7 @@ index 0000000..ce23a30
 +        setStaticStringField(Build.VERSION.class, "INCREMENTAL", values.get("BUILD_INCREMENTAL"));
 +        setStaticStringField(Build.VERSION.class, "SECURITY_PATCH", values.get("BUILD_SECURITY_PATCH"));
 +
-+        if (allowSdkOverride) {
++        if (allowSdkOverride && isAppUid()) {
 +            final String sdkStr = values.get("BUILD_SDK");
 +            final String mode = values.get("BUILD_SDK_SPOOF_MODE");
 +            if (!TextUtils.isEmpty(sdkStr) || !TextUtils.isEmpty(mode)) {

@@ -301,14 +301,53 @@ def test_build_and_sdk_never_spoofed_in_zygote_system_server_or_core_system_apps
     assert "data.appInfo.isSystemApp() || data.appInfo.isUpdatedSystemApp()" in p
     assert "public static void configureProcess(String processName, boolean isSystemApp)" in p
 
-    # buildString/buildSdkInt/buildLong/buildSerial must gate on app UID + sAllowBuildSpoof/sAllowSdkOverride.
+    # buildString/buildSdkInt/buildLong/buildSerial must gate on sAllowBuildSpoof / isAppUid()+sAllowSdkOverride.
     for guard in (
-        "if (!isAppUid() || !sAllowBuildSpoof)",
+        "if (!sAllowBuildSpoof)",
         "if (!isAppUid() || !sAllowSdkOverride)",
         "resolveSdkInt(",
-        "if (allowSdkOverride)",
+        "if (allowSdkOverride && isAppUid())",
     ):
         assert guard in p, f"missing boot-safe guard in 0001: {guard}"
+
+
+def test_settings_about_phone_gets_build_spoof_with_sdk_pinned_to_33():
+    p = _patch("frameworks_base", "0001-darklor-profile-cache-and-build-pif-sdk.patch")
+    assert 'private static final String SETTINGS_PROCESS = "com.android.settings";' in p
+    assert "SETTINGS_PROCESS.equals(sProcessName)" in p
+    settings_idx = p.index("if (isSettingsProcess)")
+    settings_end = p.index("} else if (!isAppUid())", settings_idx)
+    settings_branch = p[settings_idx:settings_end]
+    assert "sAllowBuildSpoof = true;" in settings_branch
+    assert "sAllowSdkOverride = false;" in settings_branch
+    assert "buildToApply = sProfile;" in settings_branch
+    assert "allowSdkOverride = false;" in settings_branch
+
+    # applyMapToBuildFields must update all Settings -> About phone Build.* fields while keeping
+    # SDK_INT strictly gated to allowSdkOverride && isAppUid().
+    apply_idx = p.index("private static void applyMapToBuildFields(")
+    apply_end = p.index("\n+    }", apply_idx)
+    apply_body = p[apply_idx:apply_end]
+    assert "!sAllowBuildSpoof" in apply_body
+    for field_name in (
+        '"RELEASE"',
+        '"RELEASE_OR_CODENAME"',
+        '"RELEASE_OR_PREVIEW_DISPLAY"',
+        '"SECURITY_PATCH"',
+        '"MODEL"',
+        '"BRAND"',
+        '"MANUFACTURER"',
+        '"DEVICE"',
+        '"BOARD"',
+        '"HARDWARE"',
+        '"FINGERPRINT"',
+        '"DISPLAY"',
+        '"ID"',
+        '"INCREMENTAL"',
+        '"BOOTLOADER"',
+    ):
+        assert field_name in apply_body, f"missing About Phone Build field in applyMapToBuildFields: {field_name}"
+    assert "if (allowSdkOverride && isAppUid())" in apply_body
 
 
 def test_computer_engine_never_filters_system_or_platform_apps_from_lineage_providers():
