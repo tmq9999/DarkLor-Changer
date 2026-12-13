@@ -70,6 +70,8 @@ def test_keystore2_patch_enforces_virtual_strongbox_and_no_unlocked_tee_fallback
         "first_cert_has_strongbox_org",
         "pub fn keybox_present()",
         "darklor_keybox: signed leaf rkp=",
+        "vendor_patch=",
+        "boot_patch=",
     ):
         assert needle in p, f"keystore2/0001 missing RKP KeyMint 3.0 feature: {needle}"
 
