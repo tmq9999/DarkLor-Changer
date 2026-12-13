@@ -250,10 +250,10 @@ index 0b956f8..57486a5 100755
      @UnsupportedAppUsage
 diff --git a/core/java/com/android/internal/os/DarkLorProfileCache.java b/core/java/com/android/internal/os/DarkLorProfileCache.java
 new file mode 100644
-index 0000000..4cfc6c3
+index 0000000..b4838b3
 --- /dev/null
 +++ b/core/java/com/android/internal/os/DarkLorProfileCache.java
-@@ -0,0 +1,725 @@
+@@ -0,0 +1,814 @@
 +/*
 + * Copyright (C) 2026 The DarkLor Project
 + *
@@ -293,6 +293,7 @@ index 0000000..4cfc6c3
 +    private static final String PLAY_STORE = "com.android.vending";
 +    private static final String GMS_PREFIX = "com.google.android.gms";
 +    private static final int MAX_SDK_INT = 33;
++    private static final int VENDING_SPOOF_SDK_INT = 32;
 +    private static final int MAX_FILE_BYTES = 65536;
 +
 +    private static final Object LOCK = new Object();
@@ -300,9 +301,13 @@ index 0000000..4cfc6c3
 +    private static volatile Map<String, String> sPreloadedPif;
 +    private static volatile boolean sZygotePreloaded;
 +    private static volatile boolean sHasKeybox;
++    // Tri-state from pif.json: -1 unset, 0 explicit false, 1 explicit true.
++    private static volatile int sPifSpoofVendingSdk = -1;
++    private static volatile boolean sPifSpoofVendingFinger;
 +    private static volatile boolean sBuildTouched;
 +    private static volatile boolean sAllowBuildSpoof;
 +    private static volatile boolean sAllowSdkOverride;
++    private static volatile int sFixedSdkOverride;
 +    private static String sProcessName = "";
 +
 +    private DarkLorProfileCache() {}
@@ -330,24 +335,31 @@ index 0000000..4cfc6c3
 +    public static void configureProcess(String processName, boolean isSystemApp) {
 +        final Map<String, String> buildToApply;
 +        final boolean allowSdkOverride;
++        final int fixedSdkToApply;
 +        synchronized (LOCK) {
 +            sProcessName = processName == null ? "" : processName;
 +            ensureProfileLoadedLocked();
 +            final boolean isGmsUnstable = GMS_UNSTABLE.equals(sProcessName);
 +            final boolean isAuditApp = DARKLOR_AUDIT.equals(sProcessName);
 +            final boolean isSettingsProcess = SETTINGS_PROCESS.equals(sProcessName);
-+            final boolean isGoogleProcess = isGmsUnstable
-+                    || sProcessName.startsWith(GMS_PREFIX)
-+                    || PLAY_STORE.equals(sProcessName);
-+            // PIF is scoped strictly to com.google.android.gms.unstable using the map preloaded
-+            // in Zygote. Never feed uncertified synthetic profile.kv fingerprints to DroidGuard:
-+            // use sPreloadedPif when present, or the certified stock star2ltexx fallback when
-+            // pif.json is absent. Other app processes drop sPreloadedPif immediately; zero
-+            // runtime file opens occur in untrusted_app.
++            final boolean isPlayStore = PLAY_STORE.equals(sProcessName)
++                    || sProcessName.startsWith(PLAY_STORE + ":");
++            final boolean isGmsProcess = sProcessName.startsWith(GMS_PREFIX);
++            final boolean vendingSdk32 = isVendingSdk32Active();
++            final Map<String, String> pifToApply = sPreloadedPif;
++
++            // PIF is scoped strictly to com.google.android.gms.unstable (and optional
++            // spoofVendingFinger for com.android.vending) using the map preloaded in Zygote.
++            // Never feed uncertified synthetic profile.kv fingerprints to DroidGuard: use
++            // sPreloadedPif when present, or the certified stock star2ltexx fallback when
++            // pif.json is absent. Zero runtime file opens occur in untrusted_app.
 +            if (isGmsUnstable) {
-+                final Map<String, String> pifToApply = sPreloadedPif;
 +                final Map<String, String> certified = buildGmsUnstablePifMap(pifToApply);
 +                sProfile = Collections.unmodifiableMap(certified);
++            } else if (isPlayStore && sPifSpoofVendingFinger
++                    && pifToApply != null && !pifToApply.isEmpty()) {
++                final Map<String, String> vendingCertified = buildGmsUnstablePifMap(pifToApply);
++                sProfile = Collections.unmodifiableMap(vendingCertified);
 +            }
 +            sPreloadedPif = Collections.emptyMap();
 +
@@ -357,45 +369,71 @@ index 0000000..4cfc6c3
 +                // for Settings -> About phone while keeping Build.VERSION.SDK_INT pinned to 33.
 +                sAllowBuildSpoof = true;
 +                sAllowSdkOverride = false;
++                sFixedSdkOverride = 0;
 +                buildToApply = sProfile;
 +                allowSdkOverride = false;
++                fixedSdkToApply = 0;
 +            } else if (!isAppUid()) {
 +                // Keep Zygote, system_server, phone, nfc, and other UID < 10000 processes real.
 +                sAllowBuildSpoof = false;
 +                sAllowSdkOverride = false;
++                sFixedSdkOverride = 0;
 +                buildToApply = null;
 +                allowSdkOverride = false;
++                fixedSdkToApply = 0;
 +            } else if (isGmsUnstable) {
 +                // DroidGuard / Play Integrity process always gets certified PIF (or certified
 +                // stock fallback) with Build.VERSION.SDK_INT pinned to 33.
 +                sAllowBuildSpoof = true;
 +                sAllowSdkOverride = false;
++                sFixedSdkOverride = 0;
 +                buildToApply = sProfile;
 +                allowSdkOverride = false;
++                fixedSdkToApply = 0;
++            } else if (isPlayStore) {
++                // Play Store (com.android.vending): when keyboxless (!sHasKeybox) or
++                // spoofVendingSdk=true, pin SDK_INT strictly to 32 (never < 32, required by
++                // Phonesky 54.9.11-31 minSdk=32) to route Play Integrity through <A13 evaluation.
++                sAllowBuildSpoof = true;
++                sAllowSdkOverride = vendingSdk32;
++                sFixedSdkOverride = vendingSdk32 ? VENDING_SPOOF_SDK_INT : 0;
++                buildToApply = sProfile;
++                allowSdkOverride = vendingSdk32;
++                fixedSdkToApply = sFixedSdkOverride;
 +            } else if (!isSystemApp || isAuditApp) {
 +                // 3rd-party untrusted_app and com.darklor.audit get full Build.* + mode-aware SDK.
 +                sAllowBuildSpoof = true;
 +                sAllowSdkOverride = true;
++                sFixedSdkOverride = 0;
 +                buildToApply = sProfile;
 +                allowSdkOverride = true;
-+            } else if (isGoogleProcess) {
-+                // GMS / Play Store get Build.* identity while keeping SDK_INT=33 so Android 13
-+                // system APIs (SdkLevel.isAtLeastT) never break inside system GMS.
++                fixedSdkToApply = 0;
++            } else if (isGmsProcess) {
++                // Non-unstable GMS processes keep Build.* identity while pinning SDK_INT=33 so
++                // Android 13 system APIs (SdkLevel.isAtLeastT) never break inside system GMS.
 +                sAllowBuildSpoof = true;
 +                sAllowSdkOverride = false;
++                sFixedSdkOverride = 0;
 +                buildToApply = sProfile;
 +                allowSdkOverride = false;
++                fixedSdkToApply = 0;
 +            } else {
 +                // Core system/platform apps (SystemUI, Trebuchet, PermissionController, LineageOS)
 +                // keep real Build.* and SDK_INT=33.
 +                sAllowBuildSpoof = false;
 +                sAllowSdkOverride = false;
++                sFixedSdkOverride = 0;
 +                buildToApply = null;
 +                allowSdkOverride = false;
++                fixedSdkToApply = 0;
 +            }
 +        }
 +        if (buildToApply != null && !buildToApply.isEmpty()) {
 +            applyMapToBuildFields(buildToApply, allowSdkOverride);
++        }
++        if (fixedSdkToApply > 0 && isAppUid()) {
++            setStaticIntField(Build.VERSION.class, "SDK_INT", fixedSdkToApply);
++            setStaticStringField(Build.VERSION.class, "SDK", Integer.toString(fixedSdkToApply));
 +        }
 +    }
 +
@@ -404,14 +442,27 @@ index 0000000..4cfc6c3
 +    }
 +
 +    /**
++     * Effective spoofVendingSdk toggle: true by default whenever no /cache/darklor/keybox.xml is
++     * present (enabling keyboxless <A13 Play Integrity BASIC/DEVICE) or when pif.json explicitly
++     * sets spoofVendingSdk=true; false only when pif.json explicitly sets spoofVendingSdk=false or
++     * when keybox.xml is present without an explicit true override.
++     */
++    private static boolean isVendingSdk32Active() {
++        if (sPifSpoofVendingSdk == 0) {
++            return false;
++        }
++        return !sHasKeybox || sPifSpoofVendingSdk == 1;
++    }
++
++    /**
 +     * Blocks DroidGuard hardware key attestation inside com.google.android.gms.unstable when no
-+     * /cache/darklor/keybox.xml was preloaded in Zygote so Play Integrity falls back cleanly to
-+     * legacy certified-fingerprint evaluation instead of failing on unlocked Trustonic TEE.
-+     * When keybox.xml is present, returns false so AndroidKeyStoreSpi passes through to
-+     * keystore2/km_compat's keybox-signed X.509 attestation chain.
++     * /cache/darklor/keybox.xml was preloaded in Zygote OR when spoofVendingSdk is active, so Play
++     * Integrity falls back cleanly to <A13 software/PIF evaluation instead of failing on unlocked
++     * Trustonic TEE. When keybox.xml is present and spoofVendingSdk is inactive, returns false so
++     * AndroidKeyStoreSpi passes through to keystore2/km_compat's keybox-signed X.509 chain.
 +     */
 +    public static boolean shouldBlockDroidGuardAttestation() {
-+        if (!GMS_UNSTABLE.equals(sProcessName) || sHasKeybox) {
++        if (!GMS_UNSTABLE.equals(sProcessName) || (sHasKeybox && !isVendingSdk32Active())) {
 +            return false;
 +        }
 +        final StackTraceElement[] stack = Thread.currentThread().getStackTrace();
@@ -448,6 +499,9 @@ index 0000000..4cfc6c3
 +        sBuildTouched = true;
 +        if (!isAppUid() || !sAllowSdkOverride) {
 +            return fallback;
++        }
++        if (sFixedSdkOverride > 0) {
++            return Math.min(33, sFixedSdkOverride);
 +        }
 +        return resolveSdkInt(sProfile, fallback);
 +    }
@@ -625,7 +679,13 @@ index 0000000..4cfc6c3
 +
 +    private static void preloadInZygoteLocked() {
 +        sProfile = Collections.unmodifiableMap(readProfileKv());
-+        sPreloadedPif = Collections.unmodifiableMap(readPifMap());
++        final byte[] rawPif = readAll(PIF_PATH);
++        final String pifJson = rawPif == null ? "" : new String(rawPif, StandardCharsets.UTF_8);
++        sPreloadedPif = Collections.unmodifiableMap(parsePifMap(pifJson));
++        sPifSpoofVendingSdk = parseTriStateBool(
++                jsonStringAnyIgnoreCase(pifJson, "spoofVendingSdk", "spoof_vending_sdk"));
++        sPifSpoofVendingFinger = parseTriStateBool(
++                jsonStringAnyIgnoreCase(pifJson, "spoofVendingFinger", "spoof_vending_finger")) == 1;
 +        sHasKeybox = new File(KEYBOX_PATH).isFile();
 +        sZygotePreloaded = true;
 +    }
@@ -668,6 +728,7 @@ index 0000000..4cfc6c3
 +                final String[] right = colonParts[2].split("/");
 +                if (left.length == 3) {
 +                    certified.put("BUILD_BRAND", left[0]);
++                    certified.put("BUILD_MANUFACTURER", left[0]);
 +                    certified.put("BUILD_PRODUCT", left[1]);
 +                    certified.put("BUILD_DEVICE", left[2]);
 +                }
@@ -739,11 +800,9 @@ index 0000000..4cfc6c3
 +        return map;
 +    }
 +
-+    private static Map<String, String> readPifMap() {
++    private static Map<String, String> parsePifMap(String json) {
 +        final Map<String, String> pif = new HashMap<>();
-+        final byte[] raw = readAll(PIF_PATH);
-+        if (raw == null) return pif;
-+        final String json = new String(raw, StandardCharsets.UTF_8);
++        if (TextUtils.isEmpty(json)) return pif;
 +        putJsonAny(pif, json, "BUILD_BRAND", "brand", "BRAND");
 +        putJsonAny(pif, json, "BUILD_MANUFACTURER", "manufacturer", "MANUFACTURER");
 +        putJsonAny(pif, json, "BUILD_MODEL", "model", "MODEL");
@@ -809,13 +868,19 @@ index 0000000..4cfc6c3
 +        setStaticStringField(Build.VERSION.class, "SECURITY_PATCH", values.get("BUILD_SECURITY_PATCH"));
 +
 +        if (allowSdkOverride && isAppUid()) {
-+            final String sdkStr = values.get("BUILD_SDK");
-+            final String mode = values.get("BUILD_SDK_SPOOF_MODE");
-+            if (!TextUtils.isEmpty(sdkStr) || !TextUtils.isEmpty(mode)) {
-+                final int resolved = resolveSdkInt(values, MAX_SDK_INT);
-+                if (resolved > 0) {
-+                    setStaticIntField(Build.VERSION.class, "SDK_INT", resolved);
-+                    setStaticStringField(Build.VERSION.class, "SDK", Integer.toString(resolved));
++            if (sFixedSdkOverride > 0) {
++                final int pinned = Math.min(33, sFixedSdkOverride);
++                setStaticIntField(Build.VERSION.class, "SDK_INT", pinned);
++                setStaticStringField(Build.VERSION.class, "SDK", Integer.toString(pinned));
++            } else {
++                final String sdkStr = values.get("BUILD_SDK");
++                final String mode = values.get("BUILD_SDK_SPOOF_MODE");
++                if (!TextUtils.isEmpty(sdkStr) || !TextUtils.isEmpty(mode)) {
++                    final int resolved = resolveSdkInt(values, MAX_SDK_INT);
++                    if (resolved > 0) {
++                        setStaticIntField(Build.VERSION.class, "SDK_INT", resolved);
++                        setStaticStringField(Build.VERSION.class, "SDK", Integer.toString(resolved));
++                    }
 +                }
 +            }
 +        }
@@ -860,7 +925,7 @@ index 0000000..4cfc6c3
 +
 +    private static void putJsonAny(Map<String, String> out, String json, String profileKey, String... jsonNames) {
 +        for (String name : jsonNames) {
-+            final String value = jsonString(json, name);
++            final String value = jsonString(json, name, false);
 +            if (!TextUtils.isEmpty(value)) {
 +                out.put(profileKey, value);
 +                return;
@@ -868,7 +933,30 @@ index 0000000..4cfc6c3
 +        }
 +    }
 +
-+    private static String jsonString(String json, String name) {
++    private static String jsonStringAnyIgnoreCase(String json, String... jsonNames) {
++        if (TextUtils.isEmpty(json)) return "";
++        for (String name : jsonNames) {
++            final String value = jsonString(json, name, true);
++            if (!TextUtils.isEmpty(value)) {
++                return value;
++            }
++        }
++        return "";
++    }
++
++    private static int parseTriStateBool(String raw) {
++        if (TextUtils.isEmpty(raw)) return -1;
++        final String trimmed = raw.trim().toLowerCase(Locale.ROOT);
++        if ("true".equals(trimmed) || "1".equals(trimmed) || "yes".equals(trimmed)) {
++            return 1;
++        }
++        if ("false".equals(trimmed) || "0".equals(trimmed) || "no".equals(trimmed)) {
++            return 0;
++        }
++        return -1;
++    }
++
++    private static String jsonString(String json, String name, boolean ignoreCase) {
 +        if (TextUtils.isEmpty(json) || TextUtils.isEmpty(name)) return "";
 +        final int len = json.length();
 +        int i = 0;
@@ -894,13 +982,14 @@ index 0000000..4cfc6c3
 +                value = valBuf.toString();
 +            } else {
 +                int end = p;
-+                while (end < len && (Character.isDigit(json.charAt(end)) || json.charAt(end) == '-')) {
++                while (end < len && (Character.isLetterOrDigit(json.charAt(end)) || json.charAt(end) == '-')) {
 +                    end++;
 +                }
 +                value = json.substring(p, end);
 +                p = end;
 +            }
-+            if (name.equals(keyBuf.toString())) {
++            final String key = keyBuf.toString();
++            if (ignoreCase ? name.equalsIgnoreCase(key) : name.equals(key)) {
 +                return value;
 +            }
 +            i = p;

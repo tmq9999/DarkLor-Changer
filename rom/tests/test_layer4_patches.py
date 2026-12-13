@@ -411,11 +411,11 @@ def test_gms_unstable_uses_certified_pif_fallback_and_droidguard_keystore_hook()
     ):
         assert needle in p, f"missing certified fallback field in 0001: {needle}"
 
-    # DroidGuard KeyStore attestation fallback hook must gate on GMS_UNSTABLE + !sHasKeybox + stack trace.
+    # DroidGuard KeyStore attestation fallback hook must gate on GMS_UNSTABLE + (!sHasKeybox || isVendingSdk32Active()) + stack trace.
     block_idx = p.index("public static boolean shouldBlockDroidGuardAttestation()")
     block_end = p.index("\n+    }", block_idx)
     block_body = p[block_idx:block_end]
-    assert "!GMS_UNSTABLE.equals(sProcessName) || sHasKeybox" in block_body
+    assert "!GMS_UNSTABLE.equals(sProcessName) || (sHasKeybox && !isVendingSdk32Active())" in block_body
     assert "Thread.currentThread().getStackTrace()" in block_body
     assert '"DroidGuard"' in block_body
     assert '"droidguard"' in block_body
@@ -425,6 +425,41 @@ def test_gms_unstable_uses_certified_pif_fallback_and_droidguard_keystore_hook()
     assert "diff --git a/keystore/java/android/security/keystore2/AndroidKeyStoreSpi.java" in p
     assert "com.android.internal.os.DarkLorProfileCache.shouldBlockDroidGuardAttestation()" in p
     assert "throw new UnsupportedOperationException();" in p
+
+
+def test_vending_sdk32_and_spoof_vending_finger_keyboxless_integrity():
+    p = _patch("frameworks_base", "0001-darklor-profile-cache-and-build-pif-sdk.patch")
+
+    # pif.json toggles parsed case-insensitively in Zygote preload (incl. unquoted JSON booleans).
+    assert "private static final int VENDING_SPOOF_SDK_INT = 32;" in p
+    assert 'jsonStringAnyIgnoreCase(pifJson, "spoofVendingSdk", "spoof_vending_sdk")' in p
+    assert 'jsonStringAnyIgnoreCase(pifJson, "spoofVendingFinger", "spoof_vending_finger")' in p
+    assert "Character.isLetterOrDigit(json.charAt(end))" in p
+
+    # Tri-state formula: true when !sHasKeybox or explicit true (1), false when explicit false (0).
+    vending_fn_idx = p.index("private static boolean isVendingSdk32Active()")
+    vending_fn_end = p.index("\n+    }", vending_fn_idx)
+    vending_fn_body = p[vending_fn_idx:vending_fn_end]
+    assert "if (sPifSpoofVendingSdk == 0)" in vending_fn_body
+    assert "return !sHasKeybox || sPifSpoofVendingSdk == 1;" in vending_fn_body
+
+    # com.android.vending pins SDK_INT strictly to 32 (never < 32), even if profile.kv is empty,
+    # while non-unstable GMS, Settings, SystemUI, and system_server stay pinned at 33.
+    cfg_idx = p.index("void configureProcess(")
+    cfg_end = p.index("\n+    }", cfg_idx)
+    cfg_body = p[cfg_idx:cfg_end]
+    assert "else if (isPlayStore)" in cfg_body
+    assert "vendingSdk32 ? VENDING_SPOOF_SDK_INT : 0" in cfg_body
+    assert "sPifSpoofVendingFinger" in cfg_body
+    assert "if (fixedSdkToApply > 0 && isAppUid())" in cfg_body
+    assert "else if (isGmsProcess)" in cfg_body
+
+    # buildSdkInt must return sFixedSdkOverride (32) when set for com.android.vending.
+    sdk_idx = p.index("public static int buildSdkInt(int fallback)")
+    sdk_end = p.index("\n+    }", sdk_idx)
+    sdk_body = p[sdk_idx:sdk_end]
+    assert "if (sFixedSdkOverride > 0)" in sdk_body
+
 
 
 
