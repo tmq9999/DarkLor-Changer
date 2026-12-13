@@ -230,7 +230,7 @@ index 7fd64b3..0d44661 100644
  #include "epoll.h"
  #include "init.h"
  #include "persistent_properties.h"
-@@ -1052,6 +1053,161 @@ static void property_initialize_ro_vendor_api_level() {
+@@ -1052,6 +1053,165 @@ static void property_initialize_ro_vendor_api_level() {
      }
  }
  
@@ -322,6 +322,10 @@ index 7fd64b3..0d44661 100644
 +}
 +
 +static void DarklorOverlayProfileProperties(std::map<std::string, std::string>* properties) {
++    if (IsRecoveryMode()) {
++        LOG(INFO) << "Skipping /cache/darklor/profile.kv overlay in recovery mode";
++        return;
++    }
 +    DarklorPopulateVerifiedBootDefaults(properties);
 +    std::string raw_profile;
 +    if (!ReadFileToString("/cache/darklor/profile.kv", &raw_profile)) {
