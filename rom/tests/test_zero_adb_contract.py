@@ -10,6 +10,7 @@ def test_zero_adb_init_and_scrcpy_contract():
     assert "on property:sys.darklor.scrcpy=start" in rc
     assert "service darklor_scrcpy /system/bin/sh /system/bin/darklor_scrcpy.sh" in rc
     assert "seclabel u:r:shell:s0" in rc
+    assert "setprop sys.darklor.hw_serial ${ro.boot.serialno}" in rc
 
     scrcpy_sh = (ROOT / "rom/vendor/darklor/init/darklor_scrcpy.sh").read_text(encoding="utf-8")
     assert "com.genymobile.scrcpy.Server" in scrcpy_sh
@@ -29,7 +30,7 @@ def test_zero_adb_sepolicy_and_usb_patch_contract():
     assert "shell_data_file" not in te
     assert "allowxperm darklord self:udp_socket ioctl" in te
     assert "r_dir_file(darklord, sysfs_net)" in te
-    assert "get_prop(darklord, serialno_prop)" in te
+    assert "serialno_prop" not in te
     pr_te = (ROOT / "rom/vendor/darklor/sepolicy/private/privileged_readers.te").read_text(encoding="utf-8")
     assert "shell" in pr_te and "cache_file:dir search" in pr_te
     rpc_h = (ROOT / "rom/vendor/darklor/daemon/include/darklor/rpc_protocol.h").read_text(encoding="utf-8")

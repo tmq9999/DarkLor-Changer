@@ -319,7 +319,9 @@ std::optional<std::string> BuildDiscoveryReply(
 
 std::string ReadHardwareSerial() {
 #ifdef __ANDROID__
-    std::string serial = android::base::GetProperty("ro.boot.serialno", "");
+    std::string serial = android::base::GetProperty("sys.darklor.hw_serial", "");
+    if (!serial.empty()) return serial;
+    serial = android::base::GetProperty("ro.boot.serialno", "");
     if (!serial.empty()) return serial;
     serial = android::base::GetProperty("ro.serialno", "");
     if (!serial.empty()) return serial;

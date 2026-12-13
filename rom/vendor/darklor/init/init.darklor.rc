@@ -11,6 +11,7 @@ on post-fs
     chown root keystore /cache/darklor/ks
     chmod 0770 /cache/darklor/ks
     restorecon_recursive /cache/darklor
+    setprop sys.darklor.hw_serial ${ro.boot.serialno}
 
 on post-fs-data
     darklor_pending_wipe
