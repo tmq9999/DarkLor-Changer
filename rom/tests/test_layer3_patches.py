@@ -58,6 +58,20 @@ def test_keystore2_patch_enforces_virtual_strongbox_and_no_unlocked_tee_fallback
     assert "X509_check_private_key" in p
     for alias in ('"release"', '"security_patch"', '"securityPatch"'):
         assert alias in p, f"keystore2/0001 darklor_keybox.h missing pif.json alias {alias}"
+    # RKP KeyMint 3.0 auto-detection, O=TEE vs O=StrongBox matching, CN=fake replacement, validity clamping, and safe diagnostic log.
+    for needle in (
+        "1.3.6.1.4.1.11129.2.1.30",
+        "DetectKeyboxCertProfile",
+        "attestation_version = 300",
+        "keymaster_version = 300",
+        "IsFakeOrEmptySubjectDer",
+        "Asn1TimeToEpochMs",
+        "IsPatchStaleMonths",
+        "first_cert_has_strongbox_org",
+        "pub fn keybox_present()",
+        "darklor_keybox: signed leaf rkp=",
+    ):
+        assert needle in p, f"keystore2/0001 missing RKP KeyMint 3.0 feature: {needle}"
 
 
 def test_keystore2_patch_handles_pending_keystore_wipe_before_db_open():

@@ -2,7 +2,7 @@ diff --git a/libc/bionic/system_property_api.cpp b/libc/bionic/system_property_a
 index a641f12..d407fcc 100644
 --- a/libc/bionic/system_property_api.cpp
 +++ b/libc/bionic/system_property_api.cpp
-@@ -34,10 +34,708 @@
+@@ -34,10 +34,709 @@
  
  #include "private/bionic_defs.h"
  
@@ -400,9 +400,10 @@ index a641f12..d407fcc 100644
 +
 +__attribute__((constructor)) void darklor_preload_prop_state() {
 +  // This constructor runs in zygote (uid 0) before app specialization so untrusted_app inherits
-+  // read-only profile.kv + pif.json state without opening /cache/darklor at runtime.
++  // read-only profile.kv + pif.json state without opening /cache/darklor at runtime, and uid 2000
++  // shell tools never trigger cache_file search AVCs.
 +  g_darklor_prop_state.preload_pid = getpid();
-+  if (getuid() >= 10000) return;
++  if (getuid() != 0) return;
 +  darklor_preload_profile_kv();
 +  darklor_preload_pif_json();
 +}
@@ -711,7 +712,7 @@ index a641f12..d407fcc 100644
  // This is public because it was exposed in the NDK. As of 2017-01, ~60 apps reference this symbol.
  // It is set to nullptr and never modified.
  __BIONIC_WEAK_VARIABLE_FOR_NATIVE_BRIDGE
-@@ -73,18 +771,24 @@ __BIONIC_WEAK_FOR_NATIVE_BRIDGE
+@@ -73,18 +772,24 @@ __BIONIC_WEAK_FOR_NATIVE_BRIDGE
  int __system_property_read(const prop_info* pi, char* name, char* value) {
 -  return system_properties.Read(pi, name, value);
 +  if (pi == nullptr || value == nullptr) return system_properties.Read(pi, name, value);
