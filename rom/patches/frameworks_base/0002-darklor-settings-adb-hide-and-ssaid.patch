@@ -3,7 +3,7 @@ new file mode 100644
 index 0000000..766e765
 --- /dev/null
 +++ b/packages/SettingsProvider/src/com/android/providers/settings/DarkLorSettingsHooks.java
-@@ -0,0 +1,89 @@
+@@ -0,0 +1,91 @@
 +package com.android.providers.settings;
 +
 +import android.os.Binder;
@@ -16,7 +16,8 @@ index 0000000..766e765
 +
 +/**
 + * DarkLor SettingsProvider hooks for app UIDs (UID >= FIRST_APPLICATION_UID):
-+ * - Hides adb_enabled, adb_wifi_enabled, development_settings_enabled, and mock_location as "0".
++ * - Hides adb_enabled, adb_wifi_enabled, development_settings_enabled, mock_location,
++ *   and stay_on_while_plugged_in as "0".
 + * - Resolves android_id (SSAID) in per_package_hmac (HMAC-SHA256) or global_fixed mode from
 + *   Zygote-preloaded DarkLorProfileCache without disk access in untrusted_app.
 + */
@@ -37,7 +38,8 @@ index 0000000..766e765
 +        return "adb_enabled".equals(name)
 +                || "adb_wifi_enabled".equals(name)
 +                || "development_settings_enabled".equals(name)
-+                || "mock_location".equals(name);
++                || "mock_location".equals(name)
++                || "stay_on_while_plugged_in".equals(name);
 +    }
 +
 +    static String resolveAndroidId(String packageName, String fallback) {
@@ -217,3 +219,49 @@ index 354fe50..3a31a8b 100644
              };
          }
          return null;
+diff --git a/packages/SettingsProvider/res/values/defaults.xml b/packages/SettingsProvider/res/values/defaults.xml
+index 1a2b3c4..2b3c4d5 100644
+--- a/packages/SettingsProvider/res/values/defaults.xml
++++ b/packages/SettingsProvider/res/values/defaults.xml
+@@ -17,8 +17,8 @@
+  */
+ -->
+ <resources>
+-    <bool name="def_dim_screen">true</bool>
+-    <integer name="def_screen_off_timeout">60000</integer>
++    <bool name="def_dim_screen">false</bool>
++    <integer name="def_screen_off_timeout">2147483647</integer>
+     <integer name="def_sleep_timeout">-1</integer>
+     <bool name="def_airplane_mode_on">false</bool>
+     <bool name="def_theater_mode_on">false</bool>
+@@ -82,7 +82,7 @@
+     <integer name="def_max_sound_trigger_detection_service_ops_per_day" translatable="false">1000</integer>
+     <integer name="def_sound_trigger_detection_service_op_timeout" translatable="false">15000</integer>
+ 
+-    <bool name="def_lockscreen_disabled">false</bool>
++    <bool name="def_lockscreen_disabled">true</bool>
+     <bool name="def_device_provisioned">false</bool>
+     <integer name="def_dock_audio_media_enabled">1</integer>
+ 
+@@ -136,7 +136,7 @@
+     <bool name="def_sound_effects_enabled">true</bool>
+ 
+     <!-- Development settings -->
+-    <bool name="def_stay_on_while_plugged_in">false</bool>
++    <bool name="def_stay_on_while_plugged_in">true</bool>
+ 
+     <!-- Number of retries for connecting to DHCP.
+          Value here is the same as WifiStateMachine.DEFAULT_MAX_DHCP_RETRIES -->
+diff --git a/packages/SettingsProvider/src/com/android/providers/settings/DatabaseHelper.java b/packages/SettingsProvider/src/com/android/providers/settings/DatabaseHelper.java
+index 3a4b5c6..4b5c6d7 100644
+--- a/packages/SettingsProvider/src/com/android/providers/settings/DatabaseHelper.java
++++ b/packages/SettingsProvider/src/com/android/providers/settings/DatabaseHelper.java
+@@ -2446,7 +2446,7 @@ class DatabaseHelper extends SQLiteOpenHelper {
+             loadSetting(stmt, Settings.Global.STAY_ON_WHILE_PLUGGED_IN,
+                     ("1".equals(SystemProperties.get("ro.boot.qemu"))
+                         || res.getBoolean(R.bool.def_stay_on_while_plugged_in))
+-                     ? 1 : 0);
++                     ? 7 : 0);
+ 
+             loadIntegerSetting(stmt, Settings.Global.WIFI_SLEEP_POLICY,
+                     R.integer.def_wifi_sleep_policy);

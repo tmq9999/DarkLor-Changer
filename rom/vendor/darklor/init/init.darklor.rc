@@ -43,12 +43,23 @@ on property:sys.darklor.usb_mode=adb
     setprop sys.usb.config adb
     start adbd
 
+# Always-on screen & no lockscreen on boot (covers dirty flashes preserving /data)
+on property:sys.boot_completed=1
+    start darklor_boot_screen
+
 # Zero-ADB Scrcpy server lifecycle triggers (runs as u:r:shell:s0 without adbd)
 on property:sys.darklor.scrcpy=start
     restart darklor_scrcpy
 
 on property:sys.darklor.scrcpy=stop
     stop darklor_scrcpy
+
+service darklor_boot_screen /system/bin/sh /system/bin/darklor_boot_screen.sh
+    disabled
+    oneshot
+    user shell
+    group shell
+    seclabel u:r:shell:s0
 
 service darklor_early_init /system/bin/darklord --early-init
     disabled
