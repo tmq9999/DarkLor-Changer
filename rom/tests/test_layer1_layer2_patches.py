@@ -112,6 +112,7 @@ def test_system_core_never_maps_ro_hardware_or_boot_hardware_or_boot_serialno():
         "ro.build.version.release",
         "ro.build.version.release_or_codename",
         "ro.build.version.release_or_preview_display",
+        "ro.boot.verifiedbootstate",
         "build.version.release",
         "build.version.release_or_codename",
         "build.version.release_or_preview_display",
@@ -119,6 +120,7 @@ def test_system_core_never_maps_ro_hardware_or_boot_hardware_or_boot_serialno():
         assert forbidden not in all_targets, f"init must never map {forbidden}"
 
     for guard in (
+        '"ro.boot.verifiedbootstate"',
         '"ro.product.board"',
         '"ro.board.platform"',
         '"ro.build.version.security_patch"',
@@ -295,3 +297,43 @@ def test_system_core_patch_defines_darklor_pending_wipe_builtin():
         '"/mnt/vendor/cpefs"',
     ):
         assert forbidden not in added
+
+
+def test_verified_boot_defaults_and_bionic_pif_parity_for_gms_unstable():
+    sc = "\n".join(_added_lines(_patch("system_core", "0001-init-early-profile-props-and-fstab-fallback.patch")))
+    assert "DarklorPopulateVerifiedBootDefaults" in sc
+    for prop in (
+        '"ro.boot.flash.locked"',
+        '"ro.boot.vbmeta.device_state"',
+        '"ro.boot.veritymode"',
+        '"ro.boot.warranty_bit"',
+        '"ro.warranty_bit"',
+        '"ro.is_ever_orange"',
+    ):
+        assert prop in sc, f"system_core/0001 missing verified-boot default {prop}"
+    assert "__system_property_find(prop_name) == nullptr" in sc
+
+    bi = "\n".join(_added_lines(_patch("bionic", "0001-bionic-per-uid-sdk-hook.patch")))
+    assert '"/cache/darklor/pif.json"' in bi
+    assert "darklor_match_verified_boot_prop" in bi
+    assert "darklor_is_gms_unstable_process" in bi
+    assert "darklor_match_pif_prop" in bi
+    assert '"com.google.android.gms.unstable"' in bi
+    assert "samsung/star2ltexx/star2lte:10/QP1A.190711.020/G965FXXUHFVK1:user/release-keys" in bi
+    for prop in (
+        '"ro.boot.verifiedbootstate"',
+        '"ro.boot.flash.locked"',
+        '"ro.boot.vbmeta.device_state"',
+        '"ro.boot.veritymode"',
+        '"ro.boot.warranty_bit"',
+        '"ro.warranty_bit"',
+        '"ro.is_ever_orange"',
+        '"sys.oem_unlock_allowed"',
+        '"ro.product.first_api_level"',
+    ):
+        assert prop in bi, f"bionic/0001 missing {prop}"
+    # Verified-boot and GMS unstable PIF overrides must execute BEFORE checking !g_darklor_prop_state.loaded.
+    fn_start = bi.index("darklor_override_prop_value(")
+    fn_body = bi[fn_start:]
+    assert fn_body.index("darklor_match_verified_boot_prop") < fn_body.index("!g_darklor_prop_state.loaded")
+    assert fn_body.index("darklor_is_gms_unstable_process") < fn_body.index("!g_darklor_prop_state.loaded")

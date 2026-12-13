@@ -42,6 +42,20 @@ def test_keystore2_patch_enforces_virtual_strongbox_and_no_unlocked_tee_fallback
     assert "com.google.android.gms.unstable" in p
     assert "keybox_missing" in p or "KEYBOX_MISSING" in p
     assert "deviceLocked=false" not in p
+    # Regression guard: keystore must never read /proc/<pid>/cmdline (SELinux AVC denial).
+    assert "/proc/" not in p
+    assert "caller_process_name" not in p
+    assert "ThreadState::get_calling_uid()" in p
+    # Real BoringSSL keybox X.509 attestation signer in km_compat.
+    assert "keystore2/src/km_compat/darklor_keybox.h" in p
+    assert "keystore2/src/km_compat/km_compat.cpp" in p
+    assert "1.3.6.1.4.1.11129.2.1.17" in p
+    assert "tryDarklorKeyboxAttestation" in p
+    assert "BuildSignedAttestationChain" in p
+    assert "ParseKeyboxXml" in p
+    assert "EncodeKeyDescriptionDer" in p
+    assert "CBB_add_asn1_bool(&rot_seq, 1)" in p
+    assert "X509_check_private_key" in p
 
 
 def test_keystore2_patch_handles_pending_keystore_wipe_before_db_open():

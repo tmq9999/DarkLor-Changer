@@ -230,7 +230,7 @@ index 7fd64b3..0d44661 100644
  #include "epoll.h"
  #include "init.h"
  #include "persistent_properties.h"
-@@ -1052,6 +1053,138 @@ static void property_initialize_ro_vendor_api_level() {
+@@ -1052,6 +1053,160 @@ static void property_initialize_ro_vendor_api_level() {
      }
  }
  
@@ -243,6 +243,7 @@ index 7fd64b3..0d44661 100644
 +    // Global ro.*build.version.release{,_or_codename,_or_preview_display} and security_patch must stay stock
 +    // so Trustonic Keymaster 3.0 / vold FBE anti-rollback never rejects or ratchets keymaster_key_blob.
 +    if (prop == "ro.hardware" || prop == "ro.boot.hardware" || prop == "ro.boot.serialno" ||
++        prop == "ro.boot.verifiedbootstate" ||
 +        prop == "ro.product.board" || prop == "ro.board.platform" ||
 +        prop == "ro.build.version.security_patch" ||
 +        prop == "ro.vendor.build.security_patch" ||
@@ -299,7 +300,28 @@ index 7fd64b3..0d44661 100644
 +    (*properties)[prop_name] = value;
 +}
 +
++static void DarklorPopulateVerifiedBootDefaults(std::map<std::string, std::string>* properties) {
++    // Populate absent verified-boot properties so __system_property_find() resolves them in
++    // app processes (bionic/0001 enforces locked/enforcing values for UID >= 10000).
++    // Never overwrite global ro.boot.verifiedbootstate here; bionic/0001 overrides it per-UID.
++    static const std::pair<const char*, const char*> kVerifiedBootDefaults[] = {
++            {"ro.boot.flash.locked", "1"},
++            {"ro.boot.vbmeta.device_state", "locked"},
++            {"ro.boot.veritymode", "enforcing"},
++            {"ro.boot.warranty_bit", "0"},
++            {"ro.warranty_bit", "0"},
++            {"ro.is_ever_orange", "0"},
++    };
++    for (const auto& [prop_name, default_val] : kVerifiedBootDefaults) {
++        if (__system_property_find(prop_name) == nullptr &&
++            properties->find(prop_name) == properties->end()) {
++            (*properties)[prop_name] = default_val;
++        }
++    }
++}
++
 +static void DarklorOverlayProfileProperties(std::map<std::string, std::string>* properties) {
++    DarklorPopulateVerifiedBootDefaults(properties);
 +    std::string raw_profile;
 +    if (!ReadFileToString("/cache/darklor/profile.kv", &raw_profile)) {
 +        return;
@@ -369,7 +391,7 @@ index 7fd64b3..0d44661 100644
  void PropertyLoadBootDefaults() {
      // We read the properties and their values into a map, in order to always allow properties
      // loaded in the later property files to override the properties in loaded in the earlier
-@@ -1125,6 +1258,8 @@ void PropertyLoadBootDefaults() {
+@@ -1125,6 +1280,8 @@ void PropertyLoadBootDefaults() {
          load_properties_from_file(kDebugRamdiskProp, nullptr, &properties);
      }
  

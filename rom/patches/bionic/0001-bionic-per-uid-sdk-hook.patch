@@ -2,7 +2,7 @@ diff --git a/libc/bionic/system_property_api.cpp b/libc/bionic/system_property_a
 index a641f12..d407fcc 100644
 --- a/libc/bionic/system_property_api.cpp
 +++ b/libc/bionic/system_property_api.cpp
-@@ -34,10 +34,333 @@
+@@ -34,10 +34,685 @@
  
  #include "private/bionic_defs.h"
  
@@ -16,11 +16,52 @@ index a641f12..d407fcc 100644
  static_assert(__is_trivially_constructible(SystemProperties),
                "System Properties must be trivially constructable");
  
-+
 +namespace {
 +
 +constexpr char DARKLOR_PROFILE_PATH[] = "/cache/darklor/profile.kv";
++constexpr char DARKLOR_PIF_PATH[] = "/cache/darklor/pif.json";
 +constexpr size_t DARKLOR_PROFILE_MAX = 65536;
++constexpr size_t DARKLOR_PIF_MAX = 16384;
++
++constexpr const char* kDarklorPartitions[] = {
++    "", "system.", "vendor.", "odm.", "product.", "system_ext.", "bootimage.",
++};
++
++// Certified stock star2ltexx fallback for com.google.android.gms.unstable when pif.json is absent.
++constexpr char kStockPifFingerprint[] =
++    "samsung/star2ltexx/star2lte:10/QP1A.190711.020/G965FXXUHFVK1:user/release-keys";
++constexpr char kStockPifBrand[] = "samsung";
++constexpr char kStockPifManufacturer[] = "samsung";
++constexpr char kStockPifModel[] = "SM-G965F";
++constexpr char kStockPifDevice[] = "star2lte";
++constexpr char kStockPifProduct[] = "star2ltexx";
++constexpr char kStockPifRelease[] = "10";
++constexpr char kStockPifSecurityPatch[] = "2022-03-01";
++constexpr char kStockPifId[] = "QP1A.190711.020";
++constexpr char kStockPifIncremental[] = "G965FXXUHFVK1";
++constexpr char kStockPifFirstApiLevel[] = "26";
++constexpr char kStockPifFlavor[] = "star2ltexx-user";
++constexpr char kStockPifDescription[] =
++    "star2ltexx-user 10 QP1A.190711.020 G965FXXUHFVK1 release-keys";
++
++struct DarklorPifState {
++  bool loaded = false;
++  char fingerprint[256] = {};
++  char brand[PROP_VALUE_MAX] = {};
++  char manufacturer[PROP_VALUE_MAX] = {};
++  char model[PROP_VALUE_MAX] = {};
++  char device[PROP_VALUE_MAX] = {};
++  char product[PROP_VALUE_MAX] = {};
++  char release[PROP_VALUE_MAX] = {};
++  char security_patch[PROP_VALUE_MAX] = {};
++  char id[PROP_VALUE_MAX] = {};
++  char incremental[PROP_VALUE_MAX] = {};
++  char first_api_level[PROP_VALUE_MAX] = {};
++  char hardware[PROP_VALUE_MAX] = {};
++  char board[PROP_VALUE_MAX] = {};
++  char flavor[PROP_VALUE_MAX] = {};
++  char description[256] = {};
++};
 +
 +struct DarklorPropState {
 +  bool loaded = false;
@@ -34,9 +75,20 @@ index a641f12..d407fcc 100644
 +  char release[PROP_VALUE_MAX] = {};
 +  char security_patch[PROP_VALUE_MAX] = {};
 +  char native_sdk_prop_packages[4096] = {};
++  DarklorPifState pif;
 +};
 +
 +DarklorPropState g_darklor_prop_state;
++
++void darklor_copy_slice(const char* src, size_t len, char* out, size_t out_size) {
++  if (out == nullptr || out_size == 0) return;
++  if (src == nullptr || len == 0 || len >= out_size) {
++    out[0] = '\0';
++    return;
++  }
++  memcpy(out, src, len);
++  out[len] = '\0';
++}
 +
 +const char* darklor_kv_find(const char* kv, const char* key, size_t* out_len) {
 +  const size_t key_size = strlen(key);
@@ -90,10 +142,132 @@ index a641f12..d407fcc 100644
 +  return out[0] != '\0';
 +}
 +
-+__attribute__((constructor)) void darklor_preload_prop_state() {
-+  // This constructor runs in zygote before app specialization so untrusted_app inherits
-+  // read-only state without needing permission to open /cache/darklor/profile.kv at runtime.
-+  g_darklor_prop_state.preload_pid = getpid();
++bool darklor_json_extract(const char* json, const char* key, char* out, size_t out_size) {
++  if (json == nullptr || key == nullptr || out == nullptr || out_size == 0) return false;
++  out[0] = '\0';
++  const size_t key_len = strlen(key);
++  const char* p = json;
++  while ((p = strchr(p, '"')) != nullptr) {
++    ++p;
++    const char* key_start = p;
++    while (*p != '\0' && *p != '"') {
++      if (*p == '\\' && p[1] != '\0') {
++        p += 2;
++      } else {
++        ++p;
++      }
++    }
++    if (*p != '"') return false;
++    const size_t found_len = static_cast<size_t>(p - key_start);
++    ++p;
++    const char* after = p;
++    while (*after == ' ' || *after == '\t' || *after == '\r' || *after == '\n') ++after;
++    if (*after != ':') continue;
++    ++after;
++    while (*after == ' ' || *after == '\t' || *after == '\r' || *after == '\n') ++after;
++    if (found_len != key_len || strncmp(key_start, key, key_len) != 0) {
++      continue;
++    }
++    if (*after == '"') {
++      ++after;
++      size_t n = 0;
++      while (*after != '\0' && *after != '"') {
++        char ch = *after++;
++        if (ch == '\\' && *after != '\0') {
++          ch = *after++;
++        }
++        if (n + 1 >= out_size) {
++          out[0] = '\0';
++          return false;
++        }
++        out[n++] = ch;
++      }
++      if (*after != '"' || n == 0) {
++        out[0] = '\0';
++        return false;
++      }
++      out[n] = '\0';
++      return true;
++    }
++    if ((*after >= '0' && *after <= '9') || *after == '-') {
++      size_t n = 0;
++      if (*after == '-') {
++        if (n + 1 >= out_size) return false;
++        out[n++] = *after++;
++      }
++      while (*after >= '0' && *after <= '9') {
++        if (n + 1 >= out_size) {
++          out[0] = '\0';
++          return false;
++        }
++        out[n++] = *after++;
++      }
++      if (n == 0 || (n == 1 && out[0] == '-')) {
++        out[0] = '\0';
++        return false;
++      }
++      out[n] = '\0';
++      return true;
++    }
++    return false;
++  }
++  return false;
++}
++
++void darklor_fill_pif_from_fingerprint(DarklorPifState* pif) {
++  if (pif->fingerprint[0] == '\0') return;
++  // Format: BRAND/PRODUCT/DEVICE:RELEASE/ID/INCREMENTAL:TYPE/TAGS
++  const char* fp = pif->fingerprint;
++  const char* s1 = strchr(fp, '/');
++  if (s1 == nullptr) return;
++  const char* s2 = strchr(s1 + 1, '/');
++  if (s2 == nullptr) return;
++  const char* c1 = strchr(s2 + 1, ':');
++  if (c1 == nullptr) return;
++  const char* s3 = strchr(c1 + 1, '/');
++  if (s3 == nullptr) return;
++  const char* s4 = strchr(s3 + 1, '/');
++  if (s4 == nullptr) return;
++  const char* c2 = strchr(s4 + 1, ':');
++  if (c2 == nullptr) return;
++
++  if (pif->brand[0] == '\0') {
++    darklor_copy_slice(fp, static_cast<size_t>(s1 - fp), pif->brand, sizeof(pif->brand));
++  }
++  if (pif->product[0] == '\0') {
++    darklor_copy_slice(s1 + 1, static_cast<size_t>(s2 - (s1 + 1)), pif->product,
++                       sizeof(pif->product));
++  }
++  if (pif->device[0] == '\0') {
++    darklor_copy_slice(s2 + 1, static_cast<size_t>(c1 - (s2 + 1)), pif->device,
++                       sizeof(pif->device));
++  }
++  if (pif->release[0] == '\0') {
++    darklor_copy_slice(c1 + 1, static_cast<size_t>(s3 - (c1 + 1)), pif->release,
++                       sizeof(pif->release));
++  }
++  if (pif->id[0] == '\0') {
++    darklor_copy_slice(s3 + 1, static_cast<size_t>(s4 - (s3 + 1)), pif->id, sizeof(pif->id));
++  }
++  if (pif->incremental[0] == '\0') {
++    darklor_copy_slice(s4 + 1, static_cast<size_t>(c2 - (s4 + 1)), pif->incremental,
++                       sizeof(pif->incremental));
++  }
++  if (pif->manufacturer[0] == '\0' && pif->brand[0] != '\0') {
++    darklor_copy_slice(pif->brand, strlen(pif->brand), pif->manufacturer,
++                       sizeof(pif->manufacturer));
++  }
++  if (pif->flavor[0] == '\0' && pif->product[0] != '\0') {
++    snprintf(pif->flavor, sizeof(pif->flavor), "%.80s-user", pif->product);
++  }
++  if (pif->description[0] == '\0' && pif->product[0] != '\0' && pif->release[0] != '\0' &&
++      pif->id[0] != '\0' && pif->incremental[0] != '\0') {
++    snprintf(pif->description, sizeof(pif->description), "%.48s-user %.24s %.48s %.64s release-keys",
++             pif->product, pif->release, pif->id, pif->incremental);
++  }
++}
++
++void darklor_preload_profile_kv() {
 +  int fd = open(DARKLOR_PROFILE_PATH, O_RDONLY | O_CLOEXEC);
 +  if (fd < 0) return;
 +  char* kv = static_cast<char*>(malloc(DARKLOR_PROFILE_MAX + 1));
@@ -157,6 +331,59 @@ index a641f12..d407fcc 100644
 +  free(kv);
 +}
 +
++void darklor_preload_pif_json() {
++  int fd = open(DARKLOR_PIF_PATH, O_RDONLY | O_CLOEXEC);
++  if (fd < 0) return;
++  char* json = static_cast<char*>(malloc(DARKLOR_PIF_MAX + 1));
++  if (json == nullptr) {
++    close(fd);
++    return;
++  }
++  size_t total = 0;
++  while (total < DARKLOR_PIF_MAX) {
++    const ssize_t bytes = read(fd, json + total, DARKLOR_PIF_MAX - total);
++    if (bytes <= 0) break;
++    total += static_cast<size_t>(bytes);
++  }
++  close(fd);
++  if (total == 0) {
++    free(json);
++    return;
++  }
++  json[total] = '\0';
++
++  DarklorPifState& pif = g_darklor_prop_state.pif;
++  darklor_json_extract(json, "FINGERPRINT", pif.fingerprint, sizeof(pif.fingerprint));
++  darklor_json_extract(json, "BRAND", pif.brand, sizeof(pif.brand));
++  darklor_json_extract(json, "MANUFACTURER", pif.manufacturer, sizeof(pif.manufacturer));
++  darklor_json_extract(json, "MODEL", pif.model, sizeof(pif.model));
++  darklor_json_extract(json, "DEVICE", pif.device, sizeof(pif.device));
++  darklor_json_extract(json, "PRODUCT", pif.product, sizeof(pif.product));
++  darklor_json_extract(json, "RELEASE", pif.release, sizeof(pif.release));
++  darklor_json_extract(json, "SECURITY_PATCH", pif.security_patch, sizeof(pif.security_patch));
++  darklor_json_extract(json, "ID", pif.id, sizeof(pif.id));
++  darklor_json_extract(json, "INCREMENTAL", pif.incremental, sizeof(pif.incremental));
++  if (!darklor_json_extract(json, "DEVICE_INITIAL_SDK_INT", pif.first_api_level,
++                            sizeof(pif.first_api_level))) {
++    darklor_json_extract(json, "FIRST_API_LEVEL", pif.first_api_level,
++                         sizeof(pif.first_api_level));
++  }
++  darklor_json_extract(json, "HARDWARE", pif.hardware, sizeof(pif.hardware));
++  darklor_json_extract(json, "BOARD", pif.board, sizeof(pif.board));
++  darklor_fill_pif_from_fingerprint(&pif);
++  pif.loaded = pif.fingerprint[0] != '\0' || pif.model[0] != '\0' || pif.brand[0] != '\0';
++  free(json);
++}
++
++__attribute__((constructor)) void darklor_preload_prop_state() {
++  // This constructor runs in zygote (uid 0) before app specialization so untrusted_app inherits
++  // read-only profile.kv + pif.json state without opening /cache/darklor at runtime.
++  g_darklor_prop_state.preload_pid = getpid();
++  if (getuid() >= 10000) return;
++  darklor_preload_profile_kv();
++  darklor_preload_pif_json();
++}
++
 +bool darklor_process_name(char* out, size_t out_size) {
 +  if (out_size == 0) return false;
 +  out[0] = '\0';
@@ -168,6 +395,13 @@ index a641f12..d407fcc 100644
 +  out[bytes] = '\0';
 +  return static_cast<size_t>(bytes) < out_size - 1 ||
 +         memchr(out, '\0', static_cast<size_t>(bytes)) != nullptr;
++}
++
++bool darklor_is_pre_initialized_name(const char* proc_name) {
++  return proc_name == nullptr || proc_name[0] == '\0' ||
++         strcmp(proc_name, "zygote") == 0 || strcmp(proc_name, "zygote64") == 0 ||
++         strcmp(proc_name, "usap64") == 0 || strcmp(proc_name, "usap32") == 0 ||
++         strcmp(proc_name, "<pre-initialized>") == 0;
 +}
 +
 +bool darklor_package_is_allowlisted(const char* process_name) {
@@ -218,10 +452,7 @@ index a641f12..d407fcc 100644
 +bool darklor_is_release_prop(const char* name) {
 +  if (strncmp(name, "ro.", 3) != 0) return false;
 +  const char* rest = name + 3;
-+  static constexpr const char* kPartitions[] = {
-+      "", "system.", "vendor.", "odm.", "product.", "system_ext.", "bootimage.",
-+  };
-+  for (const char* part : kPartitions) {
++  for (const char* part : kDarklorPartitions) {
 +    const size_t part_len = strlen(part);
 +    if (strncmp(rest, part, part_len) != 0) continue;
 +    const char* suffix = rest + part_len;
@@ -240,20 +471,124 @@ index a641f12..d407fcc 100644
 +  if (pid == g_darklor_prop_state.preload_pid) return false;
 +  static pid_t cached_pid = 0;
 +  static bool cached_result = false;
-+  if (cached_pid == pid) return cached_result;
-+  char proc_name[256];
-+  if (!darklor_process_name(proc_name, sizeof(proc_name)) || proc_name[0] == '\0') {
-+    return false;
++  if (__atomic_load_n(&cached_pid, __ATOMIC_ACQUIRE) == pid) {
++    return __atomic_load_n(&cached_result, __ATOMIC_RELAXED);
 +  }
-+  if (strcmp(proc_name, "zygote") == 0 || strcmp(proc_name, "zygote64") == 0 ||
-+      strcmp(proc_name, "usap64") == 0 || strcmp(proc_name, "usap32") == 0 ||
-+      strcmp(proc_name, "<pre-initialized>") == 0) {
++  char proc_name[256];
++  if (!darklor_process_name(proc_name, sizeof(proc_name)) ||
++      darklor_is_pre_initialized_name(proc_name)) {
 +    return false;
 +  }
 +  const bool is_settings = strcmp(proc_name, "com.android.settings") == 0;
-+  cached_pid = pid;
-+  cached_result = is_settings;
++  __atomic_store_n(&cached_result, is_settings, __ATOMIC_RELAXED);
++  __atomic_store_n(&cached_pid, pid, __ATOMIC_RELEASE);
 +  return is_settings;
++}
++
++bool darklor_is_gms_unstable_process() {
++  if (getuid() < 10000) return false;
++  const pid_t pid = getpid();
++  if (pid == g_darklor_prop_state.preload_pid) return false;
++  static pid_t cached_pid = 0;
++  static bool cached_result = false;
++  if (__atomic_load_n(&cached_pid, __ATOMIC_ACQUIRE) == pid) {
++    return __atomic_load_n(&cached_result, __ATOMIC_RELAXED);
++  }
++  char proc_name[256];
++  if (!darklor_process_name(proc_name, sizeof(proc_name)) ||
++      darklor_is_pre_initialized_name(proc_name)) {
++    return false;
++  }
++  const bool is_unstable = strcmp(proc_name, "com.google.android.gms.unstable") == 0;
++  __atomic_store_n(&cached_result, is_unstable, __ATOMIC_RELAXED);
++  __atomic_store_n(&cached_pid, pid, __ATOMIC_RELEASE);
++  return is_unstable;
++}
++
++const char* darklor_match_verified_boot_prop(const char* name) {
++  if (strcmp(name, "ro.boot.verifiedbootstate") == 0) return "green";
++  if (strcmp(name, "ro.boot.flash.locked") == 0) return "1";
++  if (strcmp(name, "ro.boot.vbmeta.device_state") == 0) return "locked";
++  if (strcmp(name, "ro.boot.veritymode") == 0) return "enforcing";
++  if (strcmp(name, "ro.boot.warranty_bit") == 0) return "0";
++  if (strcmp(name, "ro.warranty_bit") == 0) return "0";
++  if (strcmp(name, "ro.is_ever_orange") == 0) return "0";
++  if (strcmp(name, "sys.oem_unlock_allowed") == 0) return "0";
++  return nullptr;
++}
++
++const char* darklor_pif_field(const char* pif_value, const char* stock_fallback) {
++  if (g_darklor_prop_state.pif.loaded && pif_value != nullptr && pif_value[0] != '\0') {
++    return pif_value;
++  }
++  return stock_fallback;
++}
++
++const char* darklor_match_pif_prop(const char* name) {
++  const DarklorPifState& pif = g_darklor_prop_state.pif;
++  if (strcmp(name, "ro.product.first_api_level") == 0) {
++    return darklor_pif_field(pif.first_api_level, kStockPifFirstApiLevel);
++  }
++  if (strcmp(name, "ro.build.product") == 0) {
++    return darklor_pif_field(pif.device, kStockPifDevice);
++  }
++  if (strcmp(name, "ro.build.flavor") == 0) {
++    return darklor_pif_field(pif.flavor, kStockPifFlavor);
++  }
++  if (strcmp(name, "ro.build.description") == 0) {
++    return darklor_pif_field(pif.description, kStockPifDescription);
++  }
++  if (strcmp(name, "ro.build.version.security_patch") == 0 ||
++      strcmp(name, "ro.vendor.build.security_patch") == 0) {
++    return darklor_pif_field(pif.security_patch, kStockPifSecurityPatch);
++  }
++  if ((strcmp(name, "ro.hardware") == 0 || strcmp(name, "ro.boot.hardware") == 0) &&
++      pif.loaded && pif.hardware[0] != '\0') {
++    return pif.hardware;
++  }
++  if (strcmp(name, "ro.product.board") == 0 && pif.loaded && pif.board[0] != '\0') {
++    return pif.board;
++  }
++  if (strncmp(name, "ro.product.", 11) == 0) {
++    const char* rest = name + 11;
++    for (const char* part : kDarklorPartitions) {
++      const size_t part_len = strlen(part);
++      if (strncmp(rest, part, part_len) != 0) continue;
++      const char* suffix = rest + part_len;
++      if (strcmp(suffix, "brand") == 0) return darklor_pif_field(pif.brand, kStockPifBrand);
++      if (strcmp(suffix, "manufacturer") == 0) {
++        return darklor_pif_field(pif.manufacturer, kStockPifManufacturer);
++      }
++      if (strcmp(suffix, "model") == 0) return darklor_pif_field(pif.model, kStockPifModel);
++      if (strcmp(suffix, "device") == 0) return darklor_pif_field(pif.device, kStockPifDevice);
++      if (strcmp(suffix, "name") == 0) return darklor_pif_field(pif.product, kStockPifProduct);
++    }
++  }
++  if (strncmp(name, "ro.", 3) == 0) {
++    const char* rest = name + 3;
++    for (const char* part : kDarklorPartitions) {
++      const size_t part_len = strlen(part);
++      if (strncmp(rest, part, part_len) != 0) continue;
++      const char* suffix = rest + part_len;
++      if (strcmp(suffix, "build.fingerprint") == 0) {
++        return darklor_pif_field(pif.fingerprint, kStockPifFingerprint);
++      }
++      if (strcmp(suffix, "build.id") == 0 || strcmp(suffix, "build.display.id") == 0) {
++        return darklor_pif_field(pif.id, kStockPifId);
++      }
++      if (strcmp(suffix, "build.version.incremental") == 0) {
++        return darklor_pif_field(pif.incremental, kStockPifIncremental);
++      }
++      if (strcmp(suffix, "build.version.release") == 0 ||
++          strcmp(suffix, "build.version.release_or_codename") == 0 ||
++          strcmp(suffix, "build.version.release_or_preview_display") == 0) {
++        return darklor_pif_field(pif.release, kStockPifRelease);
++      }
++      if (strcmp(suffix, "build.tags") == 0) return "release-keys";
++      if (strcmp(suffix, "build.type") == 0) return "user";
++    }
++  }
++  return nullptr;
 +}
 +
 +const char* darklor_match_identity_prop(const char* name) {
@@ -283,7 +618,24 @@ index a641f12..d407fcc 100644
 +
 +const char* darklor_override_prop_value(const char* name, const char* value, char* storage,
 +                                        size_t storage_size) {
-+  if (name == nullptr || !g_darklor_prop_state.loaded) {
++  if (name == nullptr) {
++    return value;
++  }
++  const uid_t uid = getuid();
++  if (uid >= 10000) {
++    // Always enforce locked verified-boot state for apps even when profile.kv is absent.
++    if (const char* vb = darklor_match_verified_boot_prop(name)) {
++      return vb;
++    }
++    // Keep native libdroidguard.so aligned with Java DarkLorProfileCache (pif.json or certified stock).
++    if (darklor_is_gms_unstable_process()) {
++      if (const char* pif_val = darklor_match_pif_prop(name)) {
++        return pif_val;
++      }
++      return value;
++    }
++  }
++  if (!g_darklor_prop_state.loaded) {
 +    return value;
 +  }
 +  if (strcmp(name, "ro.build.version.sdk") == 0) {
@@ -297,7 +649,7 @@ index a641f12..d407fcc 100644
 +  if (matched == nullptr) {
 +    return value;
 +  }
-+  if (getuid() >= 10000 || darklor_is_settings_process()) {
++  if (uid >= 10000 || darklor_is_settings_process()) {
 +    return matched;
 +  }
 +  return value;
@@ -336,7 +688,7 @@ index a641f12..d407fcc 100644
  // This is public because it was exposed in the NDK. As of 2017-01, ~60 apps reference this symbol.
  // It is set to nullptr and never modified.
  __BIONIC_WEAK_VARIABLE_FOR_NATIVE_BRIDGE
-@@ -73,18 +396,24 @@ __BIONIC_WEAK_FOR_NATIVE_BRIDGE
+@@ -73,18 +748,24 @@ __BIONIC_WEAK_FOR_NATIVE_BRIDGE
  int __system_property_read(const prop_info* pi, char* name, char* value) {
 -  return system_properties.Read(pi, name, value);
 +  if (pi == nullptr || value == nullptr) return system_properties.Read(pi, name, value);
