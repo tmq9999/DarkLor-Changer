@@ -6,7 +6,7 @@ namespace DarkLor.Core.Catalog;
 public sealed class CatalogRepository
 {
     private static readonly JsonSerializerOptions Options = new() { PropertyNameCaseInsensitive = true, PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower };
-    public IReadOnlyList<DeviceCatalogEntry> Devices { get; }
+    public IReadOnlyList<DeviceCatalogEntry> Devices { get; private set; }
     public IReadOnlyList<CarrierCatalogEntry> Carriers { get; }
 
     public CatalogRepository(string? devicePath = null, string? carrierPath = null)
@@ -16,6 +16,30 @@ public sealed class CatalogRepository
         var cp = carrierPath ?? Path.Combine(repoRoot, "shared", "catalogs", "carriers.json");
         Devices = JsonSerializer.Deserialize<List<DeviceCatalogEntry>>(File.ReadAllText(dp), Options) ?? [];
         Carriers = JsonSerializer.Deserialize<List<CarrierCatalogEntry>>(File.ReadAllText(cp), Options) ?? [];
+    }
+
+    public CatalogRepository(IReadOnlyList<DeviceCatalogEntry> devices, IReadOnlyList<CarrierCatalogEntry>? carriers = null)
+    {
+        Devices = devices.ToList();
+        if (carriers != null)
+        {
+            Carriers = carriers.ToList();
+        }
+        else
+        {
+            var repoRoot = FindRepoRoot();
+            var cp = Path.Combine(repoRoot, "shared", "catalogs", "carriers.json");
+            Carriers = File.Exists(cp)
+                ? JsonSerializer.Deserialize<List<CarrierCatalogEntry>>(File.ReadAllText(cp), Options) ?? []
+                : [];
+        }
+    }
+
+    public void ReplaceDevices(IReadOnlyList<DeviceCatalogEntry> auditedDevices)
+    {
+        if (auditedDevices.Count == 0)
+            throw new ArgumentException("Refusing to replace device catalog with an empty list.", nameof(auditedDevices));
+        Devices = auditedDevices.ToList();
     }
 
     private static readonly char[] FilterSeparators = [',', ';', '|'];

@@ -94,17 +94,30 @@ public sealed class ProfileCoherenceGenerator
     public ProfileV1 Generate(ProfileFilter filter, Random? rng = null)
     {
         rng ??= Random.Shared;
-        var d = _catalog.PickDevice(filter.Brand, filter.Model, filter.Os, rng, filter.SdkSpoofMode);
+        // PinA13 MUST select a real Android 13 (SDK 33) record from the catalog — never string-mangle
+        // a non-A13 fingerprint (e.g. Replace(":15/", ":13/")).
+        DeviceCatalogEntry d;
+        if (filter.SdkSpoofMode == SdkSpoofMode.PinA13)
+        {
+            var a13Matches = _catalog.FilterDevices(filter.Brand, filter.Model, "13");
+            if (a13Matches.Count == 0)
+                a13Matches = _catalog.FilterDevices(filter.Brand, null, "13");
+            if (a13Matches.Count == 0)
+                a13Matches = _catalog.FilterDevices(null, null, "13");
+            if (a13Matches.Count == 0)
+                throw new InvalidOperationException("No real Android 13 (SDK 33) record available in catalog for PinA13 mode.");
+            d = a13Matches[rng.Next(a13Matches.Count)];
+        }
+        else
+        {
+            d = _catalog.PickDevice(filter.Brand, filter.Model, filter.Os, rng, filter.SdkSpoofMode);
+        }
         var carrier = ResolveCarrier(filter, rng);
         var mode = filter.SdkSpoofMode ?? (d.Sdk < 33 ? SdkSpoofMode.DownwardFull : d.Sdk == 33 ? SdkSpoofMode.StrictMatch : SdkSpoofMode.UpwardSafe);
-        var release = mode == SdkSpoofMode.PinA13 ? "13" : d.Release;
-        var sdk = mode == SdkSpoofMode.PinA13 ? 33 : d.Sdk;
-        var fingerprint = mode == SdkSpoofMode.PinA13 && d.Release != "13"
-            ? d.Fingerprint.Replace($":{d.Release}/", ":13/", StringComparison.Ordinal)
-            : d.Fingerprint;
-        var description = mode == SdkSpoofMode.PinA13 && d.Release != "13"
-            ? d.Description.Replace($" {d.Release} ", " 13 ", StringComparison.Ordinal)
-            : d.Description;
+        var release = d.Release;
+        var sdk = d.Sdk;
+        var fingerprint = d.Fingerprint;
+        var description = d.Description;
         var tac = TacForBrand(d.Brand, rng);
         var imei = MakeImei(tac, rng);
         var imsi = carrier.OperatorNumeric + RandomDigits(rng, 15 - carrier.OperatorNumeric.Length);

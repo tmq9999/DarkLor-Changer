@@ -13,6 +13,10 @@ public sealed class UiPreferences
     public bool AutoApplyKeyboxOnChange { get; set; } = true;
     public bool AutoApplyPifOnChange { get; set; } = true;
 
+    // Local / VPS Profile & Props Builder Server (audited real OTA catalog + auto Pixel Beta PIF + active Keybox).
+    public string ProfileServerUrl { get; set; } = string.Empty;
+    public string ProfileServerToken { get; set; } = string.Empty;
+
     // Optional folder of APK/XAPK files to auto-install after Change Device (MiChanger parity).
     public string AutoInstallApkFolder { get; set; } = string.Empty;
 
@@ -43,6 +47,8 @@ public sealed class UiPreferences
                         loaded.DeviceProxies ?? new(),
                         StringComparer.OrdinalIgnoreCase);
                     loaded.KeyboxSource ??= string.Empty;
+                    loaded.ProfileServerUrl ??= string.Empty;
+                    loaded.ProfileServerToken ??= string.Empty;
                     loaded.AutoInstallApkFolder ??= string.Empty;
                     return loaded;
                 }

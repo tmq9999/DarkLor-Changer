@@ -13,6 +13,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "DarkLor.UI", "DarkLor.UI\Da
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "DarkLor.Tests", "DarkLor.Tests\DarkLor.Tests.csproj", "{F07EC5D9-893D-479C-87B7-ABC61221530B}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "DarkLor.ProfileServer", "DarkLor.ProfileServer\DarkLor.ProfileServer.csproj", "{9C51A4C0-33A7-4DCA-BFC0-98F47EA664FF}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -83,6 +85,18 @@ Global
 		{F07EC5D9-893D-479C-87B7-ABC61221530B}.Release|x64.Build.0 = Release|Any CPU
 		{F07EC5D9-893D-479C-87B7-ABC61221530B}.Release|x86.ActiveCfg = Release|Any CPU
 		{F07EC5D9-893D-479C-87B7-ABC61221530B}.Release|x86.Build.0 = Release|Any CPU
+		{9C51A4C0-33A7-4DCA-BFC0-98F47EA664FF}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{9C51A4C0-33A7-4DCA-BFC0-98F47EA664FF}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{9C51A4C0-33A7-4DCA-BFC0-98F47EA664FF}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{9C51A4C0-33A7-4DCA-BFC0-98F47EA664FF}.Debug|x64.Build.0 = Debug|Any CPU
+		{9C51A4C0-33A7-4DCA-BFC0-98F47EA664FF}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{9C51A4C0-33A7-4DCA-BFC0-98F47EA664FF}.Debug|x86.Build.0 = Debug|Any CPU
+		{9C51A4C0-33A7-4DCA-BFC0-98F47EA664FF}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{9C51A4C0-33A7-4DCA-BFC0-98F47EA664FF}.Release|Any CPU.Build.0 = Release|Any CPU
+		{9C51A4C0-33A7-4DCA-BFC0-98F47EA664FF}.Release|x64.ActiveCfg = Release|Any CPU
+		{9C51A4C0-33A7-4DCA-BFC0-98F47EA664FF}.Release|x64.Build.0 = Release|Any CPU
+		{9C51A4C0-33A7-4DCA-BFC0-98F47EA664FF}.Release|x86.ActiveCfg = Release|Any CPU
+		{9C51A4C0-33A7-4DCA-BFC0-98F47EA664FF}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

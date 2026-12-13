@@ -682,6 +682,15 @@ public sealed class DevicesChangeTab : UserControl
         return l;
     }
 
+    public void ReplaceCatalog(IReadOnlyList<DeviceCatalogEntry> auditedDevices)
+    {
+        if (_catalog == null || auditedDevices.Count == 0) return;
+        _catalog.ReplaceDevices(auditedDevices);
+        PopulateCatalogDropdowns();
+        UpdateMatchCounter();
+        PreviewRandomProfile();
+    }
+
     private void PopulateCatalogDropdowns()
     {
         if (_catalog == null) return;

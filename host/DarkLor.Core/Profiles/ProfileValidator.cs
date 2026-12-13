@@ -6,7 +6,7 @@ public sealed record ValidationResult(bool IsValid, IReadOnlyList<string> Errors
 
 public static class ProfileValidator
 {
-    public static ValidationResult Validate(ProfileV1 profile)
+    public static ValidationResult Validate(ProfileV1 profile, bool strictProvenance = false)
     {
         var errors = new List<string>();
         if (!LuhnValid(profile.Telephony.Imei0)) errors.Add("imei invalid");
@@ -14,6 +14,19 @@ public static class ProfileValidator
         if (profile.Location.Latitude is < -90 or > 90) errors.Add("latitude out of range");
         if (!IsMac(profile.Network.WifiMac)) errors.Add("mac invalid");
         if (profile.Network.WifiSsid.Contains('\n') || profile.Network.WifiSsid.Contains('\r')) errors.Add("newline injection");
+        if (strictProvenance)
+        {
+            if (string.IsNullOrWhiteSpace(profile.Hardware.KernelRelease) ||
+                profile.Hardware.KernelRelease.Contains("-0-g0", StringComparison.OrdinalIgnoreCase))
+                errors.Add("placeholder kernel_release (-0-g0)");
+            if (!string.IsNullOrEmpty(profile.Build.Platform) && !string.IsNullOrEmpty(profile.Build.Incremental) &&
+                profile.Build.Baseband.Equals($"{profile.Build.Platform}-{profile.Build.Incremental}", StringComparison.OrdinalIgnoreCase))
+                errors.Add("synthetic baseband == platform-incremental");
+            if (!string.IsNullOrEmpty(profile.Build.Incremental) &&
+                !profile.Build.Bootloader.Equals("unknown", StringComparison.OrdinalIgnoreCase) &&
+                profile.Build.Bootloader.Equals(profile.Build.Incremental, StringComparison.OrdinalIgnoreCase))
+                errors.Add("synthetic bootloader == incremental");
+        }
         try
         {
             _ = ProfileKvEncoder.Encode(profile);

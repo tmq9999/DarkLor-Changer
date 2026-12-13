@@ -12,6 +12,8 @@ public sealed class ApiSettingsTab : UserControl
     private readonly UiPreferences _prefs;
     private DarkLorApiServer? _server;
 
+    private readonly TextBox _txtProfileServerUrl = new();
+    private readonly TextBox _txtProfileServerToken = new();
     private readonly TextBox _txtKeyboxSource = new();
     private readonly CheckBox _chkAutoKeybox = new();
     private readonly CheckBox _chkAutoPif = new();
@@ -27,6 +29,7 @@ public sealed class ApiSettingsTab : UserControl
     private readonly TextBox _txtLog = new();
 
     public event Action<bool, int>? ApiStateChanged;
+    public event Action<IReadOnlyList<DarkLor.Core.Catalog.DeviceCatalogEntry>>? CatalogSynced;
 
     public ApiSettingsTab(HostServices? services, UiPreferences? prefs = null)
     {
@@ -46,33 +49,60 @@ public sealed class ApiSettingsTab : UserControl
             Padding = new Padding(10, 8, 10, 8),
             BackColor = DarkLorTheme.BgApp,
         };
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 146f));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 184f));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 70f));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
 
-        // SECTION 1: Admin Auto Keybox / PIF + Auto-Install APK Folder
+        // SECTION 1: Admin Profile Server + Auto Keybox / PIF + Auto-Install APK Folder
         var autoBox = new GroupBox
         {
             Dock = DockStyle.Fill,
-            Text = "Tự động khi Change (Admin Keybox / PIF Server & Folder APK cài sẵn)",
+            Text = "Tự động khi Change (Profile & PIF Server, Keybox & Folder APK cài sẵn)",
             Padding = new Padding(10, 4, 10, 6),
         };
         DarkLorTheme.StyleGroupBox(autoBox);
 
-        var autoTbl = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 4, RowCount = 3, BackColor = DarkLorTheme.BgSurface };
+        var autoTbl = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 4, RowCount = 4, BackColor = DarkLorTheme.BgSurface };
         autoTbl.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 175f));
         autoTbl.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
-        autoTbl.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 96f));
-        autoTbl.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 118f));
+        autoTbl.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 130f));
+        autoTbl.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 126f));
+        autoTbl.RowStyles.Add(new RowStyle(SizeType.Absolute, 34f));
         autoTbl.RowStyles.Add(new RowStyle(SizeType.Absolute, 34f));
         autoTbl.RowStyles.Add(new RowStyle(SizeType.Absolute, 34f));
         autoTbl.RowStyles.Add(new RowStyle(SizeType.Absolute, 36f));
+
+        var lblSrv = DarkLorTheme.MakeMutedLabel("Profile Server URL:");
+        lblSrv.Dock = DockStyle.Fill; lblSrv.TextAlign = ContentAlignment.MiddleRight; lblSrv.Padding = new Padding(0, 0, 8, 0);
+        _txtProfileServerUrl.Dock = DockStyle.Fill;
+        _txtProfileServerUrl.Margin = new Padding(2, 4, 6, 4);
+        _txtProfileServerUrl.PlaceholderText = "http://127.0.0.1:8910 (DarkLor.ProfileServer — Catalog thật + PIF + Keybox)";
+        _txtProfileServerUrl.Text = _prefs.ProfileServerUrl;
+        DarkLorTheme.StyleTextBox(_txtProfileServerUrl);
+        _txtProfileServerUrl.TextChanged += (_, _) => { _prefs.ProfileServerUrl = _txtProfileServerUrl.Text.Trim(); _prefs.Save(); };
+
+        _txtProfileServerToken.Dock = DockStyle.Fill;
+        _txtProfileServerToken.Margin = new Padding(2, 4, 4, 4);
+        _txtProfileServerToken.PlaceholderText = "Bearer token...";
+        _txtProfileServerToken.UseSystemPasswordChar = true;
+        _txtProfileServerToken.Text = _prefs.ProfileServerToken;
+        DarkLorTheme.StyleTextBox(_txtProfileServerToken);
+        _txtProfileServerToken.TextChanged += (_, _) => { _prefs.ProfileServerToken = _txtProfileServerToken.Text.Trim(); _prefs.Save(); };
+
+        var btnSyncSrv = new Button { Text = "Đồng bộ Server", Dock = DockStyle.Fill, Margin = new Padding(2, 3, 0, 3) };
+        DarkLorTheme.StyleButton(btnSyncSrv, DarkLorTheme.AccentBlue, 120, 26);
+        btnSyncSrv.Click += async (_, _) => await SyncProfileServerAsync();
+
+        autoTbl.Controls.Add(lblSrv, 0, 0);
+        autoTbl.Controls.Add(_txtProfileServerUrl, 1, 0);
+        autoTbl.Controls.Add(_txtProfileServerToken, 2, 0);
+        autoTbl.Controls.Add(btnSyncSrv, 3, 0);
 
         var lblKb = DarkLorTheme.MakeMutedLabel("Keybox URL / file .xml:");
         lblKb.Dock = DockStyle.Fill; lblKb.TextAlign = ContentAlignment.MiddleRight; lblKb.Padding = new Padding(0, 0, 8, 0);
         _txtKeyboxSource.Dock = DockStyle.Fill;
         _txtKeyboxSource.Margin = new Padding(2, 4, 6, 4);
-        _txtKeyboxSource.PlaceholderText = "https://server-cua-ban/keybox.xml hoặc đường dẫn file .xml local...";
+        _txtKeyboxSource.PlaceholderText = "Để trống nếu lấy từ Profile Server, hoặc nhập URL / đường dẫn .xml local...";
         _txtKeyboxSource.Text = _prefs.KeyboxSource;
         DarkLorTheme.StyleTextBox(_txtKeyboxSource);
         _txtKeyboxSource.TextChanged += (_, _) => { _prefs.KeyboxSource = _txtKeyboxSource.Text.Trim(); _prefs.Save(); };
@@ -87,13 +117,13 @@ public sealed class ApiSettingsTab : UserControl
         };
 
         var btnTestKb = new Button { Text = "Kiểm tra CRL", Dock = DockStyle.Fill, Margin = new Padding(2, 3, 0, 3) };
-        DarkLorTheme.StyleButton(btnTestKb, DarkLorTheme.AccentTeal, 112, 26);
+        DarkLorTheme.StyleButton(btnTestKb, DarkLorTheme.AccentTeal, 120, 26);
         btnTestKb.Click += async (_, _) => await TestKeyboxSourceAsync();
 
-        autoTbl.Controls.Add(lblKb, 0, 0);
-        autoTbl.Controls.Add(_txtKeyboxSource, 1, 0);
-        autoTbl.Controls.Add(btnBrowseKb, 2, 0);
-        autoTbl.Controls.Add(btnTestKb, 3, 0);
+        autoTbl.Controls.Add(lblKb, 0, 1);
+        autoTbl.Controls.Add(_txtKeyboxSource, 1, 1);
+        autoTbl.Controls.Add(btnBrowseKb, 2, 1);
+        autoTbl.Controls.Add(btnTestKb, 3, 1);
 
         var lblApk = DarkLorTheme.MakeMutedLabel("Folder APK cài sau Change:");
         lblApk.Dock = DockStyle.Fill; lblApk.TextAlign = ContentAlignment.MiddleRight; lblApk.Padding = new Padding(0, 0, 8, 0);
@@ -114,13 +144,13 @@ public sealed class ApiSettingsTab : UserControl
         };
 
         var btnClearApk = new Button { Text = "Xóa đường dẫn", Dock = DockStyle.Fill, Margin = new Padding(2, 3, 0, 3) };
-        DarkLorTheme.StyleButton(btnClearApk, DarkLorTheme.BgElevated, 112, 26);
+        DarkLorTheme.StyleButton(btnClearApk, DarkLorTheme.BgElevated, 120, 26);
         btnClearApk.Click += (_, _) => _txtApkFolder.Text = string.Empty;
 
-        autoTbl.Controls.Add(lblApk, 0, 1);
-        autoTbl.Controls.Add(_txtApkFolder, 1, 1);
-        autoTbl.Controls.Add(btnBrowseApk, 2, 1);
-        autoTbl.Controls.Add(btnClearApk, 3, 1);
+        autoTbl.Controls.Add(lblApk, 0, 2);
+        autoTbl.Controls.Add(_txtApkFolder, 1, 2);
+        autoTbl.Controls.Add(btnBrowseApk, 2, 2);
+        autoTbl.Controls.Add(btnClearApk, 3, 2);
 
         var optRow = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, BackColor = DarkLorTheme.BgSurface, Padding = new Padding(12, 6, 0, 0) };
         _chkAutoKeybox.Text = "Tự động áp Keybox từ nguồn trên khi Change";
@@ -138,10 +168,12 @@ public sealed class ApiSettingsTab : UserControl
         _lblKeyboxStatus.AutoSize = true;
         _lblKeyboxStatus.ForeColor = DarkLorTheme.TextMuted;
         _lblKeyboxStatus.Margin = new Padding(8, 2, 0, 0);
-        _lblKeyboxStatus.Text = string.IsNullOrWhiteSpace(_prefs.KeyboxSource) ? "Keybox: chưa đặt nguồn" : "Keybox: đã cấu hình";
+        _lblKeyboxStatus.Text = string.IsNullOrWhiteSpace(_prefs.KeyboxSource) && string.IsNullOrWhiteSpace(_prefs.ProfileServerUrl)
+            ? "Keybox/Server: chưa đặt nguồn"
+            : "Keybox/Server: đã cấu hình";
 
         optRow.Controls.AddRange(new Control[] { _chkAutoKeybox, _chkAutoPif, _lblKeyboxStatus });
-        autoTbl.Controls.Add(optRow, 0, 2);
+        autoTbl.Controls.Add(optRow, 0, 3);
         autoTbl.SetColumnSpan(optRow, 4);
         autoBox.Controls.Add(autoTbl);
         layout.Controls.Add(autoBox, 0, 0);
@@ -259,6 +291,35 @@ public sealed class ApiSettingsTab : UserControl
             _txtLog.BeginInvoke(() => _txtLog.AppendText($"[{stamp}] {line}{Environment.NewLine}"));
         else
             _txtLog.AppendText($"[{stamp}] {line}{Environment.NewLine}");
+    }
+
+    private async Task SyncProfileServerAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_prefs.ProfileServerUrl))
+        {
+            _lblKeyboxStatus.Text = "Chưa nhập URL Profile Server.";
+            _lblKeyboxStatus.ForeColor = DarkLorTheme.AccentAmber;
+            return;
+        }
+        _lblKeyboxStatus.Text = "Đang đồng bộ Catalog & PIF từ Profile Server...";
+        _lblKeyboxStatus.ForeColor = DarkLorTheme.AccentBlue;
+        try
+        {
+            using var client = new DarkLor.Core.Server.ProfileServerClient(_prefs.ProfileServerUrl, _prefs.ProfileServerToken);
+            var (profiles, res) = await client.FetchCatalogAsync();
+            var (pifJson, pifFromServer) = await client.FetchLatestPifAsync();
+            _lblKeyboxStatus.Text = $"{res.Message} | PIF {(pifFromServer ? "tươi" : "cache")} ({pifJson.Length}B)";
+            _lblKeyboxStatus.ForeColor = res.FromServer ? DarkLorTheme.AccentGreen : DarkLorTheme.AccentAmber;
+            AppendLog($"Profile Server Sync: {_lblKeyboxStatus.Text}");
+            if (profiles.Count > 0)
+                CatalogSynced?.Invoke(profiles);
+        }
+        catch (Exception ex)
+        {
+            _lblKeyboxStatus.Text = $"Lỗi đồng bộ Server: {ex.Message}";
+            _lblKeyboxStatus.ForeColor = DarkLorTheme.AccentRed;
+            AppendLog(_lblKeyboxStatus.Text);
+        }
     }
 
     private async Task TestKeyboxSourceAsync()

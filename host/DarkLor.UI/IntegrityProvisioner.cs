@@ -4,8 +4,10 @@ using System.Text;
 using System.Text.Json;
 using System.Windows.Forms;
 using DarkLor.Core;
+using DarkLor.Core.Catalog;
 using DarkLor.Core.Devices;
 using DarkLor.Core.Integrity;
+using DarkLor.Core.Server;
 
 namespace DarkLor.UI;
 
@@ -23,47 +25,79 @@ public static class IntegrityProvisioner
         var messages = new List<string>();
         bool anyApplied = false;
 
-        if (prefs.AutoApplyKeyboxOnChange && !string.IsNullOrWhiteSpace(prefs.KeyboxSource))
+        if (prefs.AutoApplyKeyboxOnChange &&
+            (!string.IsNullOrWhiteSpace(prefs.KeyboxSource) || !string.IsNullOrWhiteSpace(prefs.ProfileServerUrl)))
         {
-            var src = prefs.KeyboxSource.Trim();
-            string xml;
-            if (src.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
-                src.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+            string? xml = null;
+            if (!string.IsNullOrWhiteSpace(prefs.KeyboxSource))
             {
-                xml = await Http.GetStringAsync(src, ct);
-            }
-            else
-            {
-                if (!File.Exists(src))
-                    return (false, $"Keybox file không tồn tại: {Path.GetFileName(src)}");
-                xml = await File.ReadAllTextAsync(src, ct);
-            }
-
-            if (!xml.Contains("<AndroidAttestation", StringComparison.OrdinalIgnoreCase))
-                return (false, "Keybox không hợp lệ (thiếu <AndroidAttestation>).");
-
-            var kbBytes = Encoding.UTF8.GetBytes(xml);
-            var kbRes = await services.Backend.ExecuteWriteAsync(
-                serial,
-                "set_keybox",
-                async (client, ct2) =>
+                var src = prefs.KeyboxSource.Trim();
+                if (src.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+                    src.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
                 {
-                    using var ms = new MemoryStream(kbBytes);
-                    await client.SetKeyboxAsync(ms, ct2);
-                },
-                ct);
-            if (kbRes.Outcome is OperationOutcome.Failed or OperationOutcome.Unverified)
-                return (false, $"Nạp Keybox thất bại: {kbRes.ErrorCode ?? kbRes.Message}");
-            anyApplied = true;
-            messages.Add("Keybox OK");
+                    xml = await Http.GetStringAsync(src, ct);
+                }
+                else
+                {
+                    if (!File.Exists(src))
+                        return (false, $"Keybox file không tồn tại: {Path.GetFileName(src)}");
+                    xml = await File.ReadAllTextAsync(src, ct);
+                }
+            }
+            else if (!string.IsNullOrWhiteSpace(prefs.ProfileServerUrl))
+            {
+                using var client = new ProfileServerClient(prefs.ProfileServerUrl, prefs.ProfileServerToken);
+                var (kbDto, _) = await client.FetchActiveKeyboxAsync(ct);
+                if (kbDto != null && kbDto.Present && !string.IsNullOrWhiteSpace(kbDto.Xml))
+                    xml = kbDto.Xml;
+            }
+
+            if (!string.IsNullOrWhiteSpace(xml))
+            {
+                if (!xml.Contains("<AndroidAttestation", StringComparison.OrdinalIgnoreCase))
+                    return (false, "Keybox không hợp lệ (thiếu <AndroidAttestation>).");
+
+                var kbBytes = Encoding.UTF8.GetBytes(xml);
+                var kbRes = await services.Backend.ExecuteWriteAsync(
+                    serial,
+                    "set_keybox",
+                    async (client, ct2) =>
+                    {
+                        using var ms = new MemoryStream(kbBytes);
+                        await client.SetKeyboxAsync(ms, ct2);
+                    },
+                    ct);
+                if (kbRes.Outcome is OperationOutcome.Failed or OperationOutcome.Unverified)
+                    return (false, $"Nạp Keybox thất bại: {kbRes.ErrorCode ?? kbRes.Message}");
+                anyApplied = true;
+                messages.Add("Keybox OK");
+            }
         }
 
         if (prefs.AutoApplyPifOnChange)
         {
-            var pifPath = ResolveDefaultPifPath();
-            if (pifPath != null)
+            string? pifJson = null;
+            if (!string.IsNullOrWhiteSpace(prefs.ProfileServerUrl))
             {
-                var pifJson = await File.ReadAllTextAsync(pifPath, ct);
+                try
+                {
+                    using var client = new ProfileServerClient(prefs.ProfileServerUrl, prefs.ProfileServerToken);
+                    var (fetched, _) = await client.FetchLatestPifAsync(ct);
+                    if (!string.IsNullOrWhiteSpace(fetched)) pifJson = fetched;
+                }
+                catch
+                {
+                    // Fall back to local PIF file below.
+                }
+            }
+            if (string.IsNullOrWhiteSpace(pifJson))
+            {
+                var pifPath = ResolveDefaultPifPath();
+                if (pifPath != null)
+                    pifJson = await File.ReadAllTextAsync(pifPath, ct);
+            }
+            if (!string.IsNullOrWhiteSpace(pifJson))
+            {
                 var pifRes = await services.Backend.ExecuteWriteAsync(
                     serial,
                     "set_pif",
@@ -77,10 +111,25 @@ public static class IntegrityProvisioner
             }
         }
 
-        if (!anyApplied && string.IsNullOrWhiteSpace(prefs.KeyboxSource))
-            return (false, "Chưa cấu hình Keybox Server URL / file trong tab Cài đặt & API.");
+        if (!anyApplied && string.IsNullOrWhiteSpace(prefs.KeyboxSource) && string.IsNullOrWhiteSpace(prefs.ProfileServerUrl))
+            return (false, "Chưa cấu hình Profile Server / Keybox trong tab Cài đặt & API.");
 
         return (anyApplied, string.Join(" · ", messages));
+    }
+
+    public static async Task<ProfileServerSyncResult> SyncCatalogFromServerAsync(
+        UiPreferences prefs,
+        CatalogRepository? catalog = null,
+        CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(prefs.ProfileServerUrl))
+            return new ProfileServerSyncResult(false, 0, null, "Chưa cấu hình URL của DarkLor Profile Server.");
+
+        using var client = new ProfileServerClient(prefs.ProfileServerUrl, prefs.ProfileServerToken);
+        var (profiles, result) = await client.FetchCatalogAsync(ct);
+        if (catalog != null && profiles.Count > 0)
+            catalog.ReplaceDevices(profiles);
+        return result;
     }
 
     public static async Task<KeyboxInspectionReport> InspectSourceAsync(string source, CancellationToken ct = default)
@@ -168,11 +217,17 @@ public static class IntegrityProvisioner
 
     private static string? ResolveDefaultPifPath()
     {
-        var candidates = new[]
+        var candidates = new List<string>
         {
             Path.Combine(AppContext.BaseDirectory, "Assets", "pif.json"),
             Path.Combine(AppContext.BaseDirectory, "pif.json"),
         };
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir != null)
+        {
+            candidates.Add(Path.Combine(dir.FullName, "shared", "pif", "pixel_beta_latest.json"));
+            dir = dir.Parent;
+        }
         return candidates.FirstOrDefault(File.Exists);
     }
 }

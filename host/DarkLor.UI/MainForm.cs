@@ -248,6 +248,7 @@ public sealed class MainForm : Form
         };
 
         _fleet.SelectedDeviceChanged += serial => _backupTab.SetTargetDevice(serial);
+        _apiTab.CatalogSynced += profiles => _devicesTab.ReplaceCatalog(profiles);
         _fleet.BatchChangeRequested += async (serials, randomFresh, deepWipe) =>
             await _devicesTab.ChangeBatchAsync(serials, randomFresh, deepWipe);
         _fleet.SingleChangeRequested += async s => await _devicesTab.ChangeSingleAsync(s, false, false);
