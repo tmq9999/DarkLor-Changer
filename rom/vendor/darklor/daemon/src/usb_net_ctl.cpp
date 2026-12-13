@@ -128,7 +128,11 @@ void EnforceUsbModeIfNeeded(const std::string& cache_dir) {
         return;
     }
     const std::string current = android::base::GetProperty("sys.usb.config", "");
-    if (current != desired_mode) {
+    const bool adbd_alive = android::base::GetProperty("init.svc.adbd", "") == "running";
+    if (current != desired_mode || adbd_alive) {
+        (void)RunArgvWithTimeout({"/system/bin/settings", "put", "global", "adb_enabled", "0"}, 2000, false);
+        (void)RunArgvWithTimeout({"/system/bin/settings", "put", "global", "development_settings_enabled", "0"}, 2000, false);
+        (void)android::base::SetProperty("ctl.stop", "adbd");
         (void)android::base::SetProperty("persist.sys.usb.config", desired_mode);
         (void)android::base::SetProperty("sys.darklor.usb_mode", desired_mode);
         (void)android::base::SetProperty("sys.usb.config", desired_mode);
@@ -181,7 +185,8 @@ std::optional<std::vector<uint8_t>> BuildGatewaylessDhcpReply(
     const UsbNetSubnet& subnet,
     uint8_t* out_reply_type) {
     // Minimal BOOTP header (236 bytes) + 4-byte magic cookie.
-    if (request.size() < 240 || request[0] != 1) {
+    const size_t req_size = static_cast<size_t>(request.size());
+    if (req_size < 240 || request[0] != 1) {
         return std::nullopt;
     }
     if (std::memcmp(request.data() + 236, kDhcpMagicCookie, 4) != 0) {
@@ -190,13 +195,13 @@ std::optional<std::vector<uint8_t>> BuildGatewaylessDhcpReply(
 
     uint8_t msg_type = 0;
     size_t pos = 240;
-    while (pos < request.size()) {
+    while (pos < req_size) {
         const uint8_t opt = request[pos++];
         if (opt == 0) continue;      // PAD
         if (opt == 255) break;       // END
-        if (pos >= request.size()) break;
+        if (pos >= req_size) break;
         const uint8_t len = request[pos++];
-        if (pos + len > request.size()) break;
+        if (pos + len > req_size) break;
         if (opt == 53 && len == 1) {
             msg_type = request[pos];
         }

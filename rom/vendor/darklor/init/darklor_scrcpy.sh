@@ -1,7 +1,7 @@
 #!/system/bin/sh
 # DarkLor Zero-ADB Scrcpy launcher (runs in u:r:shell:s0 via init service darklor_scrcpy).
-ARGS_FILE=/data/local/tmp/darklor_scrcpy.args
-JAR_FILE=/data/local/tmp/scrcpy-server.jar
+ARGS_FILE=/cache/darklor/darklor_scrcpy.args
+JAR_FILE=/cache/darklor/scrcpy-server.jar
 
 [ -f "$ARGS_FILE" ] || exit 1
 [ -f "$JAR_FILE" ] || exit 1

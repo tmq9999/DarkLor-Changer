@@ -206,7 +206,7 @@ public sealed class ScrcpyDeviceSession : IAsyncDisposable
             {
                 await using (var jarFs = File.OpenRead(_localJarPath))
                 {
-                    await ctrlRpc.PushFileAsync("scrcpy-server.jar", jarFs, "/data/local/tmp", ct);
+                    await ctrlRpc.PushFileAsync("scrcpy-server.jar", jarFs, "/cache/darklor", ct);
                 }
                 await ctrlRpc.StartScreenStreamAsync(
                     _scid,

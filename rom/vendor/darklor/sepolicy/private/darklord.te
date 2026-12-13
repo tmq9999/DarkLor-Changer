@@ -14,8 +14,11 @@ allow darklord darklor_ctl_device:chr_file rw_file_perms;
 allow darklord darklord_socket:sock_file create_file_perms;
 allow darklord self:unix_stream_socket { create_socket_perms_no_ioctl listen accept };
 allow darklord self:tcp_socket { create_socket_perms_no_ioctl listen accept };
-allow darklord self:udp_socket { create_socket_perms_no_ioctl };
+allow darklord self:udp_socket { create_socket_perms };
+allowxperm darklord self:udp_socket ioctl { SIOCGIFFLAGS SIOCGIFADDR SIOCSIFFLAGS SIOCSIFADDR SIOCSIFNETMASK SIOCSIFBRDADDR };
 allow darklord self:netlink_route_socket { create_socket_perms_no_ioctl bind nlmsg_read nlmsg_write };
+r_dir_file(darklord, sysfs_net)
+allow darklord sysfs:lnk_file r_file_perms;
 allow darklord node:tcp_socket node_bind;
 allow darklord node:udp_socket node_bind;
 allow darklord port:tcp_socket name_bind;
@@ -38,16 +41,14 @@ binder_call(darklord, system_server)
 # and writes `cmd activity broadcast` stdout directly to the pipe fd created by darklord.
 binder_call(system_server, darklord)
 allow system_server darklord:fd use;
-allow system_server darklord:fifo_file { getattr write };
+allow system_server darklord:fifo_file { getattr read write };
 allow darklord package_service:service_manager find;
 allow darklord activity_service:service_manager find;
 allow darklord input_service:service_manager find;
 allow darklord settings_service:service_manager find;
 allow darklord content_service:service_manager find;
 
-# Zero-ADB Scrcpy bridge: stage args/jar in /data/local/tmp and splice to shell's abstract scrcpy_* socket
-allow darklord shell_data_file:dir create_dir_perms;
-allow darklord shell_data_file:file create_file_perms;
+# Zero-ADB Scrcpy bridge: splice directly to shell's abstract scrcpy_* socket (jar/args staged in /cache/darklor)
 allow darklord shell:unix_stream_socket connectto;
 
 # Selective cleanup and PUSH_FILE to sdcard/media Download directory and /data/system dir traversal

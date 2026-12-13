@@ -730,7 +730,7 @@ RpcSessionOptions NormalizeOptions(RpcSessionOptions opts) {
         opts.push_download_dir = "/sdcard/Download";
     }
     if (opts.scrcpy_args_path.empty()) {
-        opts.scrcpy_args_path = "/data/local/tmp/darklor_scrcpy.args";
+        opts.scrcpy_args_path = opts.cache_dir + "/darklor_scrcpy.args";
     }
     ProcessRunner defaults = DefaultProcessRunner();
     if (!opts.process_runner.run) opts.process_runner.run = std::move(defaults.run);
@@ -1507,7 +1507,6 @@ RpcResponse RpcSession::Dispatch(const RpcRequest& request) {
         }
         const bool allowed_dir = (dest_req == options_.push_download_dir) ||
                                  (dest_req == "/sdcard/Download") ||
-                                 (dest_req == "/data/local/tmp") ||
                                  (dest_req == options_.cache_dir);
         if (!allowed_dir) {
             return Error(request, "ERR_BAD_PAYLOAD");
@@ -1639,9 +1638,6 @@ RpcResponse RpcSession::Dispatch(const RpcRequest& request) {
         if (!AtomicWriteFile(options_.scrcpy_args_path, args, 0644)) {
             return Error(request, "ERR_IO");
         }
-#ifdef __ANDROID__
-        (void)::chown(options_.scrcpy_args_path.c_str(), 2000, 2000);
-#endif
         const bool started = options_.scrcpy_trigger
             ? options_.scrcpy_trigger("start")
             : TriggerScrcpyServiceDefault("start");

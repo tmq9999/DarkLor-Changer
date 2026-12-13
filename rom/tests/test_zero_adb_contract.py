@@ -14,6 +14,7 @@ def test_zero_adb_init_and_scrcpy_contract():
     scrcpy_sh = (ROOT / "rom/vendor/darklor/init/darklor_scrcpy.sh").read_text(encoding="utf-8")
     assert "com.genymobile.scrcpy.Server" in scrcpy_sh
     assert "tunnel_forward=true" in scrcpy_sh
+    assert "/cache/darklor/scrcpy-server.jar" in scrcpy_sh
 
     mk = (ROOT / "rom/vendor/darklor/darklor.mk").read_text(encoding="utf-8")
     assert "darklor_scrcpy.sh" in mk
@@ -25,7 +26,11 @@ def test_zero_adb_sepolicy_and_usb_patch_contract():
     assert "usb_control_prop" in te
     assert "ctl_adbd_prop" in te
     assert "allow darklord shell:unix_stream_socket connectto;" in te
-    assert "allow darklord shell_data_file:file create_file_perms;" in te
+    assert "shell_data_file" not in te
+    assert "allowxperm darklord self:udp_socket ioctl" in te
+    assert "r_dir_file(darklord, sysfs_net)" in te
+    pr_te = (ROOT / "rom/vendor/darklor/sepolicy/private/privileged_readers.te").read_text(encoding="utf-8")
+    assert "shell" in pr_te and "cache_file:dir search" in pr_te
 
     usb_patch = (
         ROOT / "rom/patches/device_samsung_exynos9810-common/0001-darklor-usb-pinned-serial-and-init.patch"
