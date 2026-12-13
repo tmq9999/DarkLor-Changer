@@ -3,6 +3,19 @@
 All notable changes to DarkLor-Changer are documented here, newest first.
 Format loosely follows [Keep a Changelog](https://keepachangelog.com/); versions track host/ROM milestones, not marketing releases.
 
+## [Unreleased] — Keyboxless `MEETS_BASIC_INTEGRITY` PASS, custom-ROM prop hiding & `CLEAR_KEYBOX` (`darklor.20261213.0513`)
+
+### Added & Fixed (`a419866`, `60217bb`)
+- **Keyboxless `spoofVendingSdk=32` (`a419866`, `60217bb`)**: pinned `com.android.vending` / `com.android.vending:*` strictly to `Build.VERSION.SDK_INT = 32` / `ro.build.version.sdk = "32"` (matching live `Phonesky 54.9.11-31`'s `minSdk=32`) in both `DarkLorProfileCache.java` and `bionic/0001` whenever `/cache/darklor/keybox.xml` is absent (or `spoofVendingSdk=true` in `pif.json`), routing Play Integrity to `<A13` legacy DroidGuard evaluation while automatically lifting back to `SDK_INT=33` + KeyMint 3.0 signer when a valid `keybox.xml` is installed; added optional `spoofVendingFinger` support.
+- **Custom-ROM & DarkLor prop hiding (`60217bb`)**: hid `ro.lineage.*`, `persist.lineage.*`, `ro.lineagelegal.*`, `init.svc.darklor*`, `init.svc_debug_pid.darklor*`, and `ro.darklor.*` across `__system_property_{find,get,read,read_callback,foreach}` strictly for `uid >= 10000`, and added `vendor_dlkm.` to `kDarklorPartitions` in `bionic/0001`.
+- **`CLEAR_KEYBOX` RPC (`60217bb`)**: idempotent unlink of `/cache/darklor/keybox.xml` + directory `fsync` in `darklord` (`rpc_protocol.cpp`) with unit test coverage.
+
+### Verified on Physical SM-G965N (`2173758730027ece`, `darklor.20261213.0513`)
+- **Play Integrity WITH ZERO KEYBOX (`keybox_present=false`, Xiaomi 15 `24129PN74G`, live Pixel Beta `pif.json`)**: **PASS** `deviceRecognitionVerdict=["MEETS_BASIC_INTEGRITY"]`, `appRecognitionVerdict="PLAY_RECOGNIZED"`, `playProtectVerdict="NO_ISSUES"`, `deviceActivityLevel="LEVEL_1"`, `deviceAttributes={"sdkVersion":32}`; `0` Play Store crashes, `0` `ErrorCode(-1000)`, `0` `keystore`/`darklord`/`cache_file` AVCs.
+- **Automated suites**: `pytest` **60/60**, `dotnet test host/DarkLorChanger.sln` **72/72**, VPS daemon `CTest` (`-Werror`) **5/5**, `host/Assets/flash/SHA256SUMS.txt` **11/11** (`AP_DarkLor.tar` `8adb8309...c34f9`).
+
+---
+
 ## [Unreleased] — Fail-open proxy fix, Xiaomi 15 live gate & Rootless RKP KeyMint 3.0 keybox signer (`darklor.20261213.0423`)
 
 ### Fixed (`33e91a0..15ba70f`)
