@@ -3,6 +3,23 @@
 All notable changes to DarkLor-Changer are documented here, newest first.
 Format loosely follows [Keep a Changelog](https://keepachangelog.com/); versions track host/ROM milestones, not marketing releases.
 
+## [Unreleased] — Hardware-verified Change fix, BiTGApps v5.1, VINTF clean & 5-layer audit (`darklor.20261213.0201`)
+
+### Fixed (Live Hardware Gate Remediation — `2f4200a..770a22a`)
+- **5 P0 boot-killers eliminated (`2f4200a`, `5feb6c1`)**: moved `ro.product.board`, `ro.board.platform`, `ro.build.version.security_patch`, `ro.vendor.build.security_patch`, and 7-partition `ro.*build.version.release*` out of global `init` (`system_core/0001`) into per-UID `bionic/0001` (protecting Exynos 9810 `*.exynos9810.so` HALs and Trustonic MDFPP Keymaster 3.0 / `vold` FBE anti-rollback); added `ro.hardware.gralloc=exynos9810` (`device_samsung_exynos9810-common/0001`) for in-process `graphics.mapper@2.1`; exempted system/platform apps (`SystemUI`) from `ComputerEngine` `org.lineageos.*` filtering (`frameworks_base/0004`); prevented Zygote/`system_server`/system apps from lowering `Build.VERSION.SDK_INT` (`frameworks_base/0001`).
+- **Silenced `"internal problem"` VINTF modal permanently (`e9f13ee`)**: enabled `CONFIG_NET_CLS_BPF=y` in `kernel_samsung_exynos9810/0003` -> `checkvintf --check-compat` returns `COMPATIBLE (rc=0)` and live `logcat` reports 0 `VintfObject` / `ActivityTaskManager` warnings.
+- **Settings -> About phone spoofing (`f08926e`, `e9f13ee`)**: enabled `Build.*` (`RELEASE`, `RELEASE_OR_PREVIEW_DISPLAY`, `SECURITY_PATCH`, `MODEL`, `HARDWARE`, `BOARD`, `DISPLAY`, `FINGERPRINT`) and `bionic/0001` per-process props (with Zygote pre-init guard) for `com.android.settings` while keeping `SDK_INT=33` pinned inside Settings.
+- **UI language preserved (`e9f13ee`)**: removed `persist.sys.locale` mutation from `rpc_protocol.cpp` so Changes keep the user's system UI language untouched.
+- **BiTGApps v5.1 baked into `/system/priv-app/` (`ebd5c9d..770a22a`)**: out-of-git staging via `rom/scripts/stage_gapps.sh` + `darklor.mk` (`LOCAL_REPLACE_PREBUILT_APK_INSTALLED` + `PRESIGNED` preserving Google v3/v3.1 signatures; 0 forbidden/overlay files; Play Store + GMS + GSF running out of the box).
+- **Hardened unprivileged 5-layer `AuditCollector` & reboot-safe `AdbProcessTransport` (`e9f13ee`, `9b1115d`)**: `AuditCollector` + JNI `nativeGetProp`/GLES/Vulkan/Widevine probes survive Android 13 permission boundaries cleanly; `AdbProcessTransport.WaitForRebootAsync` handles USB drop, verifies `boot_id` rotation, and waits for `sys.boot_completed=1` + `init.svc.darklord=running`.
+
+### Verified on Physical SM-G965N (`2173758730027ece`, `darklor.20261213.0201`)
+- **Automated tests**: `pytest` **55/55**, `dotnet test host/DarkLorChanger.sln` **72/72**, live `dotnet test host/DarkLor.DeviceTests` **1/1 PASSED [48s]**, VPS daemon `CTest` **5/5** (`-Werror`), VPS `secilc` `rc=0`, Release host republished to `host/dist/win-x64/`.
+- **Live Changes (5/5 consecutive passes, 0 bootloops, 0 VINTF dialogs, 0 `darklord` AVCs)**: verified both `UpwardSafe` (OPPO CPH2519 A15, `SDK=33`, `release=15`) and `DownwardFull` (Samsung SM-A135M A12 DE, `SDK=31`, `release=12`, `persist.sys.locale=en-US` preserved); both `RUN_SELF_AUDIT` reports schema-validated with all 5 layers rotating cleanly (`cpuinfo`, `boot_id`, `Build.*`, `GL`/`Vulkan` without Mali-G72 leak, `Widevine`, `Telephony` `SIM_STATE_READY`, `35 sensors`, `can_read_darklor_cache=false`, `adb_enabled_visible=0`).
+- **Settings -> About phone**: visually confirmed spoofed Model (`CPH2519`), Android version (`15`), Security update (`February 1, 2025`), Vendor security patch (`February 1, 2025`), Build number (`release-keys`), English UI, and 0 VINTF dialog.
+
+---
+
 ## [Unreleased] — Change-bootloop remediation & signed 4-partition ROM (`darklor.20261212.1150`)
 
 ### Fixed (ROM — RC-1 through RC-5, RC-7)
