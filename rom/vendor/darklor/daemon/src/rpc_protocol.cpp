@@ -1452,11 +1452,23 @@ RpcResponse RpcSession::Dispatch(const RpcRequest& request) {
         if (!AtomicWriteFile(tmp_apk, apk_view, 0644)) {
             return Error(request, "ERR_IO");
         }
-        CommandResult res = options_.process_runner.run(
-            {options_.pm_bin, "install", "-r", "-g", tmp_apk}, options_.install_timeout_ms, true);
-        if (!res.ok) {
+        const std::string size_str = U64ToString(request.stream.size());
+        CommandResult res;
+        if (options_.pm_bin == "/system/bin/pm") {
+            // Stream APK over stdin (`pm install -S <bytes>`) so system_server never needs path access
+            // to /data/local/tmp (which violates domain.te shell_data_file neverallow on user builds).
             res = options_.process_runner.run(
-                {options_.pm_bin, "install", "-r", tmp_apk}, options_.install_timeout_ms, true);
+                {"/system/bin/sh", "-c",
+                 "pm install -r -g -S \"$1\" < \"$2\" || pm install -r -S \"$1\" < \"$2\"",
+                 "darklor_install", size_str, tmp_apk},
+                options_.install_timeout_ms, true);
+        } else {
+            res = options_.process_runner.run(
+                {options_.pm_bin, "install", "-r", "-g", tmp_apk}, options_.install_timeout_ms, true);
+            if (!res.ok) {
+                res = options_.process_runner.run(
+                    {options_.pm_bin, "install", "-r", tmp_apk}, options_.install_timeout_ms, true);
+            }
         }
         (void)::unlink(tmp_apk.c_str());
         if (!res.launched || !res.ok) {

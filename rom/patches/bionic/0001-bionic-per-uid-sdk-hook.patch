@@ -92,6 +92,16 @@ index a641f12..e15a8b0 100644
 +  char incremental[PROP_VALUE_MAX] = {};
 +  char build_date[PROP_VALUE_MAX] = {};
 +  char build_date_utc[PROP_VALUE_MAX] = {};
++  char bootloader[PROP_VALUE_MAX] = {};
++  char baseband[PROP_VALUE_MAX] = {};
++  char first_api_level[PROP_VALUE_MAX] = {};
++  char kernel_version_short[PROP_VALUE_MAX] = {};
++  char ril_impl[PROP_VALUE_MAX] = {};
++  char clientidbase[PROP_VALUE_MAX] = {};
++  char hw_egl[PROP_VALUE_MAX] = {};
++  char hw_vulkan[PROP_VALUE_MAX] = {};
++  char hw_gralloc[PROP_VALUE_MAX] = {};
++  char hw_keystore[PROP_VALUE_MAX] = {};
 +  char vbmeta_digest[65] = {};
 +  char vbmeta_pub_key_digest[65] = {};
 +  char native_sdk_prop_packages[4096] = {};
@@ -105,18 +115,73 @@ index a641f12..e15a8b0 100644
 +  return strncmp(s, prefix, strlen(prefix)) == 0;
 +}
 +
++bool darklor_target_is_samsung() {
++  const char* b = g_darklor_prop_state.brand;
++  return b[0] != '\0' && (b[0] == 's' || b[0] == 'S') &&
++         (b[1] == 'a' || b[1] == 'A') && (b[2] == 'm' || b[2] == 'M') &&
++         (b[3] == 's' || b[3] == 'S') && (b[4] == 'u' || b[4] == 'U') &&
++         (b[5] == 'n' || b[5] == 'N') && (b[6] == 'g' || b[6] == 'G') && b[7] == '\0';
++}
++
 +bool darklor_is_hidden_prop(const char* name) {
 +  if (name == nullptr) return false;
 +  if (strcmp(name, "ro.boot.vbmeta.digest") == 0 &&
 +      g_darklor_prop_state.vbmeta_digest[0] == '\0') {
 +    return true;
 +  }
-+  return darklor_starts_with(name, "ro.lineage.") ||
-+         darklor_starts_with(name, "persist.lineage.") ||
-+         darklor_starts_with(name, "ro.lineagelegal.") ||
-+         darklor_starts_with(name, "init.svc.darklor") ||
-+         darklor_starts_with(name, "init.svc_debug_pid.darklor") ||
-+         darklor_starts_with(name, "ro.darklor.");
++  if (darklor_starts_with(name, "ro.lineage.") ||
++      darklor_starts_with(name, "persist.lineage.") ||
++      darklor_starts_with(name, "ro.lineagelegal.") ||
++      strcmp(name, "ro.modversion") == 0 ||
++      darklor_starts_with(name, "ro.cm.") ||
++      strcmp(name, "ro.build.selinux") == 0 ||
++      darklor_starts_with(name, "init.svc.darklor") ||
++      darklor_starts_with(name, "init.svc_debug_pid.darklor") ||
++      darklor_starts_with(name, "ro.darklor.") ||
++      darklor_starts_with(name, "persist.sys.darklor.") ||
++      darklor_starts_with(name, "sys.darklor.") ||
++      strcmp(name, "debug.slsi_platform") == 0 ||
++      darklor_starts_with(name, "ro.cmc.") ||
++      strcmp(name, "vendor.bluetooth_fw_ver") == 0 ||
++      strcmp(name, "dev.mnt.blk.efs") == 0 ||
++      strcmp(name, "dev.mnt.blk.mnt.vendor.efs") == 0 ||
++      strcmp(name, "dev.mnt.dev.efs") == 0 ||
++      strcmp(name, "dev.mnt.dev.mnt.vendor.efs") == 0 ||
++      strcmp(name, "dev.mnt.rootdisk.efs") == 0 ||
++      strcmp(name, "dev.mnt.rootdisk.mnt.vendor.efs") == 0 ||
++      strcmp(name, "ro.boot.ap_serial") == 0 ||
++      darklor_starts_with(name, "ro.boot.carrierid") ||
++      strcmp(name, "ro.boot.cp_reserved_mem") == 0 ||
++      strcmp(name, "ro.boot.debug_level") == 0 ||
++      strcmp(name, "ro.boot.dram_info") == 0 ||
++      darklor_starts_with(name, "ro.boot.em.") ||
++      strcmp(name, "ro.boot.emmc_checksum") == 0 ||
++      strcmp(name, "ro.boot.fmm_lock") == 0 ||
++      strcmp(name, "ro.boot.fmp_config") == 0 ||
++      strcmp(name, "ro.boot.hmac_mismatch") == 0 ||
++      strcmp(name, "ro.boot.odin_download") == 0 ||
++      darklor_starts_with(name, "ro.boot.prototype.") ||
++      strcmp(name, "ro.boot.recovery_offset") == 0 ||
++      darklor_starts_with(name, "ro.boot.sales.") ||
++      darklor_starts_with(name, "ro.boot.sec_atd.") ||
++      strcmp(name, "ro.boot.ucs_mode") == 0 ||
++      darklor_starts_with(name, "ro.boot.wb.") ||
++      darklor_starts_with(name, "ril.modem.board") ||
++      darklor_starts_with(name, "ril.product_code") ||
++      darklor_starts_with(name, "ril.sw_ver") ||
++      darklor_starts_with(name, "ril.model_id") ||
++      darklor_starts_with(name, "ril.rfcal_date") ||
++      darklor_starts_with(name, "ril.hw_ver") ||
++      strcmp(name, "ril.LIMA") == 0 ||
++      strcmp(name, "ril.CHAR") == 0 ||
++      strcmp(name, "ril.debug.ntc") == 0) {
++    return true;
++  }
++  if (!darklor_target_is_samsung() &&
++      (strcmp(name, "ro.boot.warranty_bit") == 0 || strcmp(name, "ro.warranty_bit") == 0)) {
++    return true;
++  }
++  return false;
 +}
 +
 +bool darklor_ascii_ieq_n(const char* a, const char* b, size_t n) {
@@ -744,6 +809,79 @@ index a641f12..e15a8b0 100644
 +  darklor_kv_value(kv, "BUILD_DATE_UTC",
 +                   g_darklor_prop_state.build_date_utc,
 +                   sizeof(g_darklor_prop_state.build_date_utc));
++  darklor_kv_value(kv, "BUILD_BOOTLOADER",
++                   g_darklor_prop_state.bootloader,
++                   sizeof(g_darklor_prop_state.bootloader));
++  darklor_kv_value(kv, "BUILD_BASEBAND",
++                   g_darklor_prop_state.baseband,
++                   sizeof(g_darklor_prop_state.baseband));
++  if (!darklor_kv_value(kv, "BUILD_FIRST_API_LEVEL",
++                        g_darklor_prop_state.first_api_level,
++                        sizeof(g_darklor_prop_state.first_api_level)) &&
++      g_darklor_prop_state.sdk > 0) {
++    snprintf(g_darklor_prop_state.first_api_level,
++             sizeof(g_darklor_prop_state.first_api_level), "%d", g_darklor_prop_state.sdk);
++  }
++  {
++    char krel[128] = {};
++    if (darklor_kv_value(kv, "KERNEL_RELEASE", krel, sizeof(krel))) {
++      const char* dot1 = strchr(krel, '.');
++      if (dot1 != nullptr) {
++        const char* p = dot1 + 1;
++        while (*p >= '0' && *p <= '9') ++p;
++        const size_t n = static_cast<size_t>(p - krel);
++        if (n >= 3 && n < sizeof(g_darklor_prop_state.kernel_version_short)) {
++          memcpy(g_darklor_prop_state.kernel_version_short, krel, n);
++          g_darklor_prop_state.kernel_version_short[n] = '\0';
++        }
++      }
++    }
++  }
++  darklor_kv_value(kv, "TELEPHONY_RIL_IMPL",
++                   g_darklor_prop_state.ril_impl,
++                   sizeof(g_darklor_prop_state.ril_impl));
++  darklor_kv_value(kv, "HARDWARE_EGL",
++                   g_darklor_prop_state.hw_egl,
++                   sizeof(g_darklor_prop_state.hw_egl));
++  darklor_kv_value(kv, "HARDWARE_VULKAN",
++                   g_darklor_prop_state.hw_vulkan,
++                   sizeof(g_darklor_prop_state.hw_vulkan));
++  darklor_kv_value(kv, "HARDWARE_GRALLOC",
++                   g_darklor_prop_state.hw_gralloc,
++                   sizeof(g_darklor_prop_state.hw_gralloc));
++  darklor_kv_value(kv, "HARDWARE_KEYSTORE",
++                   g_darklor_prop_state.hw_keystore,
++                   sizeof(g_darklor_prop_state.hw_keystore));
++  if (g_darklor_prop_state.brand[0] != '\0') {
++    char lowered[PROP_VALUE_MAX] = {};
++    size_t i = 0;
++    for (; g_darklor_prop_state.brand[i] != '\0' && i + 1 < sizeof(lowered); ++i) {
++      char c = g_darklor_prop_state.brand[i];
++      if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
++      lowered[i] = c;
++    }
++    lowered[i] = '\0';
++    snprintf(g_darklor_prop_state.clientidbase, sizeof(g_darklor_prop_state.clientidbase),
++             "android-%s", lowered);
++  }
++  if (g_darklor_prop_state.ril_impl[0] == '\0' && !darklor_target_is_samsung()) {
++    snprintf(g_darklor_prop_state.ril_impl, sizeof(g_darklor_prop_state.ril_impl),
++             "%s", "Qualcomm RIL 1.0");
++  }
++  if (g_darklor_prop_state.hw_egl[0] == '\0' && strcmp(g_darklor_prop_state.hardware, "qcom") == 0) {
++    snprintf(g_darklor_prop_state.hw_egl, sizeof(g_darklor_prop_state.hw_egl), "%s", "adreno");
++  }
++  if (g_darklor_prop_state.hw_vulkan[0] == '\0' && strcmp(g_darklor_prop_state.hardware, "qcom") == 0) {
++    snprintf(g_darklor_prop_state.hw_vulkan, sizeof(g_darklor_prop_state.hw_vulkan), "%s", "adreno");
++  }
++  if (g_darklor_prop_state.hw_gralloc[0] == '\0' && g_darklor_prop_state.board[0] != '\0') {
++    snprintf(g_darklor_prop_state.hw_gralloc, sizeof(g_darklor_prop_state.hw_gralloc),
++             "%s", g_darklor_prop_state.board);
++  }
++  if (g_darklor_prop_state.hw_keystore[0] == '\0' && !darklor_target_is_samsung()) {
++    snprintf(g_darklor_prop_state.hw_keystore, sizeof(g_darklor_prop_state.hw_keystore),
++             "%s", "default");
++  }
 +  if (g_darklor_prop_state.vbmeta_digest[0] == '\0') {
 +    char raw_vbh[80] = {};
 +    if (darklor_kv_value(kv, "META_VERIFIED_BOOT_HASH", raw_vbh, sizeof(raw_vbh))) {
@@ -1109,6 +1247,46 @@ index a641f12..e15a8b0 100644
 +  if (strcmp(name, "ro.board.platform") == 0 && g_darklor_prop_state.platform[0] != '\0') {
 +    return g_darklor_prop_state.platform;
 +  }
++  if ((strcmp(name, "ro.bootloader") == 0 || strcmp(name, "ro.boot.bootloader") == 0) &&
++      g_darklor_prop_state.bootloader[0] != '\0') {
++    return g_darklor_prop_state.bootloader;
++  }
++  if ((strcmp(name, "gsm.version.baseband") == 0 || strcmp(name, "ro.baseband") == 0) &&
++      g_darklor_prop_state.baseband[0] != '\0') {
++    return g_darklor_prop_state.baseband;
++  }
++  if (strcmp(name, "gsm.version.ril-impl") == 0 && g_darklor_prop_state.ril_impl[0] != '\0') {
++    return g_darklor_prop_state.ril_impl;
++  }
++  if ((strcmp(name, "ro.com.google.clientidbase") == 0 ||
++       strcmp(name, "ro.com.google.clientidbase.ms") == 0 ||
++       strcmp(name, "ro.com.google.clientidbase.am") == 0 ||
++       strcmp(name, "ro.com.google.clientidbase.yt") == 0 ||
++       strcmp(name, "ro.com.google.clientidbase.gmm") == 0) &&
++      g_darklor_prop_state.clientidbase[0] != '\0') {
++    return g_darklor_prop_state.clientidbase;
++  }
++  if (strcmp(name, "ro.hardware.egl") == 0 && g_darklor_prop_state.hw_egl[0] != '\0') {
++    return g_darklor_prop_state.hw_egl;
++  }
++  if (strcmp(name, "ro.hardware.vulkan") == 0 && g_darklor_prop_state.hw_vulkan[0] != '\0') {
++    return g_darklor_prop_state.hw_vulkan;
++  }
++  if (strcmp(name, "ro.hardware.gralloc") == 0 && g_darklor_prop_state.hw_gralloc[0] != '\0') {
++    return g_darklor_prop_state.hw_gralloc;
++  }
++  if (strcmp(name, "ro.hardware.keystore") == 0 && g_darklor_prop_state.hw_keystore[0] != '\0') {
++    return g_darklor_prop_state.hw_keystore;
++  }
++  if ((strcmp(name, "ro.product.first_api_level") == 0 ||
++       strcmp(name, "ro.vendor.api_level") == 0) &&
++      g_darklor_prop_state.first_api_level[0] != '\0') {
++    return g_darklor_prop_state.first_api_level;
++  }
++  if (strcmp(name, "ro.kernel.version") == 0 &&
++      g_darklor_prop_state.kernel_version_short[0] != '\0') {
++    return g_darklor_prop_state.kernel_version_short;
++  }
 +  if ((strcmp(name, "ro.build.version.security_patch") == 0 ||
 +       strcmp(name, "ro.vendor.build.security_patch") == 0) &&
 +      g_darklor_prop_state.security_patch[0] != '\0') {
@@ -1204,15 +1382,31 @@ index a641f12..e15a8b0 100644
 +      }
 +      return value;
 +    }
-+    // spoofVendingSdk native parity: pin com.android.vending strictly to "32" (never < 32,
-+    // matching Phonesky 54.9.11 minSdk=32) when keybox.xml is absent or explicitly requested.
++    // spoofVendingSdk / 4-layer parity for com.android.vending:
++    // - Without keybox: pin SDK to "32" (Phonesky minSdk=32) and align fingerprint/props with pif.json.
++    // - With keybox: keep SDK 33 while syncing security_patch & first_api_level with pif.json/KeyMint.
 +    if (darklor_is_vending_process()) {
 +      if (strcmp(name, "ro.build.version.sdk") == 0) {
 +        return darklor_should_spoof_vending_sdk() ? "32" : value;
 +      }
-+      if (g_darklor_prop_state.spoof_vending_finger == 1 && g_darklor_prop_state.pif.loaded) {
++      const bool spoof_vending_fp =
++          g_darklor_prop_state.pif.loaded &&
++          (g_darklor_prop_state.spoof_vending_finger == 1 ||
++           (!g_darklor_prop_state.has_keybox && g_darklor_prop_state.spoof_vending_finger != 0));
++      if (spoof_vending_fp) {
 +        if (const char* pif_val = darklor_match_pif_prop(name)) {
 +          return pif_val;
++        }
++      } else if (g_darklor_prop_state.has_keybox && g_darklor_prop_state.pif.loaded) {
++        if ((strcmp(name, "ro.build.version.security_patch") == 0 ||
++             strcmp(name, "ro.vendor.build.security_patch") == 0) &&
++            g_darklor_prop_state.pif.security_patch[0] != '\0') {
++          return g_darklor_prop_state.pif.security_patch;
++        }
++        if ((strcmp(name, "ro.product.first_api_level") == 0 ||
++             strcmp(name, "ro.vendor.api_level") == 0) &&
++            g_darklor_prop_state.pif.first_api_level[0] != '\0') {
++          return g_darklor_prop_state.pif.first_api_level;
 +        }
 +      }
 +    }

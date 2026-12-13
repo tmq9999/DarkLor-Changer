@@ -17,18 +17,36 @@ index b3d5b3e..364916c 100644
 +	bool spoof_cpuinfo = darklor_should_spoof_current();
 +	char profile_hardware[128] = "";
 +	char profile_model_name[128] = "";
++	char profile_impl[16] = "";
++	char profile_part_little[16] = "";
++	char profile_part_big[16] = "";
++	char profile_variant[16] = "";
++	char profile_revision[16] = "";
++	char profile_features[256] = "";
 +
 +	if (spoof_cpuinfo) {
 +		darklor_get_string(DARKLOR_STR_CPU_HARDWARE, profile_hardware,
 +				   sizeof(profile_hardware));
 +		darklor_get_string(DARKLOR_STR_CPU_MODEL_NAME, profile_model_name,
 +				   sizeof(profile_model_name));
++		darklor_get_string(DARKLOR_STR_CPU_IMPLEMENTER, profile_impl,
++				   sizeof(profile_impl));
++		darklor_get_string(DARKLOR_STR_CPU_PART_LITTLE, profile_part_little,
++				   sizeof(profile_part_little));
++		darklor_get_string(DARKLOR_STR_CPU_PART_BIG, profile_part_big,
++				   sizeof(profile_part_big));
++		darklor_get_string(DARKLOR_STR_CPU_VARIANT, profile_variant,
++				   sizeof(profile_variant));
++		darklor_get_string(DARKLOR_STR_CPU_REVISION, profile_revision,
++				   sizeof(profile_revision));
++		darklor_get_string(DARKLOR_STR_CPU_FEATURES, profile_features,
++				   sizeof(profile_features));
 +	}
 +
  	for_each_online_cpu(i) {
  		struct cpuinfo_arm64 *cpuinfo = &per_cpu(cpu_data, i);
  		u32 midr = cpuinfo->reg_midr;
-@@ -118,7 +130,9 @@ static int c_show(struct seq_file *m, void *v)
+@@ -118,7 +145,9 @@ static int c_show(struct seq_file *m, void *v)
  		 * "processor".  Give glibc what it expects.
  		 */
  		seq_printf(m, "processor\t: %d\n", i);
@@ -39,8 +57,48 @@ index b3d5b3e..364916c 100644
  			seq_printf(m, "model name\t: ARMv8 Processor rev %d (%s)\n",
  				   MIDR_REVISION(midr), COMPAT_ELF_PLATFORM);
  
-@@ -158,6 +172,9 @@ static int c_show(struct seq_file *m, void *v)
- 		seq_printf(m, "CPU revision\t: %d\n\n", MIDR_REVISION(midr));
+@@ -134,7 +163,9 @@ static int c_show(struct seq_file *m, void *v)
+ 		 * software which does already (at least for 32-bit).
+ 		 */
+ 		seq_puts(m, "Features\t:");
+-		if (compat) {
++		if (spoof_cpuinfo && profile_features[0]) {
++			seq_printf(m, " %s", profile_features);
++		} else if (compat) {
+ #ifdef CONFIG_COMPAT
+ 			for (j = 0; compat_hwcap_str[j]; j++)
+ 				if (compat_elf_hwcap & (1 << j))
+@@ -151,14 +182,38 @@ static int c_show(struct seq_file *m, void *v)
+ 		}
+ 		seq_puts(m, "\n");
+ 
+-		seq_printf(m, "CPU implementer\t: 0x%02x\n",
+-			   MIDR_IMPLEMENTOR(midr));
++		if (spoof_cpuinfo && profile_impl[0])
++			seq_printf(m, "CPU implementer\t: %s\n", profile_impl);
++		else
++			seq_printf(m, "CPU implementer\t: 0x%02x\n",
++				   MIDR_IMPLEMENTOR(midr));
+ 		seq_printf(m, "CPU architecture: 8\n");
+-		seq_printf(m, "CPU variant\t: 0x%x\n", MIDR_VARIANT(midr));
+-		seq_printf(m, "CPU part\t: 0x%03x\n", MIDR_PARTNUM(midr));
+-		seq_printf(m, "CPU revision\t: %d\n\n", MIDR_REVISION(midr));
++		if (spoof_cpuinfo && profile_variant[0])
++			seq_printf(m, "CPU variant\t: %s\n", profile_variant);
++		else
++			seq_printf(m, "CPU variant\t: 0x%x\n", MIDR_VARIANT(midr));
++		if (spoof_cpuinfo && (profile_part_little[0] || profile_part_big[0])) {
++			const char *part_str = (i < 4)
++				? (profile_part_little[0] ? profile_part_little : profile_part_big)
++				: (profile_part_big[0] ? profile_part_big : profile_part_little);
++			seq_printf(m, "CPU part\t: %s\n", part_str);
++		} else {
++			seq_printf(m, "CPU part\t: 0x%03x\n", MIDR_PARTNUM(midr));
++		}
++		if (spoof_cpuinfo && profile_revision[0])
++			seq_printf(m, "CPU revision\t: %s\n\n", profile_revision);
++		else
++			seq_printf(m, "CPU revision\t: %d\n\n", MIDR_REVISION(midr));
  	}
  
 +	if (spoof_cpuinfo && profile_hardware[0])
@@ -48,6 +106,40 @@ index b3d5b3e..364916c 100644
 +
  	return 0;
  }
++diff --git a/drivers/base/soc.c b/drivers/base/soc.c
++index 89554a1..c3021a1 100644
++--- a/drivers/base/soc.c
+++++ b/drivers/base/soc.c
++@@ -15,6 +15,7 @@
++ #include <linux/spinlock.h>
++ #include <linux/sys_soc.h>
++ #include <linux/err.h>
+++#include <linux/darklor.h>
++ 
++ static DEFINE_IDA(soc_ida);
++ 
++@@ -64,6 +65,24 @@ static ssize_t soc_info_get(struct device *dev,
++ {
++ 	struct soc_device *soc_dev = container_of(dev, struct soc_device, dev);
++ 
+++	if (darklor_should_spoof_current()) {
+++		char val[128] = "";
+++
+++		if (attr == &dev_attr_machine)
+++			darklor_get_string(DARKLOR_STR_SOC_MACHINE, val, sizeof(val));
+++		else if (attr == &dev_attr_family)
+++			darklor_get_string(DARKLOR_STR_SOC_FAMILY, val, sizeof(val));
+++		else if (attr == &dev_attr_revision)
+++			darklor_get_string(DARKLOR_STR_SOC_REVISION, val, sizeof(val));
+++		else if (attr == &dev_attr_soc_id)
+++			darklor_get_string(DARKLOR_STR_SOC_ID, val, sizeof(val));
+++		if (val[0])
+++			return sprintf(buf, "%s\n", val);
+++	}
+++
++ 	if (attr == &dev_attr_machine)
++ 		return sprintf(buf, "%s\n", soc_dev->attr->machine);
++ 	if (attr == &dev_attr_family)
  
 diff --git a/drivers/char/random.c b/drivers/char/random.c
 index 993235b..eff28eb 100644

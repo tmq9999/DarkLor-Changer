@@ -37,14 +37,22 @@ struct KState {
     char soc_id[128];
     char kernel_release[128];
     char kernel_version[128];
+    char cpu_implementer[16];
+    char cpu_part_little[16];
+    char cpu_part_big[16];
+    char cpu_variant[16];
+    char cpu_revision[16];
+    char cpu_features[256];
+    char soc_family[64];
+    char soc_machine[64];
+    char soc_revision[32];
 };
 
-static_assert(sizeof(KState) == 1720, "KState ABI must match darklor_kstate_uapi");
+static_assert(sizeof(KState) == 2216, "KState ABI must match darklor_kstate_uapi v2");
 
-// _IOW('D', 0x1, struct darklor_kstate_uapi) with the real sizeof 1720
-// (4x u32 + 4x s32 + 16 + 6 + 2 + 1024 + 5*128 = 1720, not 1716).
-// Verified against the kernel uapi header: DARKLOR_IOC_SET_STATE = 0x46b84401.
-constexpr unsigned long kIocSetState = 0x46b84401UL;
+// _IOW('D', 0x1, struct darklor_kstate_uapi) with sizeof 2216 (0x8a8).
+// Verified against kernel uapi header: DARKLOR_IOC_SET_STATE = 0x48a84401.
+constexpr unsigned long kIocSetState = 0x48a84401UL;
 
 void CopyStr(char* dst, size_t dst_size, std::string_view src) {
     if (dst_size == 0) return;
@@ -147,7 +155,7 @@ KernelPushResult PushKernelStateDetailed(const char* kv_path, const char* ctl_pa
     }
 
     KState st{};
-    st.version = 1;
+    st.version = 2;
     st.valid = 1;
 
     const auto get = [&](const char* k) -> std::string_view {
@@ -162,7 +170,28 @@ KernelPushResult PushKernelStateDetailed(const char* kv_path, const char* ctl_pa
     CopyStr(st.kernel_release, sizeof(st.kernel_release), get("KERNEL_RELEASE"));
     CopyStr(st.kernel_version, sizeof(st.kernel_version), get("KERNEL_VERSION"));
 
-    st.mem_total_mb = static_cast<uint32_t>(ParseUlong(get("KERNEL_MEM_TOTAL_MB"), 0));
+    const std::string_view brand = get("BUILD_BRAND");
+    const std::string_view hw = get("BUILD_HARDWARE");
+    const bool is_qcom_like = (hw == "qcom") || (!brand.empty() && brand != "samsung" && brand != "Samsung");
+    const std::string_view impl = get("HARDWARE_CPU_IMPLEMENTER");
+    const std::string_view part_l = get("HARDWARE_CPU_PART_LITTLE");
+    const std::string_view part_b = get("HARDWARE_CPU_PART_BIG");
+    const std::string_view var = get("HARDWARE_CPU_VARIANT");
+    const std::string_view rev = get("HARDWARE_CPU_REVISION");
+    const std::string_view feats = get("HARDWARE_CPU_FEATURES");
+    CopyStr(st.cpu_implementer, sizeof(st.cpu_implementer), !impl.empty() ? impl : (is_qcom_like ? "0x51" : ""));
+    CopyStr(st.cpu_part_little, sizeof(st.cpu_part_little), !part_l.empty() ? part_l : (is_qcom_like ? "0x001" : ""));
+    CopyStr(st.cpu_part_big, sizeof(st.cpu_part_big), !part_b.empty() ? part_b : (is_qcom_like ? "0x001" : ""));
+    CopyStr(st.cpu_variant, sizeof(st.cpu_variant), !var.empty() ? var : (is_qcom_like ? "0x2" : ""));
+    CopyStr(st.cpu_revision, sizeof(st.cpu_revision), !rev.empty() ? rev : (is_qcom_like ? "1" : ""));
+    CopyStr(st.cpu_features, sizeof(st.cpu_features), feats);
+    CopyStr(st.soc_family, sizeof(st.soc_family), get("HARDWARE_SOC_FAMILY"));
+    CopyStr(st.soc_machine, sizeof(st.soc_machine), get("HARDWARE_SOC_MACHINE"));
+    CopyStr(st.soc_revision, sizeof(st.soc_revision), get("HARDWARE_SOC_REVISION"));
+
+    const std::string_view mem_hw = get("HARDWARE_MEM_TOTAL_MB");
+    const std::string_view mem_kern = get("KERNEL_MEM_TOTAL_MB");
+    st.mem_total_mb = static_cast<uint32_t>(ParseUlong(!mem_hw.empty() ? mem_hw : mem_kern, 0));
     st.battery_flags = static_cast<uint32_t>(ParseBatteryFlag("BATTERY_HIDE_USB_CHARGING", *kv));
     st.battery_level_start = ParseSignedField(get("BATTERY_LEVEL_START"));
     st.battery_drain_decipct_hour = ParseSignedField(get("BATTERY_DRAIN_DECIPCT_HOUR"));

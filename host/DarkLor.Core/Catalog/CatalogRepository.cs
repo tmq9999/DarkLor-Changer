@@ -192,6 +192,23 @@ public sealed record DeviceCatalogEntry
     public string VkVendorId { get; init; } = string.Empty;
     public string VkDeviceId { get; init; } = string.Empty;
     public string VkDeviceName { get; init; } = string.Empty;
+    public string Provenance { get; init; } = string.Empty;
+    public int MemTotalMb { get; init; }
+    public string CpuImplementer { get; init; } = string.Empty;
+    public string CpuPartLittle { get; init; } = string.Empty;
+    public string CpuPartBig { get; init; } = string.Empty;
+    public string CpuVariant { get; init; } = string.Empty;
+    public string CpuRevision { get; init; } = string.Empty;
+    public string CpuFeatures { get; init; } = string.Empty;
+    public string SocFamily { get; init; } = string.Empty;
+    public string SocMachine { get; init; } = string.Empty;
+    public string SocRevision { get; init; } = string.Empty;
+    public string HwEgl { get; init; } = string.Empty;
+    public string HwVulkan { get; init; } = string.Empty;
+    public string HwGralloc { get; init; } = string.Empty;
+    public string HwKeystore { get; init; } = string.Empty;
+    public string SensorDefaultVendor { get; init; } = string.Empty;
+    public string RilImpl { get; init; } = string.Empty;
     public Dictionary<string,string> SensorVendorMap { get; init; } = new();
 }
 

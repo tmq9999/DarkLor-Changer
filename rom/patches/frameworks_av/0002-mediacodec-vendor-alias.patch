@@ -1,0 +1,170 @@
+diff --git a/media/libmedia/MediaCodecInfo.cpp b/media/libmedia/MediaCodecInfo.cpp
+index 1a2b3c4..2b3c4d5 100644
+--- a/media/libmedia/MediaCodecInfo.cpp
++++ b/media/libmedia/MediaCodecInfo.cpp
+@@ -26,8 +26,47 @@
+ #include <media/stagefright/foundation/ADebug.h>
+ #include <media/stagefright/foundation/AMessage.h>
+ #include <binder/Parcel.h>
++#include <sys/system_properties.h>
++#include <unistd.h>
++#include <strings.h>
+ 
+ namespace android {
++namespace {
++
++bool darklorShouldAliasExynosCodec() {
++    if (getuid() < 10000) return false;
++    char brand[PROP_VALUE_MAX] = {};
++    if (__system_property_get("ro.product.brand", brand) <= 0) return false;
++    return strcasecmp(brand, "samsung") != 0;
++}
++
++AString darklorAliasCodecName(const AString &name) {
++    if (!name.startsWith("OMX.Exynos.")) return name;
++    struct MapEntry { const char *src; const char *dst; };
++    static constexpr MapEntry kMap[] = {
++        {"OMX.Exynos.avc.dec", "c2.qti.avc.decoder"},
++        {"OMX.Exynos.avc.dec.secure", "c2.qti.avc.decoder.secure"},
++        {"OMX.Exynos.h263.dec", "c2.qti.h263.decoder"},
++        {"OMX.Exynos.hevc.dec", "c2.qti.hevc.decoder"},
++        {"OMX.Exynos.hevc.dec.secure", "c2.qti.hevc.decoder.secure"},
++        {"OMX.Exynos.mpeg4.dec", "c2.qti.mpeg4.decoder"},
++        {"OMX.Exynos.vp8.dec", "c2.qti.vp8.decoder"},
++        {"OMX.Exynos.vp9.dec", "c2.qti.vp9.decoder"},
++        {"OMX.Exynos.vp9.dec.secure", "c2.qti.vp9.decoder.secure"},
++        {"OMX.Exynos.AVC.Encoder", "c2.qti.avc.encoder"},
++        {"OMX.Exynos.H263.Encoder", "c2.qti.h263.encoder"},
++        {"OMX.Exynos.HEVC.Encoder", "c2.qti.hevc.encoder"},
++        {"OMX.Exynos.MPEG4.Encoder", "c2.qti.mpeg4.encoder"},
++        {"OMX.Exynos.VP8.Encoder", "c2.qti.vp8.encoder"},
++        {"OMX.Exynos.VP9.Encoder", "c2.qti.vp9.encoder"},
++    };
++    for (const auto &e : kMap) {
++        if (strcmp(name.c_str(), e.src) == 0) return AString(e.dst);
++    }
++    AString out("c2.qti.");
++    out.append(name.c_str() + 11);
++    return out;
++}
++
++}  // namespace
+ 
+ /** This redundant redeclaration is needed for C++ pre 14 */
+@@ -183,12 +222,19 @@ sp<MediaCodecInfo> MediaCodecInfo::FromParcel(const Parcel &parcel) {
+     AString owner = AString::FromParcel(parcel);
+     Attributes attributes = static_cast<Attributes>(parcel.readInt32());
+     uint32_t rank = parcel.readUint32();
++    const bool aliasCodec = darklorShouldAliasExynosCodec();
++    if (aliasCodec) {
++        name = darklorAliasCodecName(name);
++    }
+     sp<MediaCodecInfo> info = new MediaCodecInfo;
+     info->mName = name;
+     info->mOwner = owner;
+     info->mAttributes = attributes;
+     info->mRank = rank;
+     size_t numAliases = static_cast<size_t>(parcel.readInt32());
+     for (size_t i = 0; i < numAliases; i++) {
+         AString alias = AString::FromParcel(parcel);
++        if (aliasCodec) {
++            alias = darklorAliasCodecName(alias);
++        }
+         info->mAliases.add(alias);
+     }
+diff --git a/media/libstagefright/MediaCodec.cpp b/media/libstagefright/MediaCodec.cpp
+index 3a4b5c6..4b5c6d7 100644
+--- a/media/libstagefright/MediaCodec.cpp
++++ b/media/libstagefright/MediaCodec.cpp
+@@ -755,11 +755,39 @@ sp<MediaCodec> MediaCodec::CreateByType(
+     return ret == OK ? codec : NULL; // NULL deallocates codec.
+ }
+ 
++static AString darklorUnaliasCodecName(const AString &name) {
++    if (!name.startsWith("c2.qti.")) return name;
++    struct MapEntry { const char *alias; const char *realName; };
++    static constexpr MapEntry kRevMap[] = {
++        {"c2.qti.avc.decoder", "OMX.Exynos.avc.dec"},
++        {"c2.qti.avc.decoder.secure", "OMX.Exynos.avc.dec.secure"},
++        {"c2.qti.h263.decoder", "OMX.Exynos.h263.dec"},
++        {"c2.qti.hevc.decoder", "OMX.Exynos.hevc.dec"},
++        {"c2.qti.hevc.decoder.secure", "OMX.Exynos.hevc.dec.secure"},
++        {"c2.qti.mpeg4.decoder", "OMX.Exynos.mpeg4.dec"},
++        {"c2.qti.vp8.decoder", "OMX.Exynos.vp8.dec"},
++        {"c2.qti.vp9.decoder", "OMX.Exynos.vp9.dec"},
++        {"c2.qti.vp9.decoder.secure", "OMX.Exynos.vp9.dec.secure"},
++        {"c2.qti.avc.encoder", "OMX.Exynos.AVC.Encoder"},
++        {"c2.qti.h263.encoder", "OMX.Exynos.H263.Encoder"},
++        {"c2.qti.hevc.encoder", "OMX.Exynos.HEVC.Encoder"},
++        {"c2.qti.mpeg4.encoder", "OMX.Exynos.MPEG4.Encoder"},
++        {"c2.qti.vp8.encoder", "OMX.Exynos.VP8.Encoder"},
++        {"c2.qti.vp9.encoder", "OMX.Exynos.VP9.Encoder"},
++    };
++    for (const auto &e : kRevMap) {
++        if (strcmp(name.c_str(), e.alias) == 0) return AString(e.realName);
++    }
++    AString out("OMX.Exynos.");
++    out.append(name.c_str() + 7);
++    return out;
++}
++
+ // static
+ sp<MediaCodec> MediaCodec::CreateByComponentName(
+         const sp<ALooper> &looper, const AString &name, status_t *err, pid_t pid, uid_t uid) {
+     sp<MediaCodec> codec = new MediaCodec(looper, pid, uid);
+ 
+-    const status_t ret = codec->init(name);
++    const status_t ret = codec->init(darklorUnaliasCodecName(name));
+     if (err != NULL) {
+         *err = ret;
+     }
+diff --git a/media/libstagefright/MediaCodecList.cpp b/media/libstagefright/MediaCodecList.cpp
+index 5a6b7c8..6b7c8d9 100644
+--- a/media/libstagefright/MediaCodecList.cpp
++++ b/media/libstagefright/MediaCodecList.cpp
+@@ -290,17 +290,41 @@ ssize_t MediaCodecList::findCodecByType(
+     return -ENOENT;
+ }
+ 
++static const char *darklorUnaliasFindName(const char *name) {
++    if (name == nullptr || strncmp(name, "c2.qti.", 7) != 0) return name;
++    struct MapEntry { const char *alias; const char *realName; };
++    static constexpr MapEntry kRevMap[] = {
++        {"c2.qti.avc.decoder", "OMX.Exynos.avc.dec"},
++        {"c2.qti.avc.decoder.secure", "OMX.Exynos.avc.dec.secure"},
++        {"c2.qti.h263.decoder", "OMX.Exynos.h263.dec"},
++        {"c2.qti.hevc.decoder", "OMX.Exynos.hevc.dec"},
++        {"c2.qti.hevc.decoder.secure", "OMX.Exynos.hevc.dec.secure"},
++        {"c2.qti.mpeg4.decoder", "OMX.Exynos.mpeg4.dec"},
++        {"c2.qti.vp8.decoder", "OMX.Exynos.vp8.dec"},
++        {"c2.qti.vp9.decoder", "OMX.Exynos.vp9.dec"},
++        {"c2.qti.vp9.decoder.secure", "OMX.Exynos.vp9.dec.secure"},
++        {"c2.qti.avc.encoder", "OMX.Exynos.AVC.Encoder"},
++        {"c2.qti.h263.encoder", "OMX.Exynos.H263.Encoder"},
++        {"c2.qti.hevc.encoder", "OMX.Exynos.HEVC.Encoder"},
++        {"c2.qti.mpeg4.encoder", "OMX.Exynos.MPEG4.Encoder"},
++        {"c2.qti.vp8.encoder", "OMX.Exynos.VP8.Encoder"},
++        {"c2.qti.vp9.encoder", "OMX.Exynos.VP9.Encoder"},
++    };
++    for (const auto &e : kRevMap) {
++        if (strcmp(name, e.alias) == 0) return e.realName;
++    }
++    return name;
++}
++
+ ssize_t MediaCodecList::findCodecByName(const char *name) const {
++    const char *lookup = darklorUnaliasFindName(name);
+     Vector<AString> aliases;
+     for (size_t i = 0; i < mCodecInfos.size(); ++i) {
+-        if (strcmp(mCodecInfos[i]->getCodecName(), name) == 0) {
++        if (strcmp(mCodecInfos[i]->getCodecName(), name) == 0 ||
++            strcmp(mCodecInfos[i]->getCodecName(), lookup) == 0) {
+             return i;
+         }
+         mCodecInfos[i]->getAliases(&aliases);
+         for (const AString &alias : aliases) {
+-            if (alias == name) {
++            if (alias == name || alias == lookup) {
+                 return i;
+             }
+         }

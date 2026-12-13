@@ -356,10 +356,25 @@ index 0000000..b4838b3
 +            if (isGmsUnstable) {
 +                final Map<String, String> certified = buildGmsUnstablePifMap(pifToApply);
 +                sProfile = Collections.unmodifiableMap(certified);
-+            } else if (isPlayStore && sPifSpoofVendingFinger
-+                    && pifToApply != null && !pifToApply.isEmpty()) {
-+                final Map<String, String> vendingCertified = buildGmsUnstablePifMap(pifToApply);
-+                sProfile = Collections.unmodifiableMap(vendingCertified);
++            } else if (isPlayStore && pifToApply != null && !pifToApply.isEmpty()) {
++                if (!sHasKeybox || sPifSpoofVendingFinger) {
++                    final Map<String, String> vendingCertified = buildGmsUnstablePifMap(pifToApply);
++                    sProfile = Collections.unmodifiableMap(vendingCertified);
++                } else {
++                    // With keybox active, keep profile identity while locking security_patch &
++                    // first_api_level to pif.json/KeyMint so all 4 layers stay strictly consistent.
++                    final Map<String, String> synced = new HashMap<>(sProfile);
++                    final String pifPatch = pifToApply.get("BUILD_SECURITY_PATCH");
++                    if (!TextUtils.isEmpty(pifPatch)) {
++                        synced.put("BUILD_SECURITY_PATCH", pifPatch);
++                    }
++                    final String pifFirstApi = pifToApply.get("PROP_RO_PRODUCT_FIRST_API_LEVEL");
++                    if (!TextUtils.isEmpty(pifFirstApi)) {
++                        synced.put("PROP_RO_PRODUCT_FIRST_API_LEVEL", pifFirstApi);
++                        synced.put("BUILD_FIRST_API_LEVEL", pifFirstApi);
++                    }
++                    sProfile = Collections.unmodifiableMap(synced);
++                }
 +            }
 +            sPreloadedPif = Collections.emptyMap();
 +
@@ -570,8 +585,34 @@ index 0000000..b4838b3
 +    public static boolean isHiddenPackage(String packageName) {
 +        if (TextUtils.isEmpty(packageName)) return false;
 +        return packageName.startsWith("org.lineageos.") ||
++                packageName.startsWith("com.android.lineage.") ||
++                packageName.startsWith("org.protonaosp.") ||
++                packageName.startsWith("org.calyxos.") ||
++                "lineageos.platform".equals(packageName) ||
++                "com.stevesoltys.seedvault".equals(packageName) ||
 +                "com.android.adbkeyboard".equals(packageName) ||
 +                "com.darklor.audit".equals(packageName);
++    }
++
++    public static boolean isHiddenFeature(String featureName) {
++        if (TextUtils.isEmpty(featureName)) return false;
++        return featureName.startsWith("org.lineageos.") ||
++                featureName.startsWith("lineageos.");
++    }
++
++    public static boolean isSamsungTarget() {
++        final String brand = profile("BUILD_BRAND");
++        return !TextUtils.isEmpty(brand) && "samsung".equalsIgnoreCase(brand);
++    }
++
++    public static String sensorDefaultVendor() {
++        final String explicit = profile("HARDWARE_SENSOR_DEFAULT_VENDOR");
++        if (!TextUtils.isEmpty(explicit)) return explicit;
++        if (isSamsungTarget()) return "";
++        final String hw = profile("BUILD_HARDWARE");
++        if ("qcom".equalsIgnoreCase(hw)) return "Qualcomm";
++        final String socMfr = profile("BUILD_SOC_MANUFACTURER");
++        return !TextUtils.isEmpty(socMfr) ? socMfr : "Qualcomm";
 +    }
 +
 +    public static String wifiSsid(String fallback) { return profileOr("NETWORK_WIFI_SSID", fallback); }
@@ -884,7 +925,10 @@ index 0000000..b4838b3
 +                }
 +            }
 +        }
-+        final String firstApi = values.get("PROP_RO_PRODUCT_FIRST_API_LEVEL");
++        String firstApi = values.get("PROP_RO_PRODUCT_FIRST_API_LEVEL");
++        if (TextUtils.isEmpty(firstApi)) {
++            firstApi = values.get("BUILD_FIRST_API_LEVEL");
++        }
 +        if (!TextUtils.isEmpty(firstApi)) {
 +            final int firstInt = parseInt(firstApi, 0);
 +            if (firstInt > 0) {

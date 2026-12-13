@@ -119,8 +119,21 @@ public sealed class ProfileCoherenceGenerator
         {
             Meta = new ProfileMeta { SchemaVersion = 1, ProfileId = Guid.NewGuid().ToString(), CreatedUtc = DateTimeOffset.UtcNow.ToString("O"), PresetName = d.MarketName, WidevineSeed = RandomHex(rng, 64), BootId = Guid.NewGuid().ToString(), VerifiedBootHash = RandomHex(rng, 64) },
             Build = new BuildInfo { Brand = d.Brand, Manufacturer = d.Manufacturer, Model = d.Model, MarketName = d.MarketName, Device = d.Device, Product = d.Product, Board = d.Board, Hardware = d.Hardware, Platform = d.Platform, SocManufacturer = d.SocManufacturer, SocModel = d.SocModel, Bootloader = d.Bootloader, Baseband = d.Baseband, Release = release, Sdk = sdk, SdkSpoofMode = mode, FirstApiLevel = d.FirstApiLevel, SecurityPatch = d.SecurityPatch, BuildId = d.BuildId, DisplayId = d.DisplayId, Incremental = d.Incremental, Description = description, Flavor = d.Flavor, Host = d.Host, Date = d.Date, DateUtc = d.DateUtc, Fingerprint = fingerprint },
-            Hardware = new HardwareInfo { SerialNo = serial, CpuHardware = d.CpuHardware, CpuModelName = d.CpuModelName, CpuAbiFeatures = d.CpuAbiFeatures, SocId = d.SocId, KernelRelease = d.KernelRelease, KernelVersion = d.KernelVersion, GlVendor = d.GlVendor, GlRenderer = d.GlRenderer, GlVersion = d.GlVersion, VkVendorId = d.VkVendorId, VkDeviceId = d.VkDeviceId, VkDeviceName = d.VkDeviceName, SensorVendorMap = d.SensorVendorMap },
-            Telephony = new TelephonyInfo { Enabled = true, SimCount = 1, Imei0 = imei, Imsi = imsi, Iccid = iccid, PhoneNumber = "+" + carrier.CountryCode + RandomDigits(rng, 10), SimCountryIso = carrier.CountryIso, SimOperatorNumeric = carrier.OperatorNumeric, SimOperatorName = carrier.CarrierName, NetCountryIso = carrier.CountryIso, NetOperatorNumeric = carrier.OperatorNumeric, NetOperatorName = carrier.CarrierName, NetworkType = "LTE" },
+            Hardware = new HardwareInfo
+            {
+                SerialNo = serial, CpuHardware = d.CpuHardware, CpuModelName = d.CpuModelName,
+                CpuAbiFeatures = d.CpuAbiFeatures, SocId = d.SocId, KernelRelease = d.KernelRelease,
+                KernelVersion = d.KernelVersion, GlVendor = d.GlVendor, GlRenderer = d.GlRenderer,
+                GlVersion = d.GlVersion, VkVendorId = d.VkVendorId, VkDeviceId = d.VkDeviceId,
+                VkDeviceName = d.VkDeviceName, MemTotalMb = d.MemTotalMb > 0 ? d.MemTotalMb : 8192,
+                CpuImplementer = d.CpuImplementer, CpuPartLittle = d.CpuPartLittle,
+                CpuPartBig = d.CpuPartBig, CpuVariant = d.CpuVariant, CpuRevision = d.CpuRevision,
+                CpuFeatures = d.CpuFeatures, SocFamily = d.SocFamily, SocMachine = d.SocMachine,
+                SocRevision = d.SocRevision, HwEgl = d.HwEgl, HwVulkan = d.HwVulkan,
+                HwGralloc = d.HwGralloc, HwKeystore = d.HwKeystore,
+                SensorDefaultVendor = d.SensorDefaultVendor, SensorVendorMap = d.SensorVendorMap
+            },
+            Telephony = new TelephonyInfo { Enabled = true, SimCount = 1, Imei0 = imei, Imsi = imsi, Iccid = iccid, PhoneNumber = "+" + carrier.CountryCode + RandomDigits(rng, 10), SimCountryIso = carrier.CountryIso, SimOperatorNumeric = carrier.OperatorNumeric, SimOperatorName = carrier.CarrierName, NetCountryIso = carrier.CountryIso, NetOperatorNumeric = carrier.OperatorNumeric, NetOperatorName = carrier.CarrierName, NetworkType = "LTE", RilImpl = d.RilImpl },
             Network = new NetworkInfo { WifiMac = RandomMac(rng), WifiSsid = "HomeWifi", WifiBssid = RandomMac(rng), WifiScanSynthetic = [], BtMac = RandomMac(rng), BtName = d.MarketName },
             Location = new LocationInfo { Enabled = true, Latitude = lat, Longitude = lon, Altitude = 100, AccuracyM = 5, JitterM = 2, GnssSatellites = 10, Timezone = tz, Locale = geo.Locale },
             Identifiers = new IdentifierInfo { AndroidIdMode = "per_package_hmac", AndroidIdSeed = RandomHex(rng, 16), DeviceName = d.MarketName, HideAdb = true, HideDevOptions = true, HidePackages = [] },

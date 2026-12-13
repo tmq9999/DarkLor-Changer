@@ -49,7 +49,7 @@ new file mode 100644
 index 0000000..5d40bfe
 --- /dev/null
 +++ b/drivers/misc/darklor_kern.c
-@@ -0,0 +1,188 @@
+@@ -0,0 +1,197 @@
 +// SPDX-License-Identifier: GPL-2.0
 +#include <linux/capability.h>
 +#include <linux/cred.h>
@@ -110,6 +110,15 @@ index 0000000..5d40bfe
 +	case DARKLOR_STR_SOC_ID: src = darklor_state.soc_id; break;
 +	case DARKLOR_STR_KERNEL_RELEASE: src = darklor_state.kernel_release; break;
 +	case DARKLOR_STR_KERNEL_VERSION: src = darklor_state.kernel_version; break;
++	case DARKLOR_STR_CPU_IMPLEMENTER: src = darklor_state.cpu_implementer; break;
++	case DARKLOR_STR_CPU_PART_LITTLE: src = darklor_state.cpu_part_little; break;
++	case DARKLOR_STR_CPU_PART_BIG: src = darklor_state.cpu_part_big; break;
++	case DARKLOR_STR_CPU_VARIANT: src = darklor_state.cpu_variant; break;
++	case DARKLOR_STR_CPU_REVISION: src = darklor_state.cpu_revision; break;
++	case DARKLOR_STR_CPU_FEATURES: src = darklor_state.cpu_features; break;
++	case DARKLOR_STR_SOC_FAMILY: src = darklor_state.soc_family; break;
++	case DARKLOR_STR_SOC_MACHINE: src = darklor_state.soc_machine; break;
++	case DARKLOR_STR_SOC_REVISION: src = darklor_state.soc_revision; break;
 +	}
 +	strlcpy(out, src, size);
 +	spin_unlock_irqrestore(&darklor_state_lock, flags);
@@ -243,7 +252,7 @@ new file mode 100644
 index 0000000..fc1256d
 --- /dev/null
 +++ b/include/linux/darklor.h
-@@ -0,0 +1,42 @@
+@@ -0,0 +1,51 @@
 +#ifndef _LINUX_DARKLOR_H
 +#define _LINUX_DARKLOR_H
 +
@@ -256,6 +265,15 @@ index 0000000..fc1256d
 +	DARKLOR_STR_SOC_ID,
 +	DARKLOR_STR_KERNEL_RELEASE,
 +	DARKLOR_STR_KERNEL_VERSION,
++	DARKLOR_STR_CPU_IMPLEMENTER,
++	DARKLOR_STR_CPU_PART_LITTLE,
++	DARKLOR_STR_CPU_PART_BIG,
++	DARKLOR_STR_CPU_VARIANT,
++	DARKLOR_STR_CPU_REVISION,
++	DARKLOR_STR_CPU_FEATURES,
++	DARKLOR_STR_SOC_FAMILY,
++	DARKLOR_STR_SOC_MACHINE,
++	DARKLOR_STR_SOC_REVISION,
 +};
 +
 +#ifdef CONFIG_DARKLOR_STEALTH
@@ -291,14 +309,14 @@ new file mode 100644
 index 0000000..a89c2fc
 --- /dev/null
 +++ b/include/uapi/linux/darklor_ctl.h
-@@ -0,0 +1,34 @@
+@@ -0,0 +1,43 @@
 +#ifndef _UAPI_LINUX_DARKLOR_CTL_H
 +#define _UAPI_LINUX_DARKLOR_CTL_H
 +
 +#include <linux/ioctl.h>
 +#include <linux/types.h>
 +
-+#define DARKLOR_KSTATE_VERSION 1
++#define DARKLOR_KSTATE_VERSION 2
 +#define DARKLOR_MAX_CMDLINE 1024
 +#define DARKLOR_MAX_STRING 128
 +
@@ -320,6 +338,15 @@ index 0000000..a89c2fc
 +	char soc_id[DARKLOR_MAX_STRING];
 +	char kernel_release[DARKLOR_MAX_STRING];
 +	char kernel_version[DARKLOR_MAX_STRING];
++	char cpu_implementer[16];
++	char cpu_part_little[16];
++	char cpu_part_big[16];
++	char cpu_variant[16];
++	char cpu_revision[16];
++	char cpu_features[256];
++	char soc_family[64];
++	char soc_machine[64];
++	char soc_revision[32];
 +};
 +
 +#define DARKLOR_IOC_SET_STATE _IOW('D', 0x1, struct darklor_kstate_uapi)

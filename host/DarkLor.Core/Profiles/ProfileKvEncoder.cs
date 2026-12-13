@@ -142,7 +142,8 @@ public static class ProfileKvEncoder
             ["KERNEL_VERSION"] = profile.Hardware.KernelVersion,
             ["KERNEL_BOOT_ID"] = profile.Meta.BootId,
             ["KERNEL_WLAN_MAC"] = profile.Network.WifiMac,
-            ["KERNEL_MEM_TOTAL_MB"] = "3793",
+            ["KERNEL_MEM_TOTAL_MB"] = (profile.Hardware.MemTotalMb > 0 ? profile.Hardware.MemTotalMb : 8192).ToString(),
+            ["HARDWARE_MEM_TOTAL_MB"] = (profile.Hardware.MemTotalMb > 0 ? profile.Hardware.MemTotalMb : 8192).ToString(),
             ["KERNEL_CMDLINE"] = BuildCmdline(profile),
 
             ["META_PROFILE_ID"] = profile.Meta.ProfileId,
@@ -158,6 +159,23 @@ public static class ProfileKvEncoder
         AddIfNotEmpty(kv, "BUILD_PLATFORM", profile.Build.Platform);
         AddIfNotEmpty(kv, "BUILD_SOC_MANUFACTURER", profile.Build.SocManufacturer);
         AddIfNotEmpty(kv, "BUILD_SOC_MODEL", profile.Build.SocModel);
+        if (profile.Build.FirstApiLevel > 0)
+            AddIfNotEmpty(kv, "BUILD_FIRST_API_LEVEL", profile.Build.FirstApiLevel.ToString());
+        AddIfNotEmpty(kv, "HARDWARE_CPU_IMPLEMENTER", profile.Hardware.CpuImplementer);
+        AddIfNotEmpty(kv, "HARDWARE_CPU_PART_LITTLE", profile.Hardware.CpuPartLittle);
+        AddIfNotEmpty(kv, "HARDWARE_CPU_PART_BIG", profile.Hardware.CpuPartBig);
+        AddIfNotEmpty(kv, "HARDWARE_CPU_VARIANT", profile.Hardware.CpuVariant);
+        AddIfNotEmpty(kv, "HARDWARE_CPU_REVISION", profile.Hardware.CpuRevision);
+        AddIfNotEmpty(kv, "HARDWARE_CPU_FEATURES", profile.Hardware.CpuFeatures);
+        AddIfNotEmpty(kv, "HARDWARE_SOC_FAMILY", profile.Hardware.SocFamily);
+        AddIfNotEmpty(kv, "HARDWARE_SOC_MACHINE", profile.Hardware.SocMachine);
+        AddIfNotEmpty(kv, "HARDWARE_SOC_REVISION", profile.Hardware.SocRevision);
+        AddIfNotEmpty(kv, "HARDWARE_EGL", profile.Hardware.HwEgl);
+        AddIfNotEmpty(kv, "HARDWARE_VULKAN", profile.Hardware.HwVulkan);
+        AddIfNotEmpty(kv, "HARDWARE_GRALLOC", profile.Hardware.HwGralloc);
+        AddIfNotEmpty(kv, "HARDWARE_KEYSTORE", profile.Hardware.HwKeystore);
+        AddIfNotEmpty(kv, "HARDWARE_SENSOR_DEFAULT_VENDOR", profile.Hardware.SensorDefaultVendor);
+        AddIfNotEmpty(kv, "TELEPHONY_RIL_IMPL", profile.Telephony.RilImpl);
         AddIfNotEmpty(kv, "BUILD_NATIVE_SDK_PROP_PACKAGES", EncodeNativeSdkPropPackages(profile.Build.NativeSdkPropPackages));
         var bodyBuilder = new StringBuilder();
         foreach (var (key, value) in kv)
@@ -174,12 +192,24 @@ public static class ProfileKvEncoder
     }
 
     // Locked-bootloader command line presented to app UIDs: verifiedbootstate green,
-    // flash locked, no Knox/debug flags, serial/bootloader/hardware of the spoofed device.
-    private static string BuildCmdline(ProfileV1 p) =>
-        "androidboot.verifiedbootstate=green androidboot.flash.locked=1 " +
-        "androidboot.vbmeta.device_state=locked androidboot.warranty_bit=0 " +
-        "androidboot.veritymode=enforcing androidboot.serialno=" + p.Hardware.SerialNo +
-        " androidboot.bootloader=" + p.Build.Bootloader +
-        " androidboot.hardware=" + p.Build.Hardware +
-        " androidboot.hardware.sku=0 androidboot.ddr_size=6G androidboot.emmc_checksum=0";
+    // flash locked, no Samsung/Knox/Exynos tokens on non-Samsung target devices.
+    private static string BuildCmdline(ProfileV1 p)
+    {
+        var isSamsung = string.Equals(p.Build.Brand, "samsung", StringComparison.OrdinalIgnoreCase);
+        var parts = new List<string>
+        {
+            "androidboot.verifiedbootstate=green",
+            "androidboot.flash.locked=1",
+            "androidboot.vbmeta.device_state=locked",
+            "androidboot.veritymode=enforcing",
+            "androidboot.serialno=" + p.Hardware.SerialNo,
+            "androidboot.bootloader=" + p.Build.Bootloader,
+            "androidboot.hardware=" + p.Build.Hardware,
+        };
+        if (isSamsung)
+        {
+            parts.Add("androidboot.warranty_bit=0");
+        }
+        return string.Join(' ', parts);
+    }
 }

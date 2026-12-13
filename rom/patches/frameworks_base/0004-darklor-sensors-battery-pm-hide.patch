@@ -27,8 +27,32 @@ index 10c3730..11c779e 100644
 +    private boolean mDarkLorSpoofApplied;
 +
 +    /**
++     * Returns true if this sensor is a Galaxy S9+ / Samsung vendor-specific hardware sensor
++     * that must be hidden from app processes when spoofing a non-Samsung target device.
++     * @hide
++     */
++    boolean shouldHideForDarkLor() {
++        if (Process.myUid() < Process.FIRST_APPLICATION_UID
++                || DarkLorProfileCache.isSamsungTarget()) {
++            return false;
++        }
++        if (mType >= 65536) {
++            return true;
++        }
++        final String n = mName == null ? "" : mName.toLowerCase(Locale.ROOT);
++        final String v = mVendor == null ? "" : mVendor.toLowerCase(Locale.ROOT);
++        final String st = mStringType == null ? "" : mStringType.toLowerCase(Locale.ROOT);
++        return n.contains("max86915") || n.contains("scontext") || n.contains("thermistor")
++                || n.contains("tilt detector") || n.contains("pick up gesture")
++                || n.contains("wake up motion") || n.contains("proximity alert")
++                || n.contains("light flicker") || n.contains("tmd4906")
++                || n.contains("proximity pocket") || n.contains("interrupt gyroscope")
++                || v.contains("samsung") || st.contains("samsung");
++    }
++
++    /**
 +     * Rewrites SensorService-provided mVendor and mName from HARDWARE_SENSOR_VENDOR_MAP
-+     * for untrusted_app processes (UID >= FIRST_APPLICATION_UID).
++     * (with HARDWARE_SENSOR_DEFAULT_VENDOR fallback) for untrusted_app processes.
 +     * @hide
 +     */
 +    void applyDarkLorSpoof() {
@@ -45,7 +69,8 @@ index 10c3730..11c779e 100644
 +            if (!TextUtils.isEmpty(origVendor) && mName.contains(origVendor)) {
 +                mName = mName.replace(origVendor, mapped);
 +            } else if (mName.toLowerCase(Locale.ROOT).contains("samsung")) {
-+                mName = mName.replaceAll("(?i)samsung", Matcher.quoteReplacement(mapped));
++                mName = mName.replaceAll("(?i)samsung(?:\\s+(?:electronics|inc\\.?))?",
++                        Matcher.quoteReplacement(mapped));
 +            }
 +        }
 +        mVendor = mapped;
@@ -77,6 +102,14 @@ index 10c3730..11c779e 100644
 +            final String byStringType = DarkLorProfileCache.sensorVendor(suffix, "");
 +            if (!TextUtils.isEmpty(byStringType)) {
 +                return byStringType;
++            }
++        }
++        if (!DarkLorProfileCache.isSamsungTarget()) {
++            final String defVendor = DarkLorProfileCache.sensorDefaultVendor();
++            if (!TextUtils.isEmpty(defVendor)
++                    && (fallback.toLowerCase(Locale.ROOT).contains("samsung")
++                        || fallback.isEmpty())) {
++                return defVendor;
 +            }
 +        }
 +        return fallback;
@@ -138,10 +171,11 @@ index 18d86d6..b33dc55 100644
          mIsPackageDebuggable = (0 != (appInfo.flags & ApplicationInfo.FLAG_DEBUGGABLE));
  
 -        // initialize the sensor list
-+        // initialize the sensor list from SensorService; rewrite vendor/name for untrusted_app
++        // initialize the sensor list from SensorService; filter S9+ vendor sensors & rewrite vendor/name
          for (int index = 0;; ++index) {
              Sensor sensor = new Sensor();
              if (!nativeGetSensorAtIndex(mNativeInstance, sensor, index)) break;
++            if (sensor.shouldHideForDarkLor()) continue;
 +            sensor.applyDarkLorSpoof();
              mFullSensorsList.add(sensor);
              mHandleToSensor.put(sensor.getHandle(), sensor);
@@ -294,4 +328,41 @@ index 855f6ba..f982aea 100644
 +        }
          return mModuleInfoProvider.getModuleInfo(packageName, flags);
      }
+ 
+@@ -5134,11 +5147,30 @@ public class PackageManagerService implements PackageSender, TestUtilityService
+         public @NonNull ParceledListSlice<FeatureInfo> getSystemAvailableFeatures() {
+             // allow instant applications
+             ArrayList<FeatureInfo> res;
++            final int callingUid = Binder.getCallingUid();
++            boolean hideCustomFeatures = false;
++            if (UserHandle.getAppId(callingUid) >= Process.FIRST_APPLICATION_UID) {
++                final Computer snapshot = snapshotComputer();
++                final String[] callerPkgs = snapshot.getPackagesForUid(callingUid);
++                if (callerPkgs != null && callerPkgs.length > 0) {
++                    final PackageStateInternal callerPs =
++                            snapshot.getPackageStateInternal(callerPkgs[0]);
++                    hideCustomFeatures = callerPs == null || !callerPs.isSystem()
++                            || "com.darklor.audit".equals(callerPkgs[0]);
++                } else {
++                    hideCustomFeatures = true;
++                }
++            }
+             synchronized (mAvailableFeatures) {
+                 res = new ArrayList<>(mAvailableFeatures.size() + 1);
+-                res.addAll(mAvailableFeatures.values());
++                for (FeatureInfo feat : mAvailableFeatures.values()) {
++                    if (hideCustomFeatures && feat != null
++                            && DarkLorProfileCache.isHiddenFeature(feat.name)) {
++                        continue;
++                    }
++                    res.add(feat);
++                }
+             }
+             final FeatureInfo fi = new FeatureInfo();
+             fi.reqGlEsVersion = SystemProperties.getInt("ro.opengles.version",
+                     FeatureInfo.GL_ES_VERSION_UNDEFINED);
+             res.add(fi);
+ 
+             return new ParceledListSlice<>(res);
+         }
  
