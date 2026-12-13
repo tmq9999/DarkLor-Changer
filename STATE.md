@@ -1,18 +1,13 @@
 # DarkLor-Changer implementation state
 
-- Plan: `docs/superpowers/plans/2026-12-12-darklor-change-fix.md` (+ `docs/superpowers/plans/2026-12-12-darklor-stabilization.md` T1–T4)
-- Branch: `fix/change-bootloop` (base `master@b215c01`)
-- Updated: 2026-12-12 UTC
+- Plan: `docs/superpowers/plans/2026-12-13-zero-adb-usb-lan-control.md` (prev: `2026-12-13-rkp-keymint-attest-and-inspector.md`)
+- Branch: `fix/rkp-keymint-attest` -> merging to `main`, then branching `feat/zero-adb-usb-lan-control`
+- Updated: 2026-12-13 UTC
 
-| Task | Status | Verification |
+| Milestone | Status | Verification |
 |---|---|---|
-| Task 1 — Global `ro.hardware` safety + 7-partition `init` overlay + per-UID `bionic` + pinned `fstab`/USB serial | completed | Commits `8362e42..17dce35`; `dotnet test` + `pytest` + VPS `git apply --check` clean |
-| Task 2 — Safe POSIX `wipe_engine`, `init` + race-free `keystore2` boot wipe, `/cache` DAC `0771`/`0644`, SELinux | completed | Commits `60faea6..4148aa2`; CTest + `pytest` + VPS `secilc rc=0` (0 neverallow) |
-| Task 3 — Zygote preload (`DarkLorProfileCache` + PIF + GPU/Vulkan) + `cache_file` traversal | completed | Commit `39e2086`; Reviewer approved (0 Critical, 0 Important); VPS `clang++` + `secilc rc=0` |
-| Task 5 — Real Layer 4 hooks (Telephony, Location/GNSS, Sensors, PM, Android 13 Wifi/BT APEX, `0002` repair) + Vulkan `GetInstanceProcAddr` fix | completed | Commit `31036fc` (merged); 8 AOSP modules `javac` + `clang++` 0 errors; `pytest` 48/48 |
-| Task 6 (Daemon + SELinux) — Real `SET_PROXY`/`CLEAR_PROXY`, atomic `HOT_UPDATE_*`/`SET_BATTERY`, `RUN_SELF_AUDIT`, T1 `BACKUP_UNAVAILABLE`/`RESTORE_UNAVAILABLE` | completed | Commit `9ed7f5d` (merged); VPS CTest 5/5 `-Werror`; VPS `secilc rc=0` (`system_server darklord:fifo_file`) |
-| Task 6 (Host `.NET 10` + T1/T2/T4) — Real `ProfileCoherenceGenerator` in UI, `sdk_mode` API, `LOCATION_TIMEZONE`/`LOCALE`, `OperationOutcome`, fail-closed backup, `DarkLor.DeviceTests` isolation | completed | Commit `1df1968` (merged); `dotnet test host/DarkLorChanger.sln` 64/64; Release UI/API published to `host/dist/win-x64/` (0 warnings/0 errors) |
-| Task 4 — `rom/scripts/` update, VPS sync, full signed 4-partition LineageOS 20.0 build (`darklor.20261213.0513`) & live SM-G965N hardware gate | **VERIFIED ON HARDWARE** | Commits `b60e438..60217bb`; 60/60 `pytest`, 72/72 `dotnet test`, 1/1 `DarkLor.DeviceTests` live pass, 5/5 CTest `-Werror`, `secilc rc=0`; `CONFIG_NET_CLS_BPF=y` (`checkvintf COMPATIBLE rc=0`, 0 VINTF dialog); BiTGApps v5.1 `PRESIGNED` baked into `/system/priv-app/` + fail-open `darklor_failclosed.sh` (Play Store & Checkin work immediately post-reboot); keyboxless **`MEETS_BASIC_INTEGRITY` + `PLAY_RECOGNIZED` + `NO_ISSUES` PASS** on Xiaomi 15 (`24129PN74G`) via `spoofVendingSdk=32` + `CLEAR_KEYBOX` + hidden `ro.lineage.*`/`init.svc.darklor*`/`vendor_dlkm.*` (0 crashes, 0 `-1000`, 0 AVCs); RKP KeyMint 3.0 (`300/300`) X.509 signer verified ready for any unbanned private keybox; `com.android.settings` About Phone spoof + `persist.sys.locale=en-US` preserved; 11/11 artifacts in `host/Assets/flash/` SHA-256 verified |
-
-## Next Milestone (Merge Approval)
-- Hardware gate passed on physical SM-G965N (`<sm-g965n-serial>`). Ready to merge `fix/change-bootloop` into `main` upon user approval.
+| Task 1–6 & ROM `darklor.20261213.0513` | merged to `main@f7abd46` | Private `origin main`; keyboxless `MEETS_BASIC_INTEGRITY` PASS |
+| VPS -> Google Drive Full Source + Keys Backup | **DONE** | `gdrive:DarkLor-Backups/20261213-062234Z/lineage-source-no-out.tar.zst` (97.85 GiB) + AES-256 encrypted `lineage-keys.tar.gz.enc` + `vendor-samsung.tar.zst` + `SHA256SUMS` verified |
+| RKP KeyMint 3.0 Attestation + `bionic` VBH sync + Recovery OTA guard (`darklor.20261213.0750`) | **VERIFIED ON LIVE SM-G965N** | Signed `AP_DarkLor.tar` flashed via Odin3 (`succeed 1 / failed 0`); `openssl verify` full 5-cert RKP chain = `OK`; live `keystore2` log `rkp=1 rkp_vbh=1 attest_ver=300 km_ver=300 chain_len=5`; Google Play Integrity parsed `osVersion` (`150000 -> sdkVersion 35`, `130000 -> sdkVersion 33`) proving cert acceptance (public Telegram `evokerrkey73.xml` is server-side shadow-banned despite clean public CRL); Recovery guard added to `system_core/0001` so OTA sideload keeps `star2lte` |
+| Desktop App Overhaul (`DarkLor.UI` -> `DarkLorChanger.exe`) | **VERIFIED & PUBLISHED** | MiChanger-aligned 3-tab UI + top fleet grid + inline proxy + right-click context menu + 3-column `PackageManagerForm` + editable live-search ComboBoxes + 4,091-device catalog + admin auto-Keybox/PIF; 83/83 `dotnet test` PASS |
+| Zero-ADB Dual-Transport (`USB-NCM/RNDIS + LAN Fallback`) & `Hide Developer Options` UI | **NEXT** | Approved by user; executing Phases 1–4 on `feat/zero-adb-usb-lan-control` |

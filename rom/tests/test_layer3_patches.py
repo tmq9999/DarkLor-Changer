@@ -70,10 +70,35 @@ def test_keystore2_patch_enforces_virtual_strongbox_and_no_unlocked_tee_fallback
         "first_cert_has_strongbox_org",
         "pub fn keybox_present()",
         "darklor_keybox: signed leaf rkp=",
+        "rkp_vbh=",
+        "signed_ec=",
         "vendor_patch=",
         "boot_patch=",
+        "ParseRkpProvisioningInfo",
+        "ParseRkpProvisioningInfoBytes",
+        "ParseKeyboxXmlSingleAlgo",
+        "NormalizePemBlock",
+        "NID_title",
+        "STRONG_BOX",
+        "req_id_brand",
+        "req_id_second_imei",
+        "0x900002c6u",
+        "0x900002d3u",
     ):
         assert needle in p, f"keystore2/0001 missing RKP KeyMint 3.0 feature: {needle}"
+    # Verify strictly ascending DER tag emission in teeEnforced: 706 < 710..717 < 718 < 719 < 723.
+    enc_start = p.index("EncodeKeyDescriptionDer(")
+    enc_end = p.index("BuildDefaultSubjectDer(")
+    enc_body = p[enc_start:enc_end]
+    tag_positions = [
+        enc_body.index("AddExplicitUint(&tee, 706"),
+        enc_body.index("emit_id(710,"),
+        enc_body.index("emit_id(717,"),
+        enc_body.index("AddExplicitUint(&tee, 718"),
+        enc_body.index("AddExplicitUint(&tee, 719"),
+        enc_body.index("emit_id(723,"),
+    ]
+    assert tag_positions == sorted(tag_positions), "teeEnforced tags must be strictly ascending"
 
 
 def test_keystore2_patch_handles_pending_keystore_wipe_before_db_open():

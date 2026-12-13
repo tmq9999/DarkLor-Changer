@@ -4,6 +4,7 @@ using DarkLor.Core.Automation;
 using DarkLor.Core.Backup;
 using DarkLor.Core.Catalog;
 using DarkLor.Core.Devices;
+using DarkLor.Core.Integrity;
 using DarkLor.Core.Models;
 using DarkLor.Core.Profiles;
 using DarkLor.Core.Proxy;
@@ -21,6 +22,8 @@ public sealed class DarkLorApiServer : IAsyncDisposable
     private readonly ProfileCoherenceGenerator _generator;
     private readonly CatalogRepository _catalog;
     private readonly ProxyGeoService _geoService = new();
+    private readonly KeyboxInspector _keyboxInspector;
+    private readonly bool _ownsKeyboxInspector;
     private WebApplication? _app;
     public Uri BaseAddress { get; private set; } = new("http://127.0.0.1:0");
     public string? LastWipeMode { get; private set; }
@@ -29,13 +32,15 @@ public sealed class DarkLorApiServer : IAsyncDisposable
     public OperationOutcome? LastOutcome { get; private set; }
     public TimeSpan BootTimeout { get; set; } = TimeSpan.FromMinutes(3);
 
-    public DarkLorApiServer(int port, DeviceBackend? backend = null, CatalogRepository? catalog = null, BackupManager? backupManager = null)
+    public DarkLorApiServer(int port, DeviceBackend? backend = null, CatalogRepository? catalog = null, BackupManager? backupManager = null, KeyboxInspector? keyboxInspector = null)
     {
         _port = port;
         _backend = backend;
         _backupManager = backupManager;
         _catalog = catalog ?? new CatalogRepository();
         _generator = new ProfileCoherenceGenerator(_catalog);
+        _keyboxInspector = keyboxInspector ?? new KeyboxInspector();
+        _ownsKeyboxInspector = keyboxInspector == null;
     }
 
     private static string Serial(HttpRequest req) => req.Query["serial"].ToString();
@@ -89,6 +94,8 @@ public sealed class DarkLorApiServer : IAsyncDisposable
             await using var fs = File.OpenRead(path);
             await client.SetKeyboxAsync(fs, ct);
         }));
+        app.MapGet("/clearkeybox", (HttpRequest req) => WriteOp(req, "CLEARKEYBOX", (client, ct) => client.ClearKeyboxAsync(ct)));
+        app.MapGet("/inspectkeybox", InspectKeyboxEndpoint);
         app.MapGet("/setbattery", (HttpRequest req) => WriteOp(req, "SETBATTERY", async (client, ct) =>
         {
             var q = req.Query;
@@ -154,6 +161,19 @@ public sealed class DarkLorApiServer : IAsyncDisposable
         if (_backend == null) return Fail("AUDIT", "DEVICE_BACKEND_UNAVAILABLE", sw);
         var result = await _backend.RunSelfAuditAsync(serial, req.HttpContext.RequestAborted);
         return FromOutcome("AUDIT", result, sw);
+    }
+
+    private async Task<IResult> InspectKeyboxEndpoint(HttpRequest req)
+    {
+        var path = req.Query["file"].ToString();
+        var offline = string.Equals(req.Query["offline"].ToString(), "true", StringComparison.OrdinalIgnoreCase);
+        var refresh = string.Equals(req.Query["refresh"].ToString(), "true", StringComparison.OrdinalIgnoreCase);
+        var report = await _keyboxInspector.InspectFileAsync(
+            path,
+            checkOnlineCrl: !offline,
+            forceRefreshCrl: refresh,
+            ct: req.HttpContext.RequestAborted);
+        return Results.Json(report);
     }
 
     private async Task<ApiResultDto> ChangeEndpoint(HttpRequest req)
@@ -426,5 +446,6 @@ public sealed class DarkLorApiServer : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         if (_app != null) await _app.DisposeAsync();
+        if (_ownsKeyboxInspector) _keyboxInspector.Dispose();
     }
 }

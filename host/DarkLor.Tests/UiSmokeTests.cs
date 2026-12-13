@@ -34,7 +34,7 @@ public class UiSmokeTests
     }
 
     [Fact]
-    public void MainForm_Constructs_FiveTabs_AndDisposesCleanly()
+    public void MainForm_Constructs_ThreeFocusedTabs_AndDisposesCleanly()
     {
         Exception? error = null;
         var thread = new Thread(() =>
@@ -43,7 +43,7 @@ public class UiSmokeTests
             {
                 using var form = new MainForm();
                 form.CreateControl();
-                Assert.Equal(5, form.TabCount);
+                Assert.Equal(3, form.TabCount);
             }
             catch (Exception ex)
             {

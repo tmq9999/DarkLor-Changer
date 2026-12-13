@@ -264,16 +264,163 @@ public class UiWiringTests
         Assert.Contains(transport.RunLog, c => c.Contains("install"));
     }
 
+    [Fact]
+    public async Task DevicesChangeTab_CatalogFilters_AndHotActions_SendRealDaemonRpcs()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString());
+        await using var daemon = new MockDarkLordServer(Secret);
+        await daemon.StartAsync();
+        var (services, transport) = MakeServices(daemon.Port, dir);
+        transport.DevicesOutput = "List of devices attached\nDEV_PRO_1\tdevice\n";
+
+        using var tab = CreateHeadless(() => new DevicesChangeTab(services));
+        await tab.RefreshDevicesAsync();
+
+        tab.SelectedBrand = "Xiaomi";
+        tab.SelectedOs = "15";
+        tab.SelectedCountryIso = "vn";
+        tab.SelectedSdkMode = "upward_safe";
+        var preview = tab.PreviewRandomProfile();
+        Assert.Equal("Xiaomi", preview.Build.Brand, ignoreCase: true);
+        Assert.Equal("15", preview.Build.Release);
+        Assert.Equal("vn", preview.Telephony.SimCountryIso, ignoreCase: true);
+
+        tab.ProxyInput = "198.51.100.42:1080:user1:pass1";
+        var setProxy = await tab.SetProxyAsync();
+        Assert.Equal(OperationOutcome.Accepted, setProxy!.Outcome);
+        Assert.Equal("SET_PROXY", daemon.LastCommand);
+
+        var clearProxy = await tab.ClearProxyAsync();
+        Assert.Equal(OperationOutcome.Accepted, clearProxy!.Outcome);
+        Assert.Equal("CLEAR_PROXY", daemon.LastCommand);
+
+        var sim = await tab.ChangeSimOnlyAsync();
+        Assert.Equal(OperationOutcome.Accepted, sim!.Outcome);
+        Assert.Equal("HOT_UPDATE_SIM", daemon.LastCommand);
+
+        var loc = await tab.ChangeLocationOnlyAsync();
+        Assert.Equal(OperationOutcome.Accepted, loc!.Outcome);
+        Assert.Equal("HOT_UPDATE_LOCATION", daemon.LastCommand);
+
+        var bat = await tab.ApplyBatteryAsync();
+        Assert.Equal(OperationOutcome.Accepted, bat!.Outcome);
+        Assert.Equal("SET_BATTERY", daemon.LastCommand);
+
+        var wipe = await tab.WipeOnlyAsync();
+        Assert.Equal(OperationOutcome.Accepted, wipe!.Outcome);
+        Assert.Equal("WIPE_CLEAN", daemon.LastCommand);
+    }
+
+    [Fact]
+    public void HostConfig_Load_AcceptsUpperSnakeDarklorAuthSecretKey()
+    {
+        var tmp = Path.Combine(Path.GetTempPath(), $"darklor-cfg-{Guid.NewGuid():N}.json");
+        try
+        {
+            File.WriteAllText(tmp, "{\"DARKLOR_AUTH_SECRET\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"Api\":{\"Port\":8899}}");
+            var cfg = HostConfig.Load(tmp, requireSecretForLiveDevice: true);
+            Assert.Equal("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", cfg.DarklorAuthSecret);
+            Assert.Equal(8899, cfg.Api.Port);
+        }
+        finally
+        {
+            try { File.Delete(tmp); } catch { }
+        }
+    }
+
+    [Fact]
+    public void CatalogFilter_SupportsEditableMultiBrand_PartialModel_AndMultiOs()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString());
+        var (services, _) = MakeServices(0, dir);
+        using var tab = CreateHeadless(() => new DevicesChangeTab(services));
+
+        tab.SelectedBrand = "Samsung, Xiaomi";
+        tab.SelectedOs = "14, 15";
+        var p1 = tab.PreviewRandomProfile();
+        Assert.Contains(p1.Build.Brand, new[] { "Samsung", "Xiaomi" }, StringComparer.OrdinalIgnoreCase);
+        Assert.Contains(p1.Build.Release, new[] { "14", "15" });
+
+        tab.SelectedBrand = "xiao";
+        tab.SelectedModel = "24129PN74G";
+        tab.SelectedOs = "All";
+        var p2 = tab.PreviewRandomProfile();
+        Assert.Equal("Xiaomi", p2.Build.Brand, ignoreCase: true);
+        Assert.Equal("24129PN74G", p2.Build.Model, ignoreCase: true);
+    }
+
+    [Fact]
+    public async Task PackageManagerForm_LoadsInstalledApps_AndPersistsWipeUninstallLists()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString());
+        Directory.CreateDirectory(dir);
+        var prefsPath = Path.Combine(dir, "prefs.json");
+        var (services, transport) = MakeServices(0, dir);
+        transport.ShellResponse = "package:com.zhiliaoapp.musically\npackage:com.facebook.katana\npackage:com.instagram.android\n";
+
+        var prefs = new DarkLor.UI.UiPreferences();
+        using var form = CreateHeadless(() => new DarkLor.UI.Forms.PackageManagerForm(services, "DEV_PKG", prefs, prefsPath));
+        await form.LoadPackagesAsync();
+
+        Assert.Equal(3, form.InstalledPackages.Count);
+        form.AddPackageToWipe("com.zhiliaoapp.musically");
+        form.AddPackageToUninstall("com.facebook.katana");
+
+        Assert.Contains("com.zhiliaoapp.musically", form.WipePackages);
+        Assert.Contains("com.facebook.katana", form.UninstallPackages);
+
+        var reloaded = DarkLor.UI.UiPreferences.Load(prefsPath);
+        Assert.Contains("com.zhiliaoapp.musically", reloaded.WipePackages);
+        Assert.Contains("com.facebook.katana", reloaded.UninstallPackages);
+    }
+
+    [Fact]
+    public async Task DevicesChangeTab_AutoAppliesAdminConfiguredKeybox_OnChange()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString());
+        Directory.CreateDirectory(dir);
+        var kbFile = Path.Combine(dir, "admin-keybox.xml");
+        await File.WriteAllTextAsync(kbFile, "<AndroidAttestation><NumberOfKeyboxes>1</NumberOfKeyboxes></AndroidAttestation>");
+
+        await using var daemon = new MockDarkLordServer(Secret) { CloseOnApplyAndReboot = true };
+        await daemon.StartAsync();
+        var (services, transport) = MakeServices(daemon.Port, dir);
+        transport.DevicesOutput = "List of devices attached\nDEV_AUTO_KB\tdevice\n";
+
+        var prefs = new DarkLor.UI.UiPreferences
+        {
+            KeyboxSource = kbFile,
+            AutoApplyKeyboxOnChange = true,
+            AutoApplyPifOnChange = false,
+            WipePackages = ["com.zhiliaoapp.musically"],
+            UninstallPackages = ["com.example.remove"],
+        };
+        using var tab = CreateHeadless(() => new DevicesChangeTab(services, fleet: null, prefs: prefs));
+        await tab.RefreshDevicesAsync();
+        var res = await tab.ChangeAsync();
+
+        Assert.NotNull(res);
+        Assert.Equal(OperationOutcome.Verified, res!.Outcome);
+        Assert.True(daemon.CountCommands("SET_KEYBOX") >= 1);
+    }
+
     private sealed class FakeAdb : IAdbTransport
     {
         private readonly int _port;
         public string DevicesOutput { get; set; } = "List of devices attached\n";
         public string WaitState { get; set; } = "device";
+        public string? ShellResponse { get; set; }
         public List<string> RunLog { get; } = new();
         public FakeAdb(int port) => _port = port;
         public Task<int> ForwardAsync(string hwSerial, string remoteSpec, CancellationToken ct) => Task.FromResult(_port);
         public Task RemoveForwardAsync(string hwSerial, int localPort, CancellationToken ct) => Task.CompletedTask;
         public Task<string> WaitForDeviceAsync(string hwSerial, TimeSpan timeout, CancellationToken ct) => Task.FromResult(WaitState);
-        public Task<string> RunAsync(string hwSerial, string args, CancellationToken ct) { RunLog.Add(args); return Task.FromResult(args == "devices" ? DevicesOutput : "Success"); }
+        public Task<string> RunAsync(string hwSerial, string args, CancellationToken ct)
+        {
+            RunLog.Add(args);
+            if (args == "devices") return Task.FromResult(DevicesOutput);
+            if (ShellResponse != null && args.StartsWith("shell ", StringComparison.Ordinal)) return Task.FromResult(ShellResponse);
+            return Task.FromResult("Success");
+        }
     }
 }

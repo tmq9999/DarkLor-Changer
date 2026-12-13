@@ -230,7 +230,7 @@ index 7fd64b3..0d44661 100644
  #include "epoll.h"
  #include "init.h"
  #include "persistent_properties.h"
-@@ -1052,6 +1053,160 @@ static void property_initialize_ro_vendor_api_level() {
+@@ -1052,6 +1053,165 @@ static void property_initialize_ro_vendor_api_level() {
      }
  }
  
@@ -311,6 +311,7 @@ index 7fd64b3..0d44661 100644
 +            {"ro.boot.warranty_bit", "0"},
 +            {"ro.warranty_bit", "0"},
 +            {"ro.is_ever_orange", "0"},
++            {"ro.boot.vbmeta.digest", ""},
 +    };
 +    for (const auto& [prop_name, default_val] : kVerifiedBootDefaults) {
 +        if (__system_property_find(prop_name) == nullptr &&
@@ -321,6 +322,10 @@ index 7fd64b3..0d44661 100644
 +}
 +
 +static void DarklorOverlayProfileProperties(std::map<std::string, std::string>* properties) {
++    if (IsRecoveryMode()) {
++        LOG(INFO) << "Skipping /cache/darklor/profile.kv overlay in recovery mode";
++        return;
++    }
 +    DarklorPopulateVerifiedBootDefaults(properties);
 +    std::string raw_profile;
 +    if (!ReadFileToString("/cache/darklor/profile.kv", &raw_profile)) {
@@ -391,7 +396,7 @@ index 7fd64b3..0d44661 100644
  void PropertyLoadBootDefaults() {
      // We read the properties and their values into a map, in order to always allow properties
      // loaded in the later property files to override the properties in loaded in the earlier
-@@ -1125,6 +1280,8 @@ void PropertyLoadBootDefaults() {
+@@ -1125,6 +1281,8 @@ void PropertyLoadBootDefaults() {
          load_properties_from_file(kDebugRamdiskProp, nullptr, &properties);
      }
  
