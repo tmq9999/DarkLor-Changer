@@ -2,12 +2,13 @@ diff --git a/libc/bionic/system_property_api.cpp b/libc/bionic/system_property_a
 index a641f12..e15a8b0 100644
 --- a/libc/bionic/system_property_api.cpp
 +++ b/libc/bionic/system_property_api.cpp
-@@ -33,11 +33,971 @@
+@@ -33,11 +33,1280 @@
  #include <system_properties/system_properties.h>
  
  #include "private/bionic_defs.h"
  
 +#include <fcntl.h>
++#include <stdint.h>
 +#include <stdio.h>
 +#include <stdlib.h>
 +#include <string.h>
@@ -24,6 +25,7 @@ index a641f12..e15a8b0 100644
 +constexpr char DARKLOR_KEYBOX_PATH[] = "/cache/darklor/keybox.xml";
 +constexpr size_t DARKLOR_PROFILE_MAX = 65536;
 +constexpr size_t DARKLOR_PIF_MAX = 16384;
++constexpr size_t DARKLOR_KEYBOX_MAX = 65536;
 +
 +constexpr const char* kDarklorPartitions[] = {
 +    "", "system.", "vendor.", "odm.", "product.", "system_ext.", "bootimage.", "vendor_dlkm.",
@@ -90,6 +92,8 @@ index a641f12..e15a8b0 100644
 +  char incremental[PROP_VALUE_MAX] = {};
 +  char build_date[PROP_VALUE_MAX] = {};
 +  char build_date_utc[PROP_VALUE_MAX] = {};
++  char vbmeta_digest[65] = {};
++  char vbmeta_pub_key_digest[65] = {};
 +  char native_sdk_prop_packages[4096] = {};
 +  DarklorPifState pif;
 +};
@@ -103,6 +107,10 @@ index a641f12..e15a8b0 100644
 +
 +bool darklor_is_hidden_prop(const char* name) {
 +  if (name == nullptr) return false;
++  if (strcmp(name, "ro.boot.vbmeta.digest") == 0 &&
++      g_darklor_prop_state.vbmeta_digest[0] == '\0') {
++    return true;
++  }
 +  return darklor_starts_with(name, "ro.lineage.") ||
 +         darklor_starts_with(name, "persist.lineage.") ||
 +         darklor_starts_with(name, "ro.lineagelegal.") ||
@@ -400,6 +408,257 @@ index a641f12..e15a8b0 100644
 +  }
 +}
 +
++bool darklor_copy_hex64_nonzero(const char* src, size_t len, char out[65]) {
++  if (src == nullptr || len != 64 || out == nullptr) return false;
++  bool any_nonzero = false;
++  for (size_t i = 0; i < 64; ++i) {
++    char c = src[i];
++    if (c >= 'A' && c <= 'F') c = static_cast<char>(c - 'A' + 'a');
++    const bool is_hex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
++    if (!is_hex) return false;
++    if (c != '0') any_nonzero = true;
++    out[i] = c;
++  }
++  if (!any_nonzero) {
++    out[0] = '\0';
++    return false;
++  }
++  out[64] = '\0';
++  return true;
++}
++
++bool darklor_cbor_read_head(const uint8_t* data, size_t len, size_t* pos,
++                            uint8_t* major, uint64_t* arg) {
++  if (*pos >= len) return false;
++  const uint8_t b = data[(*pos)++];
++  *major = static_cast<uint8_t>(b >> 5);
++  const uint8_t info = static_cast<uint8_t>(b & 0x1f);
++  if (info < 24) {
++    *arg = info;
++    return true;
++  }
++  size_t n = 0;
++  if (info == 24) n = 1;
++  else if (info == 25) n = 2;
++  else if (info == 26) n = 4;
++  else if (info == 27) n = 8;
++  else return false;
++  if (n > len - *pos) return false;
++  uint64_t v = 0;
++  for (size_t i = 0; i < n; ++i) v = (v << 8) | data[(*pos)++];
++  *arg = v;
++  return true;
++}
++
++bool darklor_cbor_skip(const uint8_t* data, size_t len, size_t* pos, int depth) {
++  if (depth > 8) return false;
++  uint8_t major = 0;
++  uint64_t arg = 0;
++  if (!darklor_cbor_read_head(data, len, pos, &major, &arg)) return false;
++  if (major == 0 || major == 1 || major == 7) return true;
++  if (major == 2 || major == 3) {
++    if (arg > len - *pos) return false;
++    *pos += static_cast<size_t>(arg);
++    return true;
++  }
++  if (major == 4) {
++    if (arg > 256) return false;
++    for (uint64_t i = 0; i < arg; ++i) {
++      if (!darklor_cbor_skip(data, len, pos, depth + 1)) return false;
++    }
++    return true;
++  }
++  if (major == 5) {
++    if (arg > 256) return false;
++    for (uint64_t i = 0; i < arg; ++i) {
++      if (!darklor_cbor_skip(data, len, pos, depth + 1) ||
++          !darklor_cbor_skip(data, len, pos, depth + 1)) {
++        return false;
++      }
++    }
++    return true;
++  }
++  if (major == 6) return darklor_cbor_skip(data, len, pos, depth + 1);
++  return false;
++}
++
++bool darklor_parse_rkp_vbh_from_cbor(const uint8_t* data, size_t len, char out[65]) {
++  size_t pos = 0;
++  uint8_t top_major = 0;
++  uint64_t top_count = 0;
++  if (!darklor_cbor_read_head(data, len, &pos, &top_major, &top_count) ||
++      top_major != 5 || top_count > 64) {
++    return false;
++  }
++  for (uint64_t i = 0; i < top_count; ++i) {
++    if (pos >= len) return false;
++    if ((data[pos] >> 5) != 0) {
++      if (!darklor_cbor_skip(data, len, &pos, 0) || !darklor_cbor_skip(data, len, &pos, 0)) {
++        return false;
++      }
++      continue;
++    }
++    uint8_t km = 0;
++    uint64_t k = 0;
++    if (!darklor_cbor_read_head(data, len, &pos, &km, &k)) return false;
++    if (k == 5 && pos < len && (data[pos] >> 5) == 5) {
++      uint8_t sm = 0;
++      uint64_t sc = 0;
++      if (!darklor_cbor_read_head(data, len, &pos, &sm, &sc) || sm != 5 || sc > 64) return false;
++      for (uint64_t j = 0; j < sc; ++j) {
++        if (pos >= len) return false;
++        if ((data[pos] >> 5) != 0) {
++          if (!darklor_cbor_skip(data, len, &pos, 0) || !darklor_cbor_skip(data, len, &pos, 0)) {
++            return false;
++          }
++          continue;
++        }
++        uint8_t skm = 0;
++        uint64_t sk = 0;
++        if (!darklor_cbor_read_head(data, len, &pos, &skm, &sk)) return false;
++        if (sk == 2 && pos < len && (data[pos] >> 5) == 3) {
++          uint8_t vm = 0;
++          uint64_t vl = 0;
++          if (!darklor_cbor_read_head(data, len, &pos, &vm, &vl) || vl > len - pos) return false;
++          if (darklor_copy_hex64_nonzero(reinterpret_cast<const char*>(data + pos),
++                                         static_cast<size_t>(vl), out)) {
++            return true;
++          }
++          pos += static_cast<size_t>(vl);
++        } else {
++          if (!darklor_cbor_skip(data, len, &pos, 0)) return false;
++        }
++      }
++    } else {
++      if (!darklor_cbor_skip(data, len, &pos, 0)) return false;
++    }
++  }
++  return false;
++}
++
++bool darklor_read_der_len(const uint8_t* data, size_t len, size_t* pos, size_t* out_len) {
++  if (*pos >= len) return false;
++  const uint8_t b = data[(*pos)++];
++  if ((b & 0x80) == 0) {
++    *out_len = b;
++    return *out_len <= len - *pos;
++  }
++  const size_t n = b & 0x7f;
++  if (n == 0 || n > 2 || n > len - *pos) return false;
++  size_t v = 0;
++  for (size_t i = 0; i < n; ++i) v = (v << 8) | data[(*pos)++];
++  if (v > len - *pos) return false;
++  *out_len = v;
++  return true;
++}
++
++bool darklor_extract_rkp_vbh_from_der(const uint8_t* der, size_t der_len, char out[65]) {
++  static constexpr uint8_t kRkpOidDer[12] = {
++      0x06, 0x0a, 0x2b, 0x06, 0x01, 0x04, 0x01, 0xd6, 0x79, 0x02, 0x01, 0x1e,
++  };
++  if (der == nullptr || der_len < sizeof(kRkpOidDer) + 4) return false;
++  for (size_t i = 0; i + sizeof(kRkpOidDer) < der_len; ++i) {
++    if (memcmp(der + i, kRkpOidDer, sizeof(kRkpOidDer)) != 0) continue;
++    size_t p = i + sizeof(kRkpOidDer);
++    // Optional critical BOOLEAN (0x01 0x01 <val>).
++    if (p + 3 <= der_len && der[p] == 0x01 && der[p + 1] == 0x01) {
++      p += 3;
++    }
++    if (p >= der_len || der[p] != 0x04) continue;
++    ++p;
++    size_t ext_len = 0;
++    if (!darklor_read_der_len(der, der_len, &p, &ext_len) || ext_len == 0) continue;
++    const uint8_t* payload = der + p;
++    size_t payload_len = ext_len;
++    // Unwrap optional inner DER OCTET STRING if payload does not begin with a CBOR map.
++    if ((payload[0] >> 5) != 5 && payload[0] == 0x04) {
++      size_t ip = 1;
++      size_t inner_len = 0;
++      if (darklor_read_der_len(payload, payload_len, &ip, &inner_len) &&
++          ip + inner_len == payload_len && inner_len > 0) {
++        payload += ip;
++        payload_len = inner_len;
++      }
++    }
++    if (darklor_parse_rkp_vbh_from_cbor(payload, payload_len, out)) return true;
++  }
++  return false;
++}
++
++int darklor_b64_val(unsigned char c) {
++  if (c >= 'A' && c <= 'Z') return c - 'A';
++  if (c >= 'a' && c <= 'z') return c - 'a' + 26;
++  if (c >= '0' && c <= '9') return c - '0' + 52;
++  if (c == '+') return 62;
++  if (c == '/') return 63;
++  return -1;
++}
++
++void darklor_preload_keybox_rkp_vbh() {
++  int fd = open(DARKLOR_KEYBOX_PATH, O_RDONLY | O_CLOEXEC);
++  if (fd < 0) return;
++  g_darklor_prop_state.has_keybox = true;
++  char* xml = static_cast<char*>(malloc(DARKLOR_KEYBOX_MAX + 1));
++  if (xml == nullptr) {
++    close(fd);
++    return;
++  }
++  size_t total = 0;
++  while (total < DARKLOR_KEYBOX_MAX) {
++    const ssize_t bytes = read(fd, xml + total, DARKLOR_KEYBOX_MAX - total);
++    if (bytes <= 0) break;
++    total += static_cast<size_t>(bytes);
++  }
++  close(fd);
++  if (total == 0) {
++    free(xml);
++    return;
++  }
++  xml[total] = '\0';
++
++  static constexpr char kBegin[] = "-----BEGIN CERTIFICATE-----";
++  static constexpr char kEnd[] = "-----END CERTIFICATE-----";
++  const char* cursor = xml;
++  while ((cursor = strstr(cursor, kBegin)) != nullptr) {
++    const char* b64_start = cursor + sizeof(kBegin) - 1;
++    const char* b64_end = strstr(b64_start, kEnd);
++    if (b64_end == nullptr) break;
++    uint8_t* der = static_cast<uint8_t*>(malloc(8192));
++    if (der == nullptr) break;
++    size_t der_len = 0;
++    int vals[4];
++    int vcount = 0;
++    for (const char* p = b64_start; p < b64_end && der_len + 3 <= 8192; ++p) {
++      const unsigned char ch = static_cast<unsigned char>(*p);
++      if (ch == '=') {
++        if (vcount == 2) {
++          der[der_len++] = static_cast<uint8_t>((vals[0] << 2) | (vals[1] >> 4));
++        } else if (vcount == 3) {
++          der[der_len++] = static_cast<uint8_t>((vals[0] << 2) | (vals[1] >> 4));
++          der[der_len++] = static_cast<uint8_t>((vals[1] << 4) | (vals[2] >> 2));
++        }
++        vcount = 0;
++        break;
++      }
++      const int v = darklor_b64_val(ch);
++      if (v < 0) continue;
++      vals[vcount++] = v;
++      if (vcount == 4) {
++        der[der_len++] = static_cast<uint8_t>((vals[0] << 2) | (vals[1] >> 4));
++        der[der_len++] = static_cast<uint8_t>((vals[1] << 4) | (vals[2] >> 2));
++        der[der_len++] = static_cast<uint8_t>((vals[2] << 6) | vals[3]);
++        vcount = 0;
++      }
++    }
++    const bool found = darklor_extract_rkp_vbh_from_der(der, der_len,
++                                                        g_darklor_prop_state.vbmeta_digest);
++    free(der);
++    if (found) break;
++    cursor = b64_end + sizeof(kEnd) - 1;
++  }
++  free(xml);
++}
++
 +void darklor_preload_profile_kv() {
 +  int fd = open(DARKLOR_PROFILE_PATH, O_RDONLY | O_CLOEXEC);
 +  if (fd < 0) return;
@@ -485,6 +744,19 @@ index a641f12..e15a8b0 100644
 +  darklor_kv_value(kv, "BUILD_DATE_UTC",
 +                   g_darklor_prop_state.build_date_utc,
 +                   sizeof(g_darklor_prop_state.build_date_utc));
++  if (g_darklor_prop_state.vbmeta_digest[0] == '\0') {
++    char raw_vbh[80] = {};
++    if (darklor_kv_value(kv, "META_VERIFIED_BOOT_HASH", raw_vbh, sizeof(raw_vbh))) {
++      darklor_copy_hex64_nonzero(raw_vbh, strlen(raw_vbh), g_darklor_prop_state.vbmeta_digest);
++    }
++  }
++  {
++    char raw_vbk[80] = {};
++    if (darklor_kv_value(kv, "META_VERIFIED_BOOT_KEY", raw_vbk, sizeof(raw_vbk))) {
++      darklor_copy_hex64_nonzero(raw_vbk, strlen(raw_vbk),
++                                 g_darklor_prop_state.vbmeta_pub_key_digest);
++    }
++  }
 +
 +  g_darklor_prop_state.loaded =
 +      g_darklor_prop_state.sdk > 0 ||
@@ -567,7 +839,7 @@ index a641f12..e15a8b0 100644
 +  // and uid 2000 shell tools never trigger cache_file search AVCs.
 +  g_darklor_prop_state.preload_pid = getpid();
 +  if (getuid() != 0) return;
-+  g_darklor_prop_state.has_keybox = (access(DARKLOR_KEYBOX_PATH, R_OK) == 0);
++  darklor_preload_keybox_rkp_vbh();
 +  darklor_preload_profile_kv();
 +  darklor_preload_pif_json();
 +}
@@ -729,6 +1001,14 @@ index a641f12..e15a8b0 100644
 +  if (strcmp(name, "ro.warranty_bit") == 0) return "0";
 +  if (strcmp(name, "ro.is_ever_orange") == 0) return "0";
 +  if (strcmp(name, "sys.oem_unlock_allowed") == 0) return "0";
++  if (strcmp(name, "ro.boot.vbmeta.digest") == 0 &&
++      g_darklor_prop_state.vbmeta_digest[0] != '\0') {
++    return g_darklor_prop_state.vbmeta_digest;
++  }
++  if (strcmp(name, "ro.boot.vbmeta.public_key_digest") == 0 &&
++      g_darklor_prop_state.vbmeta_pub_key_digest[0] != '\0') {
++    return g_darklor_prop_state.vbmeta_pub_key_digest;
++  }
 +  return nullptr;
 +}
 +
@@ -770,13 +1050,22 @@ index a641f12..e15a8b0 100644
 +      const size_t part_len = strlen(part);
 +      if (strncmp(rest, part, part_len) != 0) continue;
 +      const char* suffix = rest + part_len;
-+      if (strcmp(suffix, "brand") == 0) return darklor_pif_field(pif.brand, kStockPifBrand);
-+      if (strcmp(suffix, "manufacturer") == 0) {
++      if (strcmp(suffix, "brand") == 0 || strcmp(suffix, "brand_for_attestation") == 0) {
++        return darklor_pif_field(pif.brand, kStockPifBrand);
++      }
++      if (strcmp(suffix, "manufacturer") == 0 ||
++          strcmp(suffix, "manufacturer_for_attestation") == 0) {
 +        return darklor_pif_field(pif.manufacturer, kStockPifManufacturer);
 +      }
-+      if (strcmp(suffix, "model") == 0) return darklor_pif_field(pif.model, kStockPifModel);
-+      if (strcmp(suffix, "device") == 0) return darklor_pif_field(pif.device, kStockPifDevice);
-+      if (strcmp(suffix, "name") == 0) return darklor_pif_field(pif.product, kStockPifProduct);
++      if (strcmp(suffix, "model") == 0 || strcmp(suffix, "model_for_attestation") == 0) {
++        return darklor_pif_field(pif.model, kStockPifModel);
++      }
++      if (strcmp(suffix, "device") == 0 || strcmp(suffix, "device_for_attestation") == 0) {
++        return darklor_pif_field(pif.device, kStockPifDevice);
++      }
++      if (strcmp(suffix, "name") == 0 || strcmp(suffix, "name_for_attestation") == 0) {
++        return darklor_pif_field(pif.product, kStockPifProduct);
++      }
 +    }
 +  }
 +  if (strncmp(name, "ro.", 3) == 0) {
@@ -827,6 +1116,26 @@ index a641f12..e15a8b0 100644
 +  }
 +  if (darklor_is_release_prop(name) && g_darklor_prop_state.release[0] != '\0') {
 +    return g_darklor_prop_state.release;
++  }
++  if (strcmp(name, "ro.product.brand_for_attestation") == 0 &&
++      g_darklor_prop_state.brand[0] != '\0') {
++    return g_darklor_prop_state.brand;
++  }
++  if (strcmp(name, "ro.product.manufacturer_for_attestation") == 0 &&
++      g_darklor_prop_state.manufacturer[0] != '\0') {
++    return g_darklor_prop_state.manufacturer;
++  }
++  if (strcmp(name, "ro.product.model_for_attestation") == 0 &&
++      g_darklor_prop_state.model[0] != '\0') {
++    return g_darklor_prop_state.model;
++  }
++  if (strcmp(name, "ro.product.device_for_attestation") == 0 &&
++      g_darklor_prop_state.device[0] != '\0') {
++    return g_darklor_prop_state.device;
++  }
++  if (strcmp(name, "ro.product.name_for_attestation") == 0 &&
++      g_darklor_prop_state.product[0] != '\0') {
++    return g_darklor_prop_state.product;
 +  }
 +  // Spoof vendor_dlkm partition properties (not overlaid globally in init) so lineage_star2lte
 +  // and darklor.* incremental strings never leak to app UIDs.
@@ -974,7 +1283,7 @@ index a641f12..e15a8b0 100644
  // This is public because it was exposed in the NDK. As of 2017-01, ~60 apps reference this symbol.
  // It is set to nullptr and never modified.
  __BIONIC_WEAK_VARIABLE_FOR_NATIVE_BRIDGE
-@@ -65,27 +1025,44 @@
+@@ -65,27 +1334,44 @@
  }
  
  __BIONIC_WEAK_FOR_NATIVE_BRIDGE
@@ -1022,7 +1331,7 @@ index a641f12..e15a8b0 100644
  
  __BIONIC_WEAK_FOR_NATIVE_BRIDGE
  int __system_property_update(prop_info* pi, const char* value, unsigned int len) {
-@@ -126,6 +1103,8 @@
+@@ -126,6 +1412,8 @@
  }
  
  __BIONIC_WEAK_FOR_NATIVE_BRIDGE

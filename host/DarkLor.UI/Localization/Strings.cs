@@ -21,6 +21,8 @@ public static class Strings
         ["Btn_StartApi"] = ("Bật API", "Start API"),
         ["Btn_StopApi"] = ("Tắt API", "Stop API"),
         ["Btn_LoadPif"] = ("Nạp Keybox/PIF", "Load Keybox/PIF"),
+        ["Btn_InspectKeybox"] = ("Kiểm tra Keybox", "Inspect Keybox"),
+        ["Btn_ClearKeybox"] = ("Xóa Keybox", "Clear Keybox"),
         ["Lbl_SdkMode"] = ("Chế độ SDK", "SDK mode"),
         ["Lbl_ProxyStatus"] = ("Proxy", "Proxy"),
         ["Lbl_WipeMode"] = ("Chế độ xóa", "Wipe mode"),

@@ -212,6 +212,12 @@ public sealed class DarkLorRpcClient : IAsyncDisposable
         EnsureOk(r, "SET_KEYBOX");
     }
 
+    public async Task ClearKeyboxAsync(CancellationToken ct)
+    {
+        var r = await SendAuthed("CLEAR_KEYBOX", new(), ct);
+        EnsureOk(r, "CLEAR_KEYBOX");
+    }
+
     public async Task SetPifAsync(string pifJson, CancellationToken ct)
     {
         var r = await SendAuthed("SET_PIF", new() { ["pif_json"] = pifJson }, ct);

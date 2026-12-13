@@ -380,3 +380,30 @@ def test_bionic_patch_hides_custom_rom_props_spoofs_vendor_dlkm_and_vending_sdk3
     fn_body = added[fn_start:]
     assert fn_body.index("darklor_is_vending_process") < fn_body.index("!g_darklor_prop_state.loaded")
 
+
+def test_bionic_and_init_sync_vbmeta_digest_from_rkp_keybox_and_attestation_id_props():
+    sc = "\n".join(_added_lines(_patch("system_core", "0001-init-early-profile-props-and-fstab-fallback.patch")))
+    assert '{"ro.boot.vbmeta.digest", ""}' in sc
+
+    bi = "\n".join(_added_lines(_patch("bionic", "0001-bionic-per-uid-sdk-hook.patch")))
+    for needle in (
+        "darklor_preload_keybox_rkp_vbh",
+        "darklor_extract_rkp_vbh_from_der",
+        "darklor_parse_rkp_vbh_from_cbor",
+        "darklor_copy_hex64_nonzero",
+        '"ro.boot.vbmeta.digest"',
+        '"ro.boot.vbmeta.public_key_digest"',
+        "META_VERIFIED_BOOT_HASH",
+        "META_VERIFIED_BOOT_KEY",
+        '"ro.product.brand_for_attestation"',
+        '"ro.product.device_for_attestation"',
+        '"ro.product.name_for_attestation"',
+        '"ro.product.manufacturer_for_attestation"',
+        '"ro.product.model_for_attestation"',
+    ):
+        assert needle in bi, f"bionic/0001 missing {needle}"
+    # RKP keybox VBH preload must run BEFORE profile.kv so RKP cert[0] 5.2 takes priority.
+    ctor_start = bi.index("void darklor_preload_prop_state()")
+    ctor_body = bi[ctor_start : ctor_start + 450]
+    assert ctor_body.index("darklor_preload_keybox_rkp_vbh()") < ctor_body.index("darklor_preload_profile_kv()")
+
