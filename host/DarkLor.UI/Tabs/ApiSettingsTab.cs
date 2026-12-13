@@ -1,147 +1,304 @@
+using System.Drawing;
+using System.Windows.Forms;
 using DarkLor.Api;
 using DarkLor.Core;
 using DarkLor.UI.Localization;
 
 namespace DarkLor.UI.Tabs;
 
-/// <summary>
-/// Local Kestrel HTTP API control + MiChanger-compatible & DarkLor extension endpoint directory
-/// + Host environment diagnostics.
-/// </summary>
-public class ApiSettingsTab : UserControl
+public sealed class ApiSettingsTab : UserControl
 {
     private readonly HostServices? _services;
-    private readonly Label _status;
-    private readonly NumericUpDown _portNum;
-    private readonly TextBox _baseUrlBox;
-    private readonly DataGridView _endpointsGrid;
+    private readonly UiPreferences _prefs;
     private DarkLorApiServer? _server;
+
+    private readonly TextBox _txtKeyboxSource = new();
+    private readonly CheckBox _chkAutoKeybox = new();
+    private readonly CheckBox _chkAutoPif = new();
+    private readonly Label _lblKeyboxStatus = new();
+    private readonly TextBox _txtApkFolder = new();
+
+    private readonly NumericUpDown _numPort = new();
+    private readonly Button _btnStart = new();
+    private readonly Button _btnStop = new();
+    private readonly Button _btnCopyBase = new();
+    private readonly Label _lblApiStatus = new();
+    private readonly DataGridView _endpointsGrid = new();
+    private readonly TextBox _txtLog = new();
 
     public event Action<bool, int>? ApiStateChanged;
 
-    public ApiSettingsTab() : this(null, null) { }
-
-    public ApiSettingsTab(HostServices? services, string? configPath = null)
+    public ApiSettingsTab(HostServices? services, UiPreferences? prefs = null)
     {
         _services = services;
-        DarkLorTheme.StyleControl(this);
+        _prefs = prefs ?? UiPreferences.Load();
 
-        // Top: API Server control bar
-        var apiGrp = DarkLorTheme.CreateGroup("Local HTTP API Server (tương thích MiChanger Pro + DarkLor Extensions)");
-        apiGrp.Dock = DockStyle.Top;
-        apiGrp.Height = 112;
+        Dock = DockStyle.Fill;
+        BackColor = DarkLorTheme.BgApp;
+        ForeColor = DarkLorTheme.TextPrimary;
+        Font = DarkLorTheme.UiFont;
 
-        var row1 = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 40, WrapContents = false, BackColor = Color.Transparent };
-        _portNum = DarkLorTheme.CreateNumeric(1024, 65535, services?.Config.Api.Port is > 1024 and <= 65535 ? services.Config.Api.Port : 8899, 86);
-        var startBtn = DarkLorTheme.CreateButton(Strings.Get("Btn_StartApi"), DarkLorTheme.Success, width: 120, height: 30);
-        startBtn.Click += async (_, _) => await StartApiAsync();
-        var stopBtn = DarkLorTheme.CreateButton(Strings.Get("Btn_StopApi"), DarkLorTheme.Danger, width: 120, height: 30);
-        stopBtn.Click += async (_, _) => await StopApiAsync();
-        _status = DarkLorTheme.CreateLabel(Strings.Get("Lbl_ApiStatus"), bold: true);
-        _status.ForeColor = Color.FromArgb(251, 191, 36);
-        _status.Margin = new Padding(12, 8, 6, 0);
-        row1.Controls.AddRange(new Control[] { DarkLorTheme.CreateLabel("Port:"), _portNum, startBtn, stopBtn, _status });
-
-        var row2 = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 38, WrapContents = false, BackColor = Color.Transparent };
-        _baseUrlBox = DarkLorTheme.CreateTextBox($"http://127.0.0.1:{(int)_portNum.Value}", 300, readOnly: true, mono: true);
-        _baseUrlBox.Text = $"http://127.0.0.1:{(int)_portNum.Value}";
-        var copyUrlBtn = DarkLorTheme.CreateButton("Copy Base URL", height: 28);
-        copyUrlBtn.Click += (_, _) => { try { Clipboard.SetText(_baseUrlBox.Text); } catch { } };
-        var copySelectedBtn = DarkLorTheme.CreateButton("Copy Endpoint đang chọn", height: 28);
-        copySelectedBtn.Click += (_, _) => CopySelectedEndpoint();
-        row2.Controls.AddRange(new Control[] { DarkLorTheme.CreateLabel("Base URL:"), _baseUrlBox, copyUrlBtn, copySelectedBtn });
-
-        apiGrp.Controls.Add(row2);
-        apiGrp.Controls.Add(row1);
-
-        // Middle: Interactive Endpoint Reference Table
-        var docGrp = DarkLorTheme.CreateGroup("Danh mục API Endpoints (nhấp đúp dòng để copy URL mẫu)");
-        docGrp.Dock = DockStyle.Fill;
-        _endpointsGrid = new DataGridView { Dock = DockStyle.Fill, AutoGenerateColumns = false, ReadOnly = true };
-        DarkLorTheme.StyleGrid(_endpointsGrid);
-        _endpointsGrid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Endpoint", Name = "Path", FillWeight = 34 });
-        _endpointsGrid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Mô tả", Name = "Desc", FillWeight = 32 });
-        _endpointsGrid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "URL mẫu", Name = "Example", FillWeight = 34 });
-        _endpointsGrid.CellDoubleClick += (_, _) => CopySelectedEndpoint();
-        PopulateEndpoints();
-        docGrp.Controls.Add(_endpointsGrid);
-
-        // Bottom: Environment Diagnostics
-        var envGrp = DarkLorTheme.CreateGroup("Cấu hình & Môi trường Host");
-        envGrp.Dock = DockStyle.Bottom;
-        envGrp.Height = 118;
-        var envBox = new TextBox
+        var layout = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
-            Multiline = true,
-            ReadOnly = true,
-            BackColor = DarkLorTheme.BgInput,
-            ForeColor = DarkLorTheme.TextMuted,
-            BorderStyle = BorderStyle.None,
-            Font = DarkLorTheme.FontMono,
-            Text = string.Join(Environment.NewLine, new[]
-            {
-                $"Config File : {configPath ?? "(auto-discovered / env)"}",
-                $"Auth Secret : {(services != null ? "CONFIGURED (HMAC-SHA256)" : "MISSING — copy host/appsettings.local.json or set DARKLOR_AUTH_SECRET")}",
-                $"ADB Binary  : {DarkLorTheme.ResolveAssetPath("adb.exe") ?? "PATH (adb.exe)"}",
-                $"Scrcpy      : {DarkLorTheme.ResolveAssetPath("scrcpy.exe") ?? "(not found in Assets/)"}",
-                $"Backup Root : {services?.BackupManager.RootDir ?? "(unavailable)"}",
-            }),
+            ColumnCount = 1,
+            RowCount = 3,
+            Padding = new Padding(10, 8, 10, 8),
+            BackColor = DarkLorTheme.BgApp,
         };
-        envGrp.Controls.Add(envBox);
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 146f));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 70f));
+        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
 
-        Controls.Add(docGrp);
-        Controls.Add(envGrp);
-        Controls.Add(apiGrp);
+        // SECTION 1: Admin Auto Keybox / PIF + Auto-Install APK Folder
+        var autoBox = new GroupBox
+        {
+            Dock = DockStyle.Fill,
+            Text = "Tự động khi Change (Admin Keybox / PIF Server & Folder APK cài sẵn)",
+            Padding = new Padding(10, 4, 10, 6),
+        };
+        DarkLorTheme.StyleGroupBox(autoBox);
+
+        var autoTbl = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 4, RowCount = 3, BackColor = DarkLorTheme.BgSurface };
+        autoTbl.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 175f));
+        autoTbl.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+        autoTbl.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 96f));
+        autoTbl.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 118f));
+        autoTbl.RowStyles.Add(new RowStyle(SizeType.Absolute, 34f));
+        autoTbl.RowStyles.Add(new RowStyle(SizeType.Absolute, 34f));
+        autoTbl.RowStyles.Add(new RowStyle(SizeType.Absolute, 36f));
+
+        var lblKb = DarkLorTheme.MakeMutedLabel("Keybox URL / file .xml:");
+        lblKb.Dock = DockStyle.Fill; lblKb.TextAlign = ContentAlignment.MiddleRight; lblKb.Padding = new Padding(0, 0, 8, 0);
+        _txtKeyboxSource.Dock = DockStyle.Fill;
+        _txtKeyboxSource.Margin = new Padding(2, 4, 6, 4);
+        _txtKeyboxSource.PlaceholderText = "https://server-cua-ban/keybox.xml hoặc đường dẫn file .xml local...";
+        _txtKeyboxSource.Text = _prefs.KeyboxSource;
+        DarkLorTheme.StyleTextBox(_txtKeyboxSource);
+        _txtKeyboxSource.TextChanged += (_, _) => { _prefs.KeyboxSource = _txtKeyboxSource.Text.Trim(); _prefs.Save(); };
+
+        var btnBrowseKb = new Button { Text = "Chọn file", Dock = DockStyle.Fill, Margin = new Padding(2, 3, 4, 3) };
+        DarkLorTheme.StyleButton(btnBrowseKb, DarkLorTheme.BgElevated, 90, 26);
+        btnBrowseKb.Click += (_, _) =>
+        {
+            using var dlg = new OpenFileDialog { Filter = "Keybox XML (*.xml)|*.xml|All files (*.*)|*.*" };
+            if (dlg.ShowDialog(FindForm()) == DialogResult.OK)
+                _txtKeyboxSource.Text = dlg.FileName;
+        };
+
+        var btnTestKb = new Button { Text = "Kiểm tra CRL", Dock = DockStyle.Fill, Margin = new Padding(2, 3, 0, 3) };
+        DarkLorTheme.StyleButton(btnTestKb, DarkLorTheme.AccentTeal, 112, 26);
+        btnTestKb.Click += async (_, _) => await TestKeyboxSourceAsync();
+
+        autoTbl.Controls.Add(lblKb, 0, 0);
+        autoTbl.Controls.Add(_txtKeyboxSource, 1, 0);
+        autoTbl.Controls.Add(btnBrowseKb, 2, 0);
+        autoTbl.Controls.Add(btnTestKb, 3, 0);
+
+        var lblApk = DarkLorTheme.MakeMutedLabel("Folder APK cài sau Change:");
+        lblApk.Dock = DockStyle.Fill; lblApk.TextAlign = ContentAlignment.MiddleRight; lblApk.Padding = new Padding(0, 0, 8, 0);
+        _txtApkFolder.Dock = DockStyle.Fill;
+        _txtApkFolder.Margin = new Padding(2, 4, 6, 4);
+        _txtApkFolder.PlaceholderText = "Tùy chọn: thư mục chứa .apk/.xapk tự động cài vào máy sau khi Change xong";
+        _txtApkFolder.Text = _prefs.AutoInstallApkFolder;
+        DarkLorTheme.StyleTextBox(_txtApkFolder);
+        _txtApkFolder.TextChanged += (_, _) => { _prefs.AutoInstallApkFolder = _txtApkFolder.Text.Trim(); _prefs.Save(); };
+
+        var btnBrowseApk = new Button { Text = "Thư mục", Dock = DockStyle.Fill, Margin = new Padding(2, 3, 4, 3) };
+        DarkLorTheme.StyleButton(btnBrowseApk, DarkLorTheme.BgElevated, 90, 26);
+        btnBrowseApk.Click += (_, _) =>
+        {
+            using var dlg = new FolderBrowserDialog();
+            if (dlg.ShowDialog(FindForm()) == DialogResult.OK)
+                _txtApkFolder.Text = dlg.SelectedPath;
+        };
+
+        var btnClearApk = new Button { Text = "Xóa đường dẫn", Dock = DockStyle.Fill, Margin = new Padding(2, 3, 0, 3) };
+        DarkLorTheme.StyleButton(btnClearApk, DarkLorTheme.BgElevated, 112, 26);
+        btnClearApk.Click += (_, _) => _txtApkFolder.Text = string.Empty;
+
+        autoTbl.Controls.Add(lblApk, 0, 1);
+        autoTbl.Controls.Add(_txtApkFolder, 1, 1);
+        autoTbl.Controls.Add(btnBrowseApk, 2, 1);
+        autoTbl.Controls.Add(btnClearApk, 3, 1);
+
+        var optRow = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, BackColor = DarkLorTheme.BgSurface, Padding = new Padding(12, 6, 0, 0) };
+        _chkAutoKeybox.Text = "Tự động áp Keybox từ nguồn trên khi Change";
+        _chkAutoKeybox.Checked = _prefs.AutoApplyKeyboxOnChange;
+        DarkLorTheme.StyleCheckBox(_chkAutoKeybox);
+        _chkAutoKeybox.Margin = new Padding(0, 0, 18, 0);
+        _chkAutoKeybox.CheckedChanged += (_, _) => { _prefs.AutoApplyKeyboxOnChange = _chkAutoKeybox.Checked; _prefs.Save(); };
+
+        _chkAutoPif.Text = "Tự động áp PIF khi Change";
+        _chkAutoPif.Checked = _prefs.AutoApplyPifOnChange;
+        DarkLorTheme.StyleCheckBox(_chkAutoPif);
+        _chkAutoPif.Margin = new Padding(0, 0, 18, 0);
+        _chkAutoPif.CheckedChanged += (_, _) => { _prefs.AutoApplyPifOnChange = _chkAutoPif.Checked; _prefs.Save(); };
+
+        _lblKeyboxStatus.AutoSize = true;
+        _lblKeyboxStatus.ForeColor = DarkLorTheme.TextMuted;
+        _lblKeyboxStatus.Margin = new Padding(8, 2, 0, 0);
+        _lblKeyboxStatus.Text = string.IsNullOrWhiteSpace(_prefs.KeyboxSource) ? "Keybox: chưa đặt nguồn" : "Keybox: đã cấu hình";
+
+        optRow.Controls.AddRange(new Control[] { _chkAutoKeybox, _chkAutoPif, _lblKeyboxStatus });
+        autoTbl.Controls.Add(optRow, 0, 2);
+        autoTbl.SetColumnSpan(optRow, 4);
+        autoBox.Controls.Add(autoTbl);
+        layout.Controls.Add(autoBox, 0, 0);
+
+        // SECTION 2: Local HTTP API Control Bar
+        var apiBox = new GroupBox
+        {
+            Dock = DockStyle.Fill,
+            Text = "Local HTTP Automation API (Tương thích MiChanger + DarkLor)",
+            Padding = new Padding(10, 4, 10, 4),
+            Margin = new Padding(0, 6, 0, 6),
+        };
+        DarkLorTheme.StyleGroupBox(apiBox);
+
+        var bar = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            FlowDirection = FlowDirection.LeftToRight,
+            WrapContents = false,
+            BackColor = DarkLorTheme.BgSurface,
+            Padding = new Padding(2, 4, 2, 2),
+        };
+        var lblPort = DarkLorTheme.MakeMutedLabel("Port:");
+        lblPort.Margin = new Padding(0, 6, 6, 0);
+        _numPort.Minimum = 1024; _numPort.Maximum = 65535;
+        _numPort.Value = services?.Config.Api.Port is >= 1024 and <= 65535 ? services.Config.Api.Port : 8889;
+        _numPort.Width = 76;
+        _numPort.BackColor = DarkLorTheme.BgInput; _numPort.ForeColor = DarkLorTheme.TextPrimary;
+        _numPort.Margin = new Padding(0, 3, 10, 0);
+
+        _btnStart.Text = Strings.Get("Btn_StartApi");
+        DarkLorTheme.StyleButton(_btnStart, DarkLorTheme.AccentGreen, 118, 28);
+        _btnStart.Click += async (_, _) => await StartApiAsync();
+
+        _btnStop.Text = Strings.Get("Btn_StopApi");
+        DarkLorTheme.StyleButton(_btnStop, DarkLorTheme.AccentRed, 112, 28);
+        _btnStop.Click += async (_, _) => await StopApiAsync();
+
+        _btnCopyBase.Text = "Copy Base URL";
+        DarkLorTheme.StyleButton(_btnCopyBase, DarkLorTheme.BgElevated, 118, 28);
+        _btnCopyBase.Click += (_, _) =>
+        {
+            var port = _services?.ApiRunning == true ? _services.ApiPort : (int)_numPort.Value;
+            Clipboard.SetText($"http://127.0.0.1:{port}");
+        };
+
+        _lblApiStatus.Text = "API: OFF";
+        _lblApiStatus.AutoSize = true;
+        _lblApiStatus.ForeColor = DarkLorTheme.AccentAmber;
+        _lblApiStatus.Font = DarkLorTheme.BoldFont;
+        _lblApiStatus.Margin = new Padding(14, 6, 0, 0);
+
+        bar.Controls.AddRange(new Control[] { lblPort, _numPort, _btnStart, _btnStop, _btnCopyBase, _lblApiStatus });
+        apiBox.Controls.Add(bar);
+        layout.Controls.Add(apiBox, 0, 1);
+
+        // SECTION 3: Split Endpoints Reference (left) + Live Activity Log (right)
+        var bottom = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, BackColor = DarkLorTheme.BgApp };
+        bottom.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 58f));
+        bottom.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 42f));
+
+        var epBox = new GroupBox { Dock = DockStyle.Fill, Text = "Danh sách HTTP Endpoints", Padding = new Padding(6), Margin = new Padding(0, 0, 6, 0) };
+        DarkLorTheme.StyleGroupBox(epBox);
+        _endpointsGrid.Dock = DockStyle.Fill;
+        _endpointsGrid.ReadOnly = true;
+        DarkLorTheme.StyleGrid(_endpointsGrid);
+        _endpointsGrid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Endpoint", Width = 148, AutoSizeMode = DataGridViewAutoSizeColumnMode.None });
+        _endpointsGrid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Tham số chính", Width = 180, AutoSizeMode = DataGridViewAutoSizeColumnMode.None });
+        _endpointsGrid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Chức năng", AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill });
+
+        var endpoints = new (string Path, string Query, string Desc)[]
+        {
+            ("GET /listdevices", "—", "Liệt kê thiết bị USB online"),
+            ("GET /getdeviceinfo", "deviceid", "Đọc darklord STATUS & hồ sơ hiện tại"),
+            ("GET /changedevice", "deviceid, brand, model, os, country, sdk_mode, wipe", "Đổi danh tính 5 lớp + Reboot + Xác minh"),
+            ("GET /changesiminfo", "deviceid, country, carrier", "Đổi SIM nóng không cần reboot"),
+            ("GET /changelocation", "deviceid, lat, lon, tz", "Đổi GPS + Timezone nóng"),
+            ("GET /setsocks", "deviceid, host, port, user, pass, type", "Bật Kernel TPROXY SOCKS5/HTTP"),
+            ("GET /clearsocks", "deviceid", "Tắt Kernel TPROXY"),
+            ("GET /wipeclean", "deviceid, mode, packages", "Wipe dữ liệu ứng dụng & quảng cáo"),
+            ("GET /setbattery", "deviceid, pct, temp, hide_usb", "Giả lập pin & ẩn sạc USB"),
+            ("GET /setkeybox", "deviceid, path", "Nạp Keybox XML mới"),
+            ("GET /clearkeybox", "deviceid", "Xóa Keybox XML khỏi máy"),
+            ("GET /inspectkeybox", "path", "Kiểm tra X.509 + Google CRL + RKP CBOR"),
+            ("GET /setpif", "deviceid, path", "Nạp PIF JSON"),
+            ("GET /selfaudit", "deviceid", "Chạy tự kiểm tra toàn vẹn 5 lớp"),
+            ("GET /installapk", "deviceid, path", "Cài APK/XAPK từ máy tính"),
+            ("GET /backup | /restore", "deviceid, name", "Sao lưu & khôi phục (fail-closed T1)"),
+        };
+        foreach (var ep in endpoints)
+            _endpointsGrid.Rows.Add(ep.Path, ep.Query, ep.Desc);
+        epBox.Controls.Add(_endpointsGrid);
+
+        var logBox = new GroupBox { Dock = DockStyle.Fill, Text = "Nhật ký hoạt động (Live Activity Log)", Padding = new Padding(6), Margin = new Padding(6, 0, 0, 0) };
+        DarkLorTheme.StyleGroupBox(logBox);
+        _txtLog.Dock = DockStyle.Fill;
+        _txtLog.Multiline = true;
+        _txtLog.ReadOnly = true;
+        _txtLog.ScrollBars = ScrollBars.Vertical;
+        DarkLorTheme.StyleTextBox(_txtLog);
+        _txtLog.Font = DarkLorTheme.MonoFont;
+        logBox.Controls.Add(_txtLog);
+
+        bottom.Controls.Add(epBox, 0, 0);
+        bottom.Controls.Add(logBox, 1, 0);
+        layout.Controls.Add(bottom, 0, 2);
+
+        Controls.Add(layout);
     }
 
-    private void PopulateEndpoints()
+    public void AppendLog(string line)
     {
-        var b = _baseUrlBox.Text;
-        (string Path, string Desc, string Query)[] rows =
-        [
-            ("/test", "Kiểm tra API sống", ""),
-            ("/status", "Đọc STATUS daemon (profile, model, proxy, keybox, pif)", "?serial=SERIAL&raw=true"),
-            ("/change", "Đổi danh tính + wipe + proxy tùy chọn + reboot & xác minh", "?serial=SERIAL&filter_brand=Xiaomi&filter_country=us&sdk_mode=strict_match&wipe_mode=standard"),
-            ("/changesimonly", "Đổi SIM/nhà mạng nóng (không reboot)", "?serial=SERIAL&filter_country=vn&filter_carrier=Viettel-04"),
-            ("/changelocationonly", "Đổi tọa độ GPS nóng (không reboot)", "?serial=SERIAL&lat=37.7749&long=-122.4194"),
-            ("/setsocks", "Bật Kernel TPROXY SOCKS5 (zero-VPN)", "?serial=SERIAL&socks=host:port:user:pass"),
-            ("/clearsocks", "Tắt Proxy / SOCKS5", "?serial=SERIAL"),
-            ("/setbattery", "Giả lập % pin, nhiệt độ & ẩn sạc USB", "?serial=SERIAL&level=72&temp=300&hide_usb=1"),
-            ("/wipe", "Wipe dữ liệu ứng dụng theo chế độ", "?serial=SERIAL&mode=standard"),
-            ("/setpif", "Nạp pif.json lên máy", "?serial=SERIAL&json={...}"),
-            ("/setkeybox", "Nạp keybox.xml lên máy", "?serial=SERIAL&file=C:\\path\\keybox.xml"),
-            ("/clearkeybox", "Xóa keybox.xml (về Basic Integrity keyboxless)", "?serial=SERIAL"),
-            ("/inspectkeybox", "Kiểm định keybox.xml (X.509 + Google CRL + RKP CBOR)", "?file=C:\\path\\keybox.xml"),
-            ("/audit", "Chạy tự kiểm tra 5 lớp (DarkLorAudit)", "?serial=SERIAL"),
-            ("/getcarrier", "Danh sách nhà mạng theo quốc gia", "?country=vn"),
-            ("/installapp", "Cài APK/XAPK lên thiết bị", "?serial=SERIAL&file=C:\\path\\app.apk"),
-        ];
-        _endpointsGrid.Rows.Clear();
-        foreach (var r in rows)
-            _endpointsGrid.Rows.Add(r.Path, r.Desc, $"{b}{r.Path}{r.Query}");
+        var stamp = DateTime.Now.ToString("HH:mm:ss");
+        if (_txtLog.IsHandleCreated && _txtLog.InvokeRequired)
+            _txtLog.BeginInvoke(() => _txtLog.AppendText($"[{stamp}] {line}{Environment.NewLine}"));
+        else
+            _txtLog.AppendText($"[{stamp}] {line}{Environment.NewLine}");
     }
 
-    private void CopySelectedEndpoint()
+    private async Task TestKeyboxSourceAsync()
     {
-        if (_endpointsGrid.SelectedRows.Count == 0) return;
-        var url = _endpointsGrid.SelectedRows[0].Cells[2].Value?.ToString();
-        if (!string.IsNullOrEmpty(url)) try { Clipboard.SetText(url); } catch { }
+        if (string.IsNullOrWhiteSpace(_txtKeyboxSource.Text))
+        {
+            _lblKeyboxStatus.Text = "Chưa nhập URL hoặc file Keybox.";
+            _lblKeyboxStatus.ForeColor = DarkLorTheme.AccentAmber;
+            return;
+        }
+        _lblKeyboxStatus.Text = "Đang kiểm tra X.509 & Google CRL...";
+        _lblKeyboxStatus.ForeColor = DarkLorTheme.AccentBlue;
+        try
+        {
+            var r = await IntegrityProvisioner.InspectSourceAsync(_txtKeyboxSource.Text);
+            _lblKeyboxStatus.Text = r.Summary;
+            _lblKeyboxStatus.ForeColor = r.Verdict == DarkLor.Core.Integrity.KeyboxVerdict.ValidHardware
+                ? DarkLorTheme.AccentGreen
+                : DarkLorTheme.AccentRed;
+            AppendLog($"Keybox Check: {_lblKeyboxStatus.Text}");
+        }
+        catch (Exception ex)
+        {
+            _lblKeyboxStatus.Text = $"Lỗi kiểm tra: {ex.Message}";
+            _lblKeyboxStatus.ForeColor = DarkLorTheme.AccentRed;
+        }
     }
 
     public async Task StartApiAsync()
     {
         if (_services == null || _server != null) return;
-        var requestedPort = _services.Config.Api.Port > 0 ? (int)_portNum.Value : 0;
+        var requestedPort = _services.Config.Api.Port > 0 ? (int)_numPort.Value : 0;
         _server = new DarkLorApiServer(requestedPort, _services.Backend, backupManager: _services.BackupManager);
         await _server.StartAsync();
         _services.ApiRunning = true;
         _services.ApiPort = _server.BaseAddress.Port;
-        _baseUrlBox.Text = $"http://127.0.0.1:{_services.ApiPort}";
-        _status.Text = $"{Strings.Get("Lbl_ApiRunning")} (:{_services.ApiPort})";
-        _status.ForeColor = Color.FromArgb(74, 222, 128);
-        PopulateEndpoints();
+        _lblApiStatus.Text = $"API: ON — http://127.0.0.1:{_services.ApiPort}";
+        _lblApiStatus.ForeColor = DarkLorTheme.AccentGreen;
         ApiStateChanged?.Invoke(true, _services.ApiPort);
+        AppendLog($"HTTP API đã bật tại http://127.0.0.1:{_services.ApiPort}");
     }
 
     public async Task StopApiAsync()
@@ -151,9 +308,14 @@ public class ApiSettingsTab : UserControl
             await _server.DisposeAsync();
             _server = null;
         }
-        if (_services != null) _services.ApiRunning = false;
-        _status.Text = Strings.Get("Lbl_ApiStatus");
-        _status.ForeColor = Color.FromArgb(251, 191, 36);
+        if (_services != null)
+        {
+            _services.ApiRunning = false;
+            _services.ApiPort = 0;
+        }
+        _lblApiStatus.Text = "API: OFF";
+        _lblApiStatus.ForeColor = DarkLorTheme.AccentAmber;
         ApiStateChanged?.Invoke(false, 0);
+        AppendLog("HTTP API đã tắt.");
     }
 }

@@ -13,6 +13,9 @@ public class BackupRestoreTab : UserControl
     private readonly Button _backupBtn;
     private readonly Button _restoreBtn;
     private readonly Label _statusLabel;
+    private string? _selectedSerial;
+
+    public void SetTargetDevice(string? serial) => _selectedSerial = serial;
 
     public List<string> ListedFiles { get; } = new();
     public bool IsBackupButtonEnabled => _backupBtn.Enabled;
@@ -119,7 +122,7 @@ public class BackupRestoreTab : UserControl
             ApplyOutcome(unavailable);
             return unavailable;
         }
-        var serial = serialOverride ?? (await _services.DeviceManager.ScanDevicesAsync(ct)).FirstOrDefault();
+        var serial = serialOverride ?? _selectedSerial ?? (await _services.DeviceManager.ScanDevicesAsync(ct)).FirstOrDefault();
         if (string.IsNullOrWhiteSpace(serial))
         {
             var missing = OperationResult.Failed("MISSING_SERIAL", "MISSING_SERIAL");
@@ -168,7 +171,7 @@ public class BackupRestoreTab : UserControl
             ApplyOutcome(missing);
             return missing;
         }
-        var serial = serialOverride ?? (await _services.DeviceManager.ScanDevicesAsync(ct)).FirstOrDefault();
+        var serial = serialOverride ?? _selectedSerial ?? (await _services.DeviceManager.ScanDevicesAsync(ct)).FirstOrDefault();
         if (string.IsNullOrWhiteSpace(serial))
         {
             var missing = OperationResult.Failed("MISSING_SERIAL", "MISSING_SERIAL");

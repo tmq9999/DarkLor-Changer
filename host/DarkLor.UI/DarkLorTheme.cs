@@ -9,6 +9,8 @@ namespace DarkLor.UI;
 public static class DarkLorTheme
 {
     public static readonly Color BgWindow = Color.FromArgb(15, 20, 27);
+    public static readonly Color BgApp = BgWindow;
+    public static readonly Color BgHeader = Color.FromArgb(19, 25, 34);
     public static readonly Color BgSurface = Color.FromArgb(22, 29, 39);
     public static readonly Color BgElevated = Color.FromArgb(30, 40, 54);
     public static readonly Color BgInput = Color.FromArgb(18, 24, 33);
@@ -19,16 +21,80 @@ public static class DarkLorTheme
     public static readonly Color AccentBlueHover = Color.FromArgb(29, 78, 216);
     public static readonly Color AccentTeal = Color.FromArgb(13, 148, 136);
     public static readonly Color Success = Color.FromArgb(22, 163, 74);
+    public static readonly Color AccentGreen = Success;
     public static readonly Color Warning = Color.FromArgb(217, 119, 6);
+    public static readonly Color AccentAmber = Warning;
     public static readonly Color Danger = Color.FromArgb(220, 38, 38);
+    public static readonly Color AccentRed = Danger;
     public static readonly Color GridAlt = Color.FromArgb(26, 35, 47);
     public static readonly Color GridSelection = Color.FromArgb(37, 74, 132);
 
     public static readonly Font FontUi = new("Segoe UI", 9.25f, FontStyle.Regular);
+    public static readonly Font UiFont = FontUi;
     public static readonly Font FontUiBold = new("Segoe UI", 9.25f, FontStyle.Bold);
+    public static readonly Font BoldFont = FontUiBold;
     public static readonly Font FontSection = new("Segoe UI", 9.5f, FontStyle.Bold);
     public static readonly Font FontTitle = new("Segoe UI", 12.5f, FontStyle.Bold);
+    public static readonly Font TitleFont = FontTitle;
+    public static readonly Font SmallFont = new("Segoe UI", 8.5f, FontStyle.Regular);
     public static readonly Font FontMono = new("Consolas", 9f, FontStyle.Regular);
+    public static readonly Font MonoFont = FontMono;
+
+    public static void StyleButton(Button btn, Color bg, int width = 0, int height = 30)
+    {
+        btn.UseMnemonic = false;
+        btn.FlatStyle = FlatStyle.Flat;
+        btn.BackColor = bg;
+        btn.ForeColor = TextPrimary;
+        btn.Font = bg != BgElevated ? FontUiBold : FontUi;
+        btn.Height = height;
+        if (width > 0) btn.Width = width;
+        btn.Cursor = Cursors.Hand;
+        btn.FlatAppearance.BorderColor = bg != BgElevated ? bg : Border;
+        btn.FlatAppearance.BorderSize = 1;
+        btn.FlatAppearance.MouseOverBackColor = ControlPaint.Light(bg, 0.12f);
+    }
+
+    public static void StyleTextBox(TextBox tb)
+    {
+        tb.BackColor = BgInput;
+        tb.ForeColor = TextPrimary;
+        tb.BorderStyle = BorderStyle.FixedSingle;
+        tb.Font = FontUi;
+    }
+
+    public static void StyleCombo(ComboBox cb)
+    {
+        cb.BackColor = BgInput;
+        cb.ForeColor = TextPrimary;
+        cb.FlatStyle = FlatStyle.Flat;
+        cb.Font = FontUi;
+    }
+
+    public static void StyleCheckBox(CheckBox chk)
+    {
+        chk.AutoSize = true;
+        chk.ForeColor = TextPrimary;
+        chk.BackColor = Color.Transparent;
+        chk.Font = FontUi;
+    }
+
+    public static void StyleGroupBox(GroupBox box)
+    {
+        box.BackColor = BgSurface;
+        box.ForeColor = Color.FromArgb(125, 211, 252);
+        box.Font = FontSection;
+    }
+
+    public static Label MakeMutedLabel(string text) => new()
+    {
+        Text = text,
+        UseMnemonic = false,
+        AutoSize = true,
+        ForeColor = TextMuted,
+        BackColor = Color.Transparent,
+        Font = FontUi,
+    };
 
     public static void StyleControl(Control control)
     {

@@ -18,20 +18,37 @@ public sealed class CatalogRepository
         Carriers = JsonSerializer.Deserialize<List<CarrierCatalogEntry>>(File.ReadAllText(cp), Options) ?? [];
     }
 
+    private static readonly char[] FilterSeparators = [',', ';', '|'];
+
+    public IReadOnlyList<DeviceCatalogEntry> FilterDevices(string? brand, string? model, string? os)
+    {
+        var brandTokens = SplitTokens(brand);
+        var modelTokens = SplitTokens(model);
+        var osTokens = SplitTokens(os);
+
+        var matches = Devices.Where(d =>
+            MatchBrand(d, brandTokens) &&
+            MatchModel(d, modelTokens) &&
+            MatchOs(d, osTokens)).ToList();
+
+        return matches;
+    }
+
     public DeviceCatalogEntry PickDevice(string? brand, string? model, string? os)
         => PickDevice(brand, model, os, rng: null, sdkMode: null);
 
     public DeviceCatalogEntry PickDevice(string? brand, string? model, string? os, Random? rng, SdkSpoofMode? sdkMode = null)
     {
-        var matches = Devices.Where(d =>
-            (brand == null || d.Brand.Equals(brand, StringComparison.OrdinalIgnoreCase)) &&
-            (model == null || d.Model.Equals(model, StringComparison.OrdinalIgnoreCase)) &&
-            (os == null || d.Release == os)).ToList();
+        var brandTokens = SplitTokens(brand);
+        var modelTokens = SplitTokens(model);
+        var osTokens = SplitTokens(os);
+
+        var matches = FilterDevices(brand, model, os).ToList();
 
         if (matches.Count == 0)
             throw new InvalidOperationException($"No catalog device matched filter (brand={brand ?? "*"}, model={model ?? "*"}, os={os ?? "*"}).");
 
-        if (os == null && sdkMode.HasValue)
+        if (osTokens.Length == 0 && sdkMode.HasValue)
         {
             var scoped = sdkMode.Value switch
             {
@@ -44,6 +61,59 @@ public sealed class CatalogRepository
         }
 
         return rng != null ? matches[rng.Next(matches.Count)] : matches[0];
+    }
+
+    private static string[] SplitTokens(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return [];
+        var trimmed = raw.Trim();
+        if (trimmed.Equals("All", StringComparison.OrdinalIgnoreCase) || trimmed == "*") return [];
+        return trimmed
+            .Split(FilterSeparators, StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+            .Where(t => !t.Equals("All", StringComparison.OrdinalIgnoreCase) && t != "*")
+            .ToArray();
+    }
+
+    private static bool MatchBrand(DeviceCatalogEntry d, string[] tokens)
+    {
+        if (tokens.Length == 0) return true;
+        foreach (var tok in tokens)
+        {
+            if (d.Brand.Equals(tok, StringComparison.OrdinalIgnoreCase) ||
+                d.Brand.Contains(tok, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
+    }
+
+    private static bool MatchModel(DeviceCatalogEntry d, string[] tokens)
+    {
+        if (tokens.Length == 0) return true;
+        foreach (var tok in tokens)
+        {
+            // Support display format "24129PN74G — Xiaomi 15" by matching the model prefix before " — " too.
+            var dashIdx = tok.IndexOf(" — ", StringComparison.Ordinal);
+            var clean = dashIdx > 0 ? tok[..dashIdx].Trim() : tok;
+            if (d.Model.Equals(clean, StringComparison.OrdinalIgnoreCase) ||
+                d.MarketName.Equals(clean, StringComparison.OrdinalIgnoreCase) ||
+                d.Device.Equals(clean, StringComparison.OrdinalIgnoreCase) ||
+                d.Model.Contains(clean, StringComparison.OrdinalIgnoreCase) ||
+                d.MarketName.Contains(clean, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
+    }
+
+    private static bool MatchOs(DeviceCatalogEntry d, string[] tokens)
+    {
+        if (tokens.Length == 0) return true;
+        foreach (var tok in tokens)
+        {
+            var clean = tok.StartsWith("Android ", StringComparison.OrdinalIgnoreCase) ? tok[8..].Trim() : tok;
+            if (d.Release.Equals(clean, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
     }
 
     public CarrierCatalogEntry PickCarrier(string countryIso)
