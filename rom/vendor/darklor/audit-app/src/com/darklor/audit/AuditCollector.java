@@ -60,9 +60,11 @@ public final class AuditCollector {
             if (serial != null && !serial.isEmpty() && !Build.UNKNOWN.equalsIgnoreCase(serial)) {
                 return serial;
             }
-        } catch (SecurityException | RuntimeException ignored) {
+        } catch (SecurityException ignored) {
             // Unprivileged apps lack READ_PRIVILEGED_PHONE_STATE on Android 10+;
             // fall through to ro.boot.serialno (hooked per-UID in bionic).
+        } catch (RuntimeException ignored) {
+            // Fall through to ro.boot.serialno.
         }
         String propSerial = getSystemProperty("ro.boot.serialno", "");
         if (!propSerial.isEmpty()) {
@@ -208,7 +210,9 @@ public final class AuditCollector {
             BluetoothAdapter bt = BluetoothAdapter.getDefaultAdapter();
             String name = bt == null ? "" : bt.getName();
             btObj.put("name", name == null ? "" : name);
-        } catch (SecurityException | RuntimeException ignored) {
+        } catch (SecurityException ignored) {
+            btObj.put("name", safeSettingSecure(c.getContentResolver(), "bluetooth_name", ""));
+        } catch (RuntimeException ignored) {
             btObj.put("name", safeSettingSecure(c.getContentResolver(), "bluetooth_name", ""));
         }
         f.put("bluetooth", btObj);
