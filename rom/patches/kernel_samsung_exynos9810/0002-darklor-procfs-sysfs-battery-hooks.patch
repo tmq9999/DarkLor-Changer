@@ -106,41 +106,40 @@ index b3d5b3e..364916c 100644
 +
  	return 0;
  }
-+diff --git a/drivers/base/soc.c b/drivers/base/soc.c
-+index 89554a1..c3021a1 100644
-+--- a/drivers/base/soc.c
-++++ b/drivers/base/soc.c
-+@@ -15,6 +15,7 @@
-+ #include <linux/spinlock.h>
-+ #include <linux/sys_soc.h>
-+ #include <linux/err.h>
-++#include <linux/darklor.h>
-+ 
-+ static DEFINE_IDA(soc_ida);
-+ 
-+@@ -64,6 +65,24 @@ static ssize_t soc_info_get(struct device *dev,
-+ {
-+ 	struct soc_device *soc_dev = container_of(dev, struct soc_device, dev);
-+ 
-++	if (darklor_should_spoof_current()) {
-++		char val[128] = "";
-++
-++		if (attr == &dev_attr_machine)
-++			darklor_get_string(DARKLOR_STR_SOC_MACHINE, val, sizeof(val));
-++		else if (attr == &dev_attr_family)
-++			darklor_get_string(DARKLOR_STR_SOC_FAMILY, val, sizeof(val));
-++		else if (attr == &dev_attr_revision)
-++			darklor_get_string(DARKLOR_STR_SOC_REVISION, val, sizeof(val));
-++		else if (attr == &dev_attr_soc_id)
-++			darklor_get_string(DARKLOR_STR_SOC_ID, val, sizeof(val));
-++		if (val[0])
-++			return sprintf(buf, "%s\n", val);
-++	}
-++
-+ 	if (attr == &dev_attr_machine)
-+ 		return sprintf(buf, "%s\n", soc_dev->attr->machine);
-+ 	if (attr == &dev_attr_family)
+diff --git a/drivers/base/soc.c b/drivers/base/soc.c
+index b63f23e6ad61..d53671fdc8a8 100644
+--- a/drivers/base/soc.c
++++ b/drivers/base/soc.c
+@@ -13,6 +13,7 @@
+ #include <linux/spinlock.h>
+ #include <linux/sys_soc.h>
+ #include <linux/err.h>
++#include <linux/darklor.h>
  
+ static DEFINE_IDA(soc_ida);
+ 
+@@ -70,6 +71,21 @@ static ssize_t soc_info_get(struct device *dev,
+ {
+ 	struct soc_device *soc_dev = container_of(dev, struct soc_device, dev);
+ 
++	if (darklor_should_spoof_current()) {
++		char val[128] = "";
++
++		if (attr == &dev_attr_machine)
++			darklor_get_string(DARKLOR_STR_SOC_MACHINE, val, sizeof(val));
++		else if (attr == &dev_attr_family)
++			darklor_get_string(DARKLOR_STR_SOC_FAMILY, val, sizeof(val));
++		else if (attr == &dev_attr_revision)
++			darklor_get_string(DARKLOR_STR_SOC_REVISION, val, sizeof(val));
++		else if (attr == &dev_attr_soc_id)
++			darklor_get_string(DARKLOR_STR_SOC_ID, val, sizeof(val));
++		if (val[0])
++			return sprintf(buf, "%s\n", val);
++	}
++
+ 	if (attr == &dev_attr_machine)
+ 		return sprintf(buf, "%s\n", soc_dev->attr->machine);
+ 	if (attr == &dev_attr_family)
 diff --git a/drivers/char/random.c b/drivers/char/random.c
 index 993235b..eff28eb 100644
 --- a/drivers/char/random.c
