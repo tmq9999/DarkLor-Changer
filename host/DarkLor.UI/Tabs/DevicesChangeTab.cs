@@ -58,6 +58,7 @@ public sealed class DevicesChangeTab : UserControl
     private readonly NumericUpDown _numBatteryPct = new();
     private readonly NumericUpDown _numBatteryTemp = new();
     private readonly CheckBox _chkHideUsb = new();
+    private readonly CheckBox _chkHideDevOptions = new();
     private readonly CheckBox _chkRandomCarrier = new();
     private readonly CheckBox _chkProxyFailClosed = new();
     private readonly CheckBox _chkProxyOnChange = new();
@@ -462,11 +463,32 @@ public sealed class DevicesChangeTab : UserControl
             BackColor = DarkLorTheme.BgSurface,
             Padding = new Padding(6, 6, 0, 0),
         };
-        _chkRandomCarrier.Text = "Random nhà mạng"; _chkRandomCarrier.Checked = true; DarkLorTheme.StyleCheckBox(_chkRandomCarrier); _chkRandomCarrier.Margin = new Padding(0, 2, 14, 0);
-        _chkProxyFailClosed.Text = "Fail-closed Proxy"; _chkProxyFailClosed.Checked = true; DarkLorTheme.StyleCheckBox(_chkProxyFailClosed); _chkProxyFailClosed.Margin = new Padding(0, 2, 14, 0);
-        _chkProxyAutoGeo.Text = "Auto Geo theo IP Proxy"; _chkProxyAutoGeo.Checked = true; DarkLorTheme.StyleCheckBox(_chkProxyAutoGeo); _chkProxyAutoGeo.Margin = new Padding(0, 2, 14, 0);
-        _chkProxyOnChange.Text = "Tự bật Proxy khi Change"; _chkProxyOnChange.Checked = false; DarkLorTheme.StyleCheckBox(_chkProxyOnChange); _chkProxyOnChange.Margin = new Padding(0, 2, 0, 0);
-        chkRow.Controls.AddRange(new Control[] { _chkRandomCarrier, _chkProxyFailClosed, _chkProxyAutoGeo, _chkProxyOnChange });
+        _chkHideDevOptions.Text = "Ẩn Dev Options";
+        _chkHideDevOptions.Checked = _prefs.HideDeveloperOptions;
+        DarkLorTheme.StyleCheckBox(_chkHideDevOptions);
+        _chkHideDevOptions.Margin = new Padding(0, 2, 10, 0);
+        _chkHideDevOptions.CheckedChanged += async (_, _) =>
+        {
+            _prefs.HideDeveloperOptions = _chkHideDevOptions.Checked;
+            _prefs.Save();
+            if (_services != null && SelectedSerial is { Length: > 0 } s && IsHandleCreated)
+            {
+                try
+                {
+                    await _services.Backend.SetHideDevOptionsAsync(s, _chkHideDevOptions.Checked, CancellationToken.None);
+                    Log($"Ẩn Developer Options [{s}] = {(_chkHideDevOptions.Checked ? "ON" : "OFF")}");
+                }
+                catch
+                {
+                    // Applied on next Change if daemon does not yet support hot toggle.
+                }
+            }
+        };
+        _chkRandomCarrier.Text = "Random nhà mạng"; _chkRandomCarrier.Checked = true; DarkLorTheme.StyleCheckBox(_chkRandomCarrier); _chkRandomCarrier.Margin = new Padding(0, 2, 10, 0);
+        _chkProxyFailClosed.Text = "Fail-closed Proxy"; _chkProxyFailClosed.Checked = true; DarkLorTheme.StyleCheckBox(_chkProxyFailClosed); _chkProxyFailClosed.Margin = new Padding(0, 2, 10, 0);
+        _chkProxyAutoGeo.Text = "Auto Geo IP"; _chkProxyAutoGeo.Checked = true; DarkLorTheme.StyleCheckBox(_chkProxyAutoGeo); _chkProxyAutoGeo.Margin = new Padding(0, 2, 10, 0);
+        _chkProxyOnChange.Text = "Bật Proxy khi Change"; _chkProxyOnChange.Checked = false; DarkLorTheme.StyleCheckBox(_chkProxyOnChange); _chkProxyOnChange.Margin = new Padding(0, 2, 0, 0);
+        chkRow.Controls.AddRange(new Control[] { _chkHideDevOptions, _chkRandomCarrier, _chkProxyFailClosed, _chkProxyAutoGeo, _chkProxyOnChange });
         grid.Controls.Add(chkRow, 0, 3);
         grid.SetColumnSpan(chkRow, 4);
 
@@ -920,6 +942,11 @@ public sealed class DevicesChangeTab : UserControl
 
             profile = profile with
             {
+                Identifiers = profile.Identifiers with
+                {
+                    HideDevOptions = _chkHideDevOptions.Checked,
+                    HideAdb = _chkHideDevOptions.Checked,
+                },
                 Battery = profile.Battery with
                 {
                     LevelStart = (int)_numBatteryPct.Value,
@@ -1223,16 +1250,23 @@ public sealed class DevicesChangeTab : UserControl
         if (_services == null || SelectedSerial is not { Length: > 0 } serial) return;
         var text = _txtQuickInput.Text;
         if (string.IsNullOrEmpty(text)) return;
-        var adb = _services.Backend.TransportFor(serial);
-        if (_chkUseAdbKeyboard.Checked)
+        try
         {
-            var b64 = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(text));
-            await adb.RunAsync(serial, $"shell am broadcast -a ADB_INPUT_B64 --es msg {b64}", CancellationToken.None);
+            await _services.Backend.InputTextAsync(serial, text, _chkUseAdbKeyboard.Checked, CancellationToken.None);
         }
-        else
+        catch
         {
-            var escaped = text.Replace(" ", "%s").Replace("\"", "\\\"");
-            await adb.RunAsync(serial, $"shell input text \"{escaped}\"", CancellationToken.None);
+            var adb = _services.Backend.TransportFor(serial);
+            if (_chkUseAdbKeyboard.Checked)
+            {
+                var b64 = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(text));
+                await adb.RunAsync(serial, $"shell am broadcast -a ADB_INPUT_B64 --es msg {b64}", CancellationToken.None);
+            }
+            else
+            {
+                var escaped = text.Replace(" ", "%s").Replace("\"", "\\\"");
+                await adb.RunAsync(serial, $"shell input text \"{escaped}\"", CancellationToken.None);
+            }
         }
         Log($"Gửi Text [{serial}] ({text.Length} ký tự).");
     }
@@ -1243,7 +1277,14 @@ public sealed class DevicesChangeTab : UserControl
         var url = _txtQuickInput.Text.Trim();
         if (string.IsNullOrEmpty(url)) return;
         if (!url.Contains("://", StringComparison.Ordinal)) url = "https://" + url;
-        await _services.Backend.TransportFor(serial).RunAsync(serial, $"shell am start -a android.intent.action.VIEW -d \"{url}\"", CancellationToken.None);
+        try
+        {
+            await _services.Backend.OpenUrlAsync(serial, url, CancellationToken.None);
+        }
+        catch
+        {
+            await _services.Backend.TransportFor(serial).RunAsync(serial, $"shell am start -a android.intent.action.VIEW -d \"{url}\"", CancellationToken.None);
+        }
         Log($"Mở Link [{serial}]: {url}");
     }
 

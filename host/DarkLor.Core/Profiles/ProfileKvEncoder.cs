@@ -131,6 +131,7 @@ public static class ProfileKvEncoder
 
             ["IDENTIFIERS_ANDROID_ID_MODE"] = profile.Identifiers.AndroidIdMode,
             ["IDENTIFIERS_ANDROID_ID_SEED"] = profile.Identifiers.AndroidIdSeed,
+            ["ID_HIDE_DEV_OPTIONS"] = profile.Identifiers.HideDevOptions ? "1" : "0",
 
             // Kernel-tier state — consumed by darklord --early-init and pushed into
             // /dev/darklor_ctl. The kernel substitutes these in /proc/cmdline,

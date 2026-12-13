@@ -300,16 +300,33 @@ public sealed class PackageManagerForm : Form
         _lblStatus.Text = $"Đang đọc danh sách app từ {_deviceSerial}...";
         try
         {
-            var args = _chkShowSystem.Checked ? "shell pm list packages" : "shell pm list packages -3";
-            var raw = await _services.Backend.TransportFor(_deviceSerial).RunAsync(_deviceSerial, args, CancellationToken.None);
             _allLoadedPackages.Clear();
-            foreach (var line in raw.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+            var ep = _services.Backend.GetEndpoint(_deviceSerial);
+            if (ep is { IsDirectTcp: true })
             {
-                var pkg = line.Trim();
-                if (pkg.StartsWith("package:", StringComparison.Ordinal))
-                    pkg = pkg["package:".Length..].Trim();
-                if (!string.IsNullOrWhiteSpace(pkg))
-                    _allLoadedPackages.Add(pkg);
+                var pkgs = await _services.Backend.ListPackagesAsync(_deviceSerial, _chkShowSystem.Checked, CancellationToken.None);
+                _allLoadedPackages.AddRange(pkgs);
+            }
+            else
+            {
+                try
+                {
+                    var pkgs = await _services.Backend.ListPackagesAsync(_deviceSerial, _chkShowSystem.Checked, CancellationToken.None);
+                    _allLoadedPackages.AddRange(pkgs);
+                }
+                catch
+                {
+                    var args = _chkShowSystem.Checked ? "shell pm list packages" : "shell pm list packages -3";
+                    var raw = await _services.Backend.TransportFor(_deviceSerial).RunAsync(_deviceSerial, args, CancellationToken.None);
+                    foreach (var line in raw.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+                    {
+                        var pkg = line.Trim();
+                        if (pkg.StartsWith("package:", StringComparison.Ordinal))
+                            pkg = pkg["package:".Length..].Trim();
+                        if (!string.IsNullOrWhiteSpace(pkg))
+                            _allLoadedPackages.Add(pkg);
+                    }
+                }
             }
             _allLoadedPackages.Sort(StringComparer.OrdinalIgnoreCase);
             ApplySearchFilter();
@@ -438,8 +455,15 @@ public sealed class PackageManagerForm : Form
         if (pkgs.Length == 0) return;
         if (MessageBox.Show(this, $"Xóa dữ liệu ngay cho {pkgs.Length} gói đã chọn?\n{string.Join("\n", pkgs.Take(8))}", "Xác nhận Wipe", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
             return;
-        foreach (var p in pkgs)
-            await _services.Backend.TransportFor(_deviceSerial).RunAsync(_deviceSerial, $"shell pm clear {p}", CancellationToken.None);
+        try
+        {
+            await _services.Backend.WipePackagesAsync(_deviceSerial, pkgs, CancellationToken.None);
+        }
+        catch
+        {
+            foreach (var p in pkgs)
+                await _services.Backend.TransportFor(_deviceSerial).RunAsync(_deviceSerial, $"shell pm clear {p}", CancellationToken.None);
+        }
         _lblStatus.Text = $"Đã wipe dữ liệu {pkgs.Length} gói trên {_deviceSerial}.";
     }
 
@@ -450,11 +474,19 @@ public sealed class PackageManagerForm : Form
         if (pkgs.Length == 0) return;
         if (MessageBox.Show(this, $"Gỡ cài đặt ngay {pkgs.Length} gói đã chọn?\n{string.Join("\n", pkgs.Take(8))}", "Xác nhận Gỡ cài đặt", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
             return;
-        foreach (var p in pkgs)
+        try
         {
-            var adb = _services.Backend.TransportFor(_deviceSerial);
-            await adb.RunAsync(_deviceSerial, $"shell pm clear {p}", CancellationToken.None);
-            await adb.RunAsync(_deviceSerial, $"uninstall {p}", CancellationToken.None);
+            await _services.Backend.WipePackagesAsync(_deviceSerial, pkgs, CancellationToken.None);
+            await _services.Backend.UninstallPackagesAsync(_deviceSerial, pkgs, CancellationToken.None);
+        }
+        catch
+        {
+            foreach (var p in pkgs)
+            {
+                var adb = _services.Backend.TransportFor(_deviceSerial);
+                await adb.RunAsync(_deviceSerial, $"shell pm clear {p}", CancellationToken.None);
+                await adb.RunAsync(_deviceSerial, $"uninstall {p}", CancellationToken.None);
+            }
         }
         await LoadPackagesAsync();
         _lblStatus.Text = $"Đã gỡ {pkgs.Length} gói trên {_deviceSerial}.";

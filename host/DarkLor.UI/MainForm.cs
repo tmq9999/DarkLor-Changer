@@ -267,6 +267,7 @@ public sealed class MainForm : Form
         _fleet.UpdateIntegrityRequested += UpdateIntegrityForDeviceAsync;
         _fleet.SelfAuditRequested += RunSelfAuditPopupAsync;
         _fleet.RebootRequested += RebootDeviceAsync;
+        _fleet.SetAdbModeRequested += SetAdbModeAsync;
 
         _devicesTab.ActivityLogged += line => _apiTab.AppendLog(line);
 
@@ -277,8 +278,38 @@ public sealed class MainForm : Form
         };
     }
 
-    private void LaunchScrcpy(string serial)
+    private async void LaunchScrcpy(string serial)
     {
+        // Zero-ADB Direct TCP Scrcpy when device is on USB-Direct or LAN.
+        var ep = _services?.Backend.GetEndpoint(serial);
+        if (_services != null && ep is { IsDirectTcp: true })
+        {
+            try
+            {
+                _fleet.SetRowMessage(serial, $"Đang kết nối Scrcpy ({ep.TransportLabel})...");
+                var jarPath = DarkLorTheme.ResolveAssetPath("scrcpy-server.jar");
+                var session = new DarkLor.Scrcpy.ScrcpyDeviceSession(
+                    ct => _services.Backend.ConnectAsync(serial, ct),
+                    serial,
+                    new DarkLor.Scrcpy.ScrcpyServerOptions { TunnelForward = true, MaxSize = 720, MaxFps = 30 },
+                    jarPath);
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+                await session.ConnectAsync(cts.Token);
+                var form = new DarkLor.UI.Dialogs.RemoteScreenForm(session);
+                form.FormClosed += async (_, _) => await session.DisposeAsync();
+                form.Show(this);
+                _fleet.SetRowMessage(serial, $"Scrcpy ({ep.TransportLabel}) đang chạy");
+                _apiTab.AppendLog($"Mở Scrcpy Zero-ADB [{serial}] qua {ep.TransportLabel} ({ep.Host})");
+                return;
+            }
+            catch (Exception ex)
+            {
+                _apiTab.AppendLog($"Scrcpy Zero-ADB [{serial}] lỗi: {ex.Message}");
+                MessageBox.Show(this, $"Không thể mở Scrcpy Zero-ADB cho {serial}:\n{ex.Message}", "Scrcpy", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+        }
+
         var scrcpyPath = DarkLorTheme.ResolveAssetPath("scrcpy.exe");
         if (scrcpyPath == null)
         {
@@ -319,14 +350,30 @@ public sealed class MainForm : Form
 
         foreach (var serial in serials)
         {
-            var adb = _services.Backend.TransportFor(serial);
             foreach (var file in dlg.FileNames)
             {
-                _fleet.SetRowMessage(serial, $"Đang cài {Path.GetFileName(file)}...");
-                var output = await adb.RunAsync(serial, $"install -r \"{file}\"", CancellationToken.None);
-                var ok = output.Contains("Success", StringComparison.OrdinalIgnoreCase);
-                _fleet.SetRowMessage(serial, ok ? $"Cài OK: {Path.GetFileName(file)}" : $"Cài lỗi: {output.Trim()}");
-                _apiTab.AppendLog($"Install [{serial}] {Path.GetFileName(file)} -> {(ok ? "OK" : output.Trim())}");
+                var name = Path.GetFileName(file);
+                _fleet.SetRowMessage(serial, $"Đang cài {name}...");
+                try
+                {
+                    var output = await _services.Backend.InstallApkFileAsync(serial, file, CancellationToken.None);
+                    _fleet.SetRowMessage(serial, $"Cài OK: {name}");
+                    _apiTab.AppendLog($"Install Zero-ADB [{serial}] {name} -> {output.Trim()}");
+                }
+                catch (Exception ex)
+                {
+                    if (_services.Backend.GetEndpoint(serial) is { IsDirectTcp: true })
+                    {
+                        _fleet.SetRowMessage(serial, $"Cài lỗi: {ex.Message}");
+                        _apiTab.AppendLog($"Install [{serial}] {name} lỗi: {ex.Message}");
+                        continue;
+                    }
+                    var adb = _services.Backend.TransportFor(serial);
+                    var output = await adb.RunAsync(serial, $"install -r \"{file}\"", CancellationToken.None);
+                    var ok = output.Contains("Success", StringComparison.OrdinalIgnoreCase);
+                    _fleet.SetRowMessage(serial, ok ? $"Cài OK: {name}" : $"Cài lỗi: {output.Trim()}");
+                    _apiTab.AppendLog($"Install [{serial}] {name} -> {(ok ? "OK" : output.Trim())}");
+                }
             }
         }
     }
@@ -341,13 +388,21 @@ public sealed class MainForm : Form
         };
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
 
-        var adb = _services.Backend.TransportFor(serial);
         foreach (var file in dlg.FileNames)
         {
             var name = Path.GetFileName(file);
             _fleet.SetRowMessage(serial, $"Đang truyền {name}...");
-            await adb.RunAsync(serial, $"push \"{file}\" \"/sdcard/Download/{name}\"", CancellationToken.None);
-            _apiTab.AppendLog($"Push [{serial}] -> /sdcard/Download/{name}");
+            try
+            {
+                var remote = await _services.Backend.PushFileAsync(serial, file, name, "/sdcard/Download", CancellationToken.None);
+                _apiTab.AppendLog($"Push Zero-ADB [{serial}] -> {remote}");
+            }
+            catch
+            {
+                var adb = _services.Backend.TransportFor(serial);
+                await adb.RunAsync(serial, $"push \"{file}\" \"/sdcard/Download/{name}\"", CancellationToken.None);
+                _apiTab.AppendLog($"Push [{serial}] -> /sdcard/Download/{name}");
+            }
         }
         _fleet.SetRowMessage(serial, $"Đã truyền {dlg.FileNames.Length} file vào /sdcard/Download/");
     }
@@ -361,13 +416,20 @@ public sealed class MainForm : Form
             MessageBox.Show(this, "Không tìm thấy Assets/ADBKeyboard.apk.", "ADB Keyboard", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
-        var adb = _services.Backend.TransportFor(serial);
         _fleet.SetRowMessage(serial, "Đang cài ADBKeyboard...");
-        await adb.RunAsync(serial, $"install -r \"{apk}\"", CancellationToken.None);
-        await adb.RunAsync(serial, "shell ime enable com.android.adbkeyboard/.AdbIME", CancellationToken.None);
-        await adb.RunAsync(serial, "shell ime set com.android.adbkeyboard/.AdbIME", CancellationToken.None);
+        try
+        {
+            await _services.Backend.InstallApkFileAsync(serial, apk, CancellationToken.None);
+        }
+        catch
+        {
+            var adb = _services.Backend.TransportFor(serial);
+            await adb.RunAsync(serial, $"install -r \"{apk}\"", CancellationToken.None);
+            await adb.RunAsync(serial, "shell ime enable com.android.adbkeyboard/.AdbIME", CancellationToken.None);
+            await adb.RunAsync(serial, "shell ime set com.android.adbkeyboard/.AdbIME", CancellationToken.None);
+        }
         _fleet.SetRowMessage(serial, "ADBKeyboard sẵn sàng");
-        _apiTab.AppendLog($"ADBKeyboard đã cài & kích hoạt trên [{serial}].");
+        _apiTab.AppendLog($"ADBKeyboard đã cài trên [{serial}].");
     }
 
     private async Task UpdateIntegrityForDeviceAsync(string serial)
@@ -404,9 +466,37 @@ public sealed class MainForm : Form
     private async Task RebootDeviceAsync(string serial)
     {
         if (_services == null) return;
-        await _services.Backend.TransportFor(serial).RunAsync(serial, "reboot", CancellationToken.None);
+        try
+        {
+            await _services.Backend.RebootAsync(serial, null, CancellationToken.None);
+        }
+        catch
+        {
+            await _services.Backend.TransportFor(serial).RunAsync(serial, "reboot", CancellationToken.None);
+        }
         _fleet.SetRowMessage(serial, "Đang khởi động lại...");
         _apiTab.AppendLog($"Reboot [{serial}]");
+    }
+
+    private async Task SetAdbModeAsync(string serial, string mode)
+    {
+        if (_services == null) return;
+        try
+        {
+            var res = await _services.Backend.SetAdbModeAsync(serial, mode, CancellationToken.None);
+            var usbMode = res.TryGetValue("usb_mode", out var um) ? um : mode;
+            var adbOn = res.TryGetValue("adb_enabled", out var ae) && ae == "true";
+            var msg = adbOn ? $"Đã bật ADB bảo trì ({usbMode})" : $"Đã bật Zero-ADB ({usbMode}, adbd stopped)";
+            _fleet.SetRowMessage(serial, msg);
+            _apiTab.AppendLog($"SET_ADB_MODE [{serial}] -> {msg}");
+            await Task.Delay(1500);
+            await _fleet.RefreshDevicesAsync();
+        }
+        catch (Exception ex)
+        {
+            _fleet.SetRowMessage(serial, $"Lỗi chuyển chế độ USB: {ex.Message}");
+            _apiTab.AppendLog($"SET_ADB_MODE [{serial}] lỗi: {ex.Message}");
+        }
     }
 
     private static TabPage MakeTabPage(string title, Control child)

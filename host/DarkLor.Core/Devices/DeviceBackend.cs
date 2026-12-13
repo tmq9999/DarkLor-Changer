@@ -4,34 +4,114 @@ using DarkLor.Core.Adb;
 using DarkLor.Core.Models;
 using DarkLor.Core.Profiles;
 using DarkLor.Core.Rpc;
+using DarkLor.Core.Transport;
 
 namespace DarkLor.Core.Devices;
 
 // Resolves a device serial to an authenticated DarkLorRpcClient and runs
-// daemon RPC operations through it. One backend per host process; callers
-// supply the adb transport factory and the HMAC secret from HostConfig.
+// daemon RPC operations through it. Prefers Zero-ADB USB-Direct -> LAN fallback,
+// falling back to legacy ADB transport when no direct endpoint is registered.
 public sealed class DeviceBackend
 {
     private readonly Func<string, IAdbTransport> _transportFactory;
     private readonly string _secretHex;
+    private readonly DeviceEndpointRegistry _registry;
+    private readonly IDirectDeviceScanner? _directScanner;
     private readonly DeviceJobCoordinator _coordinator = new();
 
     public TimeSpan? RpcTimeout { get; set; }
 
-    public DeviceBackend(Func<string, IAdbTransport> transportFactory, string secretHex)
+    public DeviceBackend(
+        Func<string, IAdbTransport> transportFactory,
+        string secretHex,
+        DeviceEndpointRegistry? registry = null,
+        IDirectDeviceScanner? directScanner = null)
     {
         _transportFactory = transportFactory;
         _secretHex = secretHex;
+        _registry = registry ?? new DeviceEndpointRegistry();
+        _directScanner = directScanner;
     }
+
+    public DeviceEndpointRegistry Registry => _registry;
+
+    public DeviceEndpoint? GetEndpoint(string serial) =>
+        _registry.TryGet(serial, out var ep) ? ep : null;
 
     public async Task<DarkLorRpcClient> ConnectAsync(string serial, CancellationToken ct)
     {
-        var client = new DarkLorRpcClient(_transportFactory(serial), serial)
+        // Try USB-Direct first, then automatic LAN failover if USB was unplugged.
+        if (_registry.TryGet(serial, out var ep) && ep is { IsDirectTcp: true })
+        {
+            try
+            {
+                return await ConnectDirectAsync(ep.Host!, ep.Port, serial, ct);
+            }
+            catch (Exception ex) when (ex is SocketException or IOException or TimeoutException)
+            {
+                // Automatic failover: USB-Direct -> known LAN IP -> fresh UDP LAN discovery.
+                if (ep.Transport == DeviceTransportKind.UsbDirect &&
+                    !string.IsNullOrWhiteSpace(ep.LanIp) &&
+                    !string.Equals(ep.LanIp, ep.Host, StringComparison.OrdinalIgnoreCase))
+                {
+                    try
+                    {
+                        var lanClient = await ConnectDirectAsync(ep.LanIp, ep.Port, serial, ct);
+                        _registry.ForceSet(ep with { Transport = DeviceTransportKind.Lan, Host = ep.LanIp });
+                        return lanClient;
+                    }
+                    catch
+                    {
+                        // Continue to fresh discovery fallback.
+                    }
+                }
+
+                var refreshed = await TryRediscoverDirectAsync(serial, ct);
+                if (refreshed is { IsDirectTcp: true })
+                {
+                    var client = await ConnectDirectAsync(refreshed.Host!, refreshed.Port, serial, ct);
+                    _registry.ForceSet(refreshed);
+                    return client;
+                }
+                throw;
+            }
+        }
+
+        // Legacy ADB transport fallback
+        var adbClient = new DarkLorRpcClient(_transportFactory(serial), serial)
+        {
+            RpcTimeout = RpcTimeout,
+        };
+        await adbClient.ConnectAndAuthenticateAsync(_secretHex, ct);
+        return adbClient;
+    }
+
+    private async Task<DarkLorRpcClient> ConnectDirectAsync(string host, int port, string serial, CancellationToken ct)
+    {
+        var client = new DarkLorRpcClient(host, port, serial, async ct2 =>
+        {
+            var ep = await TryRediscoverDirectAsync(serial, ct2);
+            return ep is { IsDirectTcp: true } ? (ep.Host!, ep.Port) : ((string, int)?)null;
+        })
         {
             RpcTimeout = RpcTimeout,
         };
         await client.ConnectAndAuthenticateAsync(_secretHex, ct);
         return client;
+    }
+
+    private async Task<DeviceEndpoint?> TryRediscoverDirectAsync(string serial, CancellationToken ct)
+    {
+        if (_directScanner == null || string.IsNullOrWhiteSpace(_secretHex)) return null;
+        try
+        {
+            var found = await _directScanner.DiscoverAsync(_secretHex, TimeSpan.FromMilliseconds(450), ct);
+            return found.FirstOrDefault(e => string.Equals(e.Serial, serial, StringComparison.OrdinalIgnoreCase));
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     public Task<JobResult> WriteAsync(string serial, string opName, Func<DarkLorRpcClient, CancellationToken, Task> work, CancellationToken ct)
@@ -266,8 +346,70 @@ public sealed class DeviceBackend
         return await client.GetStatusAsync(ct);
     }
 
-    // Direct adb transport for operations that don't go through the daemon RPC
-    // (pm install, input injection, file push/pull).
+    public async Task<IReadOnlyList<string>> ListPackagesAsync(string serial, bool includeSystem, CancellationToken ct)
+    {
+        await using var client = await ConnectAsync(serial, ct);
+        return await client.ListPackagesAsync(includeSystem, ct);
+    }
+
+    public async Task<string> InstallApkFileAsync(string serial, string localApkPath, CancellationToken ct)
+    {
+        await using var fs = File.OpenRead(localApkPath);
+        await using var client = await ConnectAsync(serial, ct);
+        return await client.InstallApkAsync(fs, ct);
+    }
+
+    public async Task<IReadOnlyDictionary<string, string>> UninstallPackagesAsync(string serial, IReadOnlyList<string> packages, CancellationToken ct)
+    {
+        await using var client = await ConnectAsync(serial, ct);
+        return await client.UninstallPackagesAsync(packages, ct);
+    }
+
+    public async Task<IReadOnlyDictionary<string, string>> WipePackagesAsync(string serial, IReadOnlyList<string> packages, CancellationToken ct)
+    {
+        await using var client = await ConnectAsync(serial, ct);
+        return await client.WipePackagesAsync(packages, ct);
+    }
+
+    public async Task<string> PushFileAsync(string serial, string localPath, string? remoteFileName = null, string? destDir = null, CancellationToken ct = default)
+    {
+        var name = string.IsNullOrWhiteSpace(remoteFileName) ? Path.GetFileName(localPath) : remoteFileName;
+        await using var fs = File.OpenRead(localPath);
+        await using var client = await ConnectAsync(serial, ct);
+        return await client.PushFileAsync(name, fs, destDir, ct);
+    }
+
+    public async Task InputTextAsync(string serial, string text, bool useBase64, CancellationToken ct)
+    {
+        await using var client = await ConnectAsync(serial, ct);
+        await client.InputTextAsync(text, useBase64, ct);
+    }
+
+    public async Task OpenUrlAsync(string serial, string url, CancellationToken ct)
+    {
+        await using var client = await ConnectAsync(serial, ct);
+        await client.OpenUrlAsync(url, ct);
+    }
+
+    public async Task RebootAsync(string serial, string? target = null, CancellationToken ct = default)
+    {
+        await using var client = await ConnectAsync(serial, ct);
+        await client.RebootAsync(target, ct);
+    }
+
+    public async Task<IReadOnlyDictionary<string, string>> SetAdbModeAsync(string serial, string mode, CancellationToken ct)
+    {
+        await using var client = await ConnectAsync(serial, ct);
+        return await client.SetAdbModeAsync(mode, ct);
+    }
+
+    public async Task SetHideDevOptionsAsync(string serial, bool hide, CancellationToken ct)
+    {
+        await using var client = await ConnectAsync(serial, ct);
+        await client.SetHideDevOptionsAsync(hide, ct);
+    }
+
+    // Legacy adb transport fallback for older ROM builds.
     public IAdbTransport TransportFor(string serial) => _transportFactory(serial);
 
     private async Task<OperationResult?> VerifyIdentityAsync(

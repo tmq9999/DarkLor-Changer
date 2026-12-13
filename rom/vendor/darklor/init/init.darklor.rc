@@ -11,10 +11,44 @@ on post-fs
     chown root keystore /cache/darklor/ks
     chmod 0770 /cache/darklor/ks
     restorecon_recursive /cache/darklor
+    setprop sys.darklor.hw_serial ${ro.boot.serialno}
 
 on post-fs-data
     darklor_pending_wipe
     exec_start darklor_failclosed
+
+# Zero-ADB USB mode triggers driven by darklord via sys.darklor.usb_mode
+on property:sys.darklor.usb_mode=rndis
+    stop adbd
+    setprop persist.sys.usb.config rndis
+    setprop sys.usb.config rndis
+
+on property:sys.darklor.usb_mode=ncm
+    stop adbd
+    setprop persist.sys.usb.config ncm
+    setprop sys.usb.config ncm
+
+on property:sys.darklor.usb_mode=rndis_adb
+    setprop persist.sys.usb.config rndis,adb
+    setprop sys.usb.config rndis,adb
+    start adbd
+
+on property:sys.darklor.usb_mode=ncm_adb
+    setprop persist.sys.usb.config ncm,adb
+    setprop sys.usb.config ncm,adb
+    start adbd
+
+on property:sys.darklor.usb_mode=adb
+    setprop persist.sys.usb.config adb
+    setprop sys.usb.config adb
+    start adbd
+
+# Zero-ADB Scrcpy server lifecycle triggers (runs as u:r:shell:s0 without adbd)
+on property:sys.darklor.scrcpy=start
+    restart darklor_scrcpy
+
+on property:sys.darklor.scrcpy=stop
+    stop darklor_scrcpy
 
 service darklor_early_init /system/bin/darklord --early-init
     disabled
@@ -30,9 +64,16 @@ service darklor_failclosed /system/bin/darklor_failclosed.sh
     group root
     seclabel u:r:darklord:s0
 
+service darklor_scrcpy /system/bin/sh /system/bin/darklor_scrcpy.sh
+    disabled
+    oneshot
+    user shell
+    group shell input graphics log adb sdcard_rw media_rw inet net_bt_admin net_bt readproc
+    seclabel u:r:shell:s0
+
 service darklord /system/bin/darklord
     class main
     user root
-    group root shell
+    group root shell inet net_admin net_raw
     socket darklord stream+listen 0660 root shell u:object_r:darklord_socket:s0
     seclabel u:r:darklord:s0

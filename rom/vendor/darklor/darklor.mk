@@ -10,6 +10,7 @@ PRODUCT_PACKAGES += \
 PRODUCT_COPY_FILES += \
     vendor/darklor/init/init.darklor.rc:$(TARGET_COPY_OUT_SYSTEM)/etc/init/init.darklor.rc \
     vendor/darklor/init/darklor_failclosed.sh:$(TARGET_COPY_OUT_SYSTEM)/bin/darklor_failclosed.sh \
+    vendor/darklor/init/darklor_scrcpy.sh:$(TARGET_COPY_OUT_SYSTEM)/bin/darklor_scrcpy.sh \
     $(DARKLOR_GENERATED_DIR)/darklor_auth.key:$(TARGET_COPY_OUT_SYSTEM)/etc/darklor_auth.key \
     $(DARKLOR_GENERATED_DIR)/adb_keys:$(TARGET_COPY_OUT_SYSTEM)/adb_keys
 

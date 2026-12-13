@@ -39,6 +39,7 @@ public sealed class DeviceFleetPanel : UserControl
     public event Func<string, Task>? UpdateIntegrityRequested;
     public event Func<string, Task>? SelfAuditRequested;
     public event Func<string, Task>? RebootRequested;
+    public event Func<string, string, Task>? SetAdbModeRequested;
 
     private readonly List<string> _deviceRows = new();
 
@@ -129,8 +130,8 @@ public sealed class DeviceFleetPanel : UserControl
             Padding = new Padding(0, 4, 0, 2),
         };
 
-        _btnRefresh.Text = "Quét USB";
-        DarkLorTheme.StyleButton(_btnRefresh, DarkLorTheme.AccentBlue, 92, 30);
+        _btnRefresh.Text = "Quét USB / LAN";
+        DarkLorTheme.StyleButton(_btnRefresh, DarkLorTheme.AccentBlue, 118, 30);
         _btnRefresh.Click += async (_, _) => await RefreshDevicesAsync();
 
         _btnChangeAll.Text = "Change ALL";
@@ -215,8 +216,8 @@ public sealed class DeviceFleetPanel : UserControl
         });
         _grid.Columns.Add(new DataGridViewTextBoxColumn
         {
-            HeaderText = "Status",
-            Width = 68,
+            HeaderText = "Kết nối",
+            Width = 86,
             AutoSizeMode = DataGridViewAutoSizeColumnMode.None,
             ReadOnly = true,
         });
@@ -248,7 +249,7 @@ public sealed class DeviceFleetPanel : UserControl
         _grid.Columns.Add(new DataGridViewTextBoxColumn
         {
             HeaderText = "Integrity",
-            Width = 105,
+            Width = 124,
             AutoSizeMode = DataGridViewAutoSizeColumnMode.None,
             ReadOnly = true,
         });
@@ -377,6 +378,9 @@ public sealed class DeviceFleetPanel : UserControl
         AddItem("Update Integrity (Auto Keybox / PIF)", async s => { if (UpdateIntegrityRequested != null) await UpdateIntegrityRequested(s); });
         AddItem("Tự kiểm tra toàn vẹn (5 lớp)", async s => { if (SelfAuditRequested != null) await SelfAuditRequested(s); });
         _rowMenu.Items.Add(new ToolStripSeparator());
+        AddItem("Chế độ Zero-ADB (USB-Direct, tắt ADB)", async s => { if (SetAdbModeRequested != null) await SetAdbModeRequested(s, "off"); });
+        AddItem("Bật ADB bảo trì (USB-Direct + ADB)", async s => { if (SetAdbModeRequested != null) await SetAdbModeRequested(s, "on"); });
+        _rowMenu.Items.Add(new ToolStripSeparator());
         AddItem("Khởi động lại (Reboot)", async s => { if (RebootRequested != null) await RebootRequested(s); });
         AddSync("Copy Serial", s => Clipboard.SetText(s));
     }
@@ -446,11 +450,12 @@ public sealed class DeviceFleetPanel : UserControl
         }
 
         if (IsHandleCreated) _btnRefresh.Enabled = false;
-        SetStatus("Đang quét USB...", DarkLorTheme.AccentBlue);
+        SetStatus("Đang quét USB / LAN...", DarkLorTheme.AccentBlue);
         try
         {
             var prevSel = SelectedSerial;
-            var serials = await _services.DeviceManager.ScanDevicesAsync(CancellationToken.None);
+            var endpoints = await _services.DeviceManager.ScanEndpointsAsync(CancellationToken.None);
+            var serials = endpoints.Select(e => e.Serial).ToArray();
             _deviceRows.Clear();
             _deviceRows.AddRange(serials);
 
@@ -459,19 +464,20 @@ public sealed class DeviceFleetPanel : UserControl
                 _grid.Rows.Clear();
                 int idx = 0;
                 int selectRow = 0;
-                foreach (var serial in serials)
+                foreach (var ep in endpoints)
                 {
+                    var serial = ep.Serial;
                     idx++;
-                    string model = "—";
-                    string status = "online";
+                    string model = !string.IsNullOrWhiteSpace(ep.Model) ? ep.Model! : "—";
+                    string status = ep.TransportLabel;
                     string integrity = "—";
-                    string msg = "online";
+                    string msg = ep.IsDirectTcp ? $"{ep.TransportLabel} {ep.Host}:{ep.Port}" : "ADB online";
                     bool checkedState = true;
                     string savedProxy = _prefs.DeviceProxies.TryGetValue(serial, out var p) ? p : string.Empty;
 
                     try
                     {
-                        using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(1500));
+                        using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(1800));
                         var st = await _services.Backend.StatusAsync(serial, cts.Token);
                         st.TryGetValue("active_model", out var activeModel);
                         st.TryGetValue("model", out var m);
@@ -485,9 +491,13 @@ public sealed class DeviceFleetPanel : UserControl
                         var kbLoaded = (st.TryGetValue("keybox_present", out var kbv) || st.TryGetValue("keybox_loaded", out kbv)) && (kbv == "true" || kbv == "1");
                         var pifLoaded = (st.TryGetValue("pif_present", out var pv) || st.TryGetValue("pif_loaded", out pv)) && (pv == "true" || pv == "1");
                         var proxyOn = st.TryGetValue("proxy_active", out var px) && (px == "true" || px == "1");
+                        var adbdOff = st.TryGetValue("adbd_running", out var adbRun) && adbRun == "false";
                         integrity = $"KB:{(kbLoaded ? "Yes" : "No")} · PIF:{(pifLoaded ? "Yes" : "No")}";
-                        status = "ready";
-                        msg = proxyOn ? "darklord OK · Proxy ON" : "darklord OK";
+                        var liveEp = _services.Backend.GetEndpoint(serial) ?? ep;
+                        status = liveEp.TransportLabel;
+                        var hostTag = liveEp.IsDirectTcp ? $" ({liveEp.Host})" : "";
+                        var zeroTag = adbdOff ? " · Zero-ADB" : "";
+                        msg = proxyOn ? $"darklord OK{hostTag}{zeroTag} · Proxy ON" : $"darklord OK{hostTag}{zeroTag}";
                     }
                     catch
                     {
@@ -508,13 +518,13 @@ public sealed class DeviceFleetPanel : UserControl
                     SelectedDeviceChanged?.Invoke(_grid.Rows[selectRow].Cells[2].Value?.ToString() ?? string.Empty);
                 }
             }
-            else if (serials.Count > 0)
+            else if (serials.Length > 0)
             {
                 SelectedDeviceChanged?.Invoke(serials[0]);
             }
 
-            OnlineCountChanged?.Invoke(serials.Count);
-            SetStatus($"Đã quét: {serials.Count} thiết bị", serials.Count > 0 ? DarkLorTheme.AccentGreen : DarkLorTheme.TextMuted);
+            OnlineCountChanged?.Invoke(serials.Length);
+            SetStatus($"Đã quét: {serials.Length} thiết bị", serials.Length > 0 ? DarkLorTheme.AccentGreen : DarkLorTheme.TextMuted);
         }
         catch (Exception ex)
         {

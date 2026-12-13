@@ -26,7 +26,10 @@ public sealed record RestoreStreamProof(long BytesSent, string Sha256Hex);
 
 public sealed class DarkLorRpcClient : IAsyncDisposable
 {
-    private readonly IAdbTransport _transport;
+    private readonly IAdbTransport? _transport;
+    private string? _directHost;
+    private int _directPort;
+    private readonly Func<CancellationToken, Task<(string Host, int Port)?>>? _reconnectResolver;
     private readonly string _hwSerial;
     private TcpClient? _client;
     private NetworkStream? _stream;
@@ -39,6 +42,22 @@ public sealed class DarkLorRpcClient : IAsyncDisposable
         _transport = transport;
         _hwSerial = hwSerial;
     }
+
+    public DarkLorRpcClient(
+        string directHost,
+        int directPort,
+        string hwSerial,
+        Func<CancellationToken, Task<(string Host, int Port)?>>? reconnectResolver = null)
+    {
+        _directHost = directHost;
+        _directPort = directPort;
+        _hwSerial = hwSerial;
+        _reconnectResolver = reconnectResolver;
+    }
+
+    public bool IsDirectTcp => !string.IsNullOrWhiteSpace(_directHost);
+    public string? DirectHost => _directHost;
+    public int DirectPort => _directPort;
 
     public string? CurrentSecret { get; private set; }
     public TimeSpan? RpcTimeout { get; set; }
@@ -105,14 +124,57 @@ public sealed class DarkLorRpcClient : IAsyncDisposable
             throw new DarkLorRpcException("APPLY_AND_REBOOT", "ERR_REBOOT_FAILED", "APPLY_AND_REBOOT reported rebooting=false");
 
         await CloseConnectionAsync(ct);
-        var state = await _transport.WaitForRebootAsync(_hwSerial, preRebootBootId, bootTimeout, ct);
-        if (state != "device") throw new TimeoutException("Device did not return online");
         _authenticated = false;
-        await ConnectAndAuthenticateAsync(CurrentSecret ?? throw new InvalidOperationException("secret unavailable"), ct);
+        var secret = CurrentSecret ?? throw new InvalidOperationException("secret unavailable");
+        if (IsDirectTcp)
+        {
+            await WaitForDirectRebootAndReconnectAsync(secret, bootTimeout, ct);
+        }
+        else
+        {
+            var state = await _transport!.WaitForRebootAsync(_hwSerial, preRebootBootId, bootTimeout, ct);
+            if (state != "device") throw new TimeoutException("Device did not return online");
+            await ConnectAndAuthenticateAsync(secret, ct);
+        }
+    }
+
+    private async Task WaitForDirectRebootAndReconnectAsync(string secretHex, TimeSpan bootTimeout, CancellationToken ct)
+    {
+        var deadline = DateTimeOffset.UtcNow + bootTimeout;
+        // Wait briefly so we don't accidentally reconnect before the kernel tears down TCP during shutdown.
+        await Task.Delay(TimeSpan.FromSeconds(5), ct);
+        Exception? lastErr = null;
+        while (DateTimeOffset.UtcNow < deadline && !ct.IsCancellationRequested)
+        {
+            try
+            {
+                if (_reconnectResolver != null)
+                {
+                    var resolved = await _reconnectResolver(ct);
+                    if (resolved.HasValue)
+                    {
+                        _directHost = resolved.Value.Host;
+                        _directPort = resolved.Value.Port;
+                    }
+                }
+                using var attemptCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                attemptCts.CancelAfter(TimeSpan.FromSeconds(3));
+                await ConnectAndAuthenticateAsync(secretHex, attemptCts.Token);
+                return;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                lastErr = ex;
+                await CloseConnectionAsync(CancellationToken.None);
+                await Task.Delay(TimeSpan.FromSeconds(1), ct);
+            }
+        }
+        throw new TimeoutException($"Device {_hwSerial} did not return online over USB/LAN within {bootTimeout.TotalSeconds:F0}s: {lastErr?.Message}");
     }
 
     private async Task<string?> TryReadBootIdAsync(CancellationToken ct)
     {
+        if (_transport == null) return null;
         try
         {
             var raw = await _transport.ShellAsync(_hwSerial, "cat /proc/sys/kernel/random/boot_id", ct);
@@ -322,6 +384,131 @@ public sealed class DarkLorRpcClient : IAsyncDisposable
         return r.DataAll();
     }
 
+    public async Task<IReadOnlyList<string>> ListPackagesAsync(bool includeSystem, CancellationToken ct)
+    {
+        var r = await SendAuthed("LIST_PACKAGES", new()
+        {
+            ["scope"] = includeSystem ? "all" : "third_party",
+        }, ct);
+        EnsureOk(r, "LIST_PACKAGES");
+        var raw = r.Data("packages") ?? string.Empty;
+        return raw.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+    }
+
+    public async Task<string> InstallApkAsync(Stream apkStream, CancellationToken ct)
+    {
+        var r = await SendAuthed("INSTALL_APK", new(), ct, streamBody: apkStream);
+        EnsureOk(r, "INSTALL_APK");
+        return r.Data("output") ?? "Success";
+    }
+
+    public async Task<IReadOnlyDictionary<string, string>> UninstallPackagesAsync(IReadOnlyList<string> packages, CancellationToken ct)
+    {
+        var r = await SendAuthed("UNINSTALL_PACKAGE", new()
+        {
+            ["packages"] = string.Join(',', packages),
+        }, ct);
+        EnsureOk(r, "UNINSTALL_PACKAGE");
+        return r.DataAll();
+    }
+
+    public async Task<IReadOnlyDictionary<string, string>> WipePackagesAsync(IReadOnlyList<string> packages, CancellationToken ct)
+    {
+        var r = await SendAuthed("WIPE_PACKAGE", new()
+        {
+            ["packages"] = string.Join(',', packages),
+        }, ct);
+        EnsureOk(r, "WIPE_PACKAGE");
+        return r.DataAll();
+    }
+
+    public async Task<string> PushFileAsync(string filename, Stream content, string? destDir, CancellationToken ct)
+    {
+        var payload = new Dictionary<string, string> { ["filename"] = filename };
+        if (!string.IsNullOrWhiteSpace(destDir)) payload["dest_dir"] = destDir;
+        var r = await SendAuthed("PUSH_FILE", payload, ct, streamBody: content);
+        EnsureOk(r, "PUSH_FILE");
+        return r.Data("path") ?? filename;
+    }
+
+    public async Task InputTextAsync(string text, bool useBase64, CancellationToken ct)
+    {
+        var payload = useBase64
+            ? new Dictionary<string, string> { ["text_b64"] = Convert.ToBase64String(Encoding.UTF8.GetBytes(text)) }
+            : new Dictionary<string, string> { ["text"] = text };
+        var r = await SendAuthed("INPUT_TEXT", payload, ct);
+        EnsureOk(r, "INPUT_TEXT");
+    }
+
+    public async Task OpenUrlAsync(string url, CancellationToken ct)
+    {
+        var r = await SendAuthed("OPEN_URL", new() { ["url"] = url }, ct);
+        EnsureOk(r, "OPEN_URL");
+    }
+
+    public async Task RebootAsync(string? target, CancellationToken ct)
+    {
+        var payload = new Dictionary<string, string>();
+        if (!string.IsNullOrWhiteSpace(target)) payload["target"] = target;
+        var r = await SendAuthed("REBOOT", payload, ct);
+        EnsureOk(r, "REBOOT");
+    }
+
+    public async Task<IReadOnlyDictionary<string, string>> SetAdbModeAsync(string mode, CancellationToken ct)
+    {
+        var r = await SendAuthed("SET_ADB_MODE", new() { ["mode"] = mode }, ct);
+        EnsureOk(r, "SET_ADB_MODE");
+        return r.DataAll();
+    }
+
+    public async Task SetHideDevOptionsAsync(bool hide, CancellationToken ct)
+    {
+        var r = await SendAuthed("SET_HIDE_DEV_OPTIONS", new() { ["enabled"] = hide ? "1" : "0" }, ct);
+        EnsureOk(r, "SET_HIDE_DEV_OPTIONS");
+    }
+
+    public async Task StartScreenStreamAsync(
+        uint scid,
+        int maxSize = 720,
+        int maxFps = 30,
+        int videoBitRate = 4_000_000,
+        bool control = true,
+        bool stayAwake = true,
+        bool powerOn = true,
+        CancellationToken ct = default)
+    {
+        var r = await SendAuthed("START_SCREEN_STREAM", new()
+        {
+            ["scid"] = $"{scid:x8}",
+            ["max_size"] = maxSize.ToString(),
+            ["max_fps"] = maxFps.ToString(),
+            ["video_bit_rate"] = videoBitRate.ToString(),
+            ["control"] = control ? "1" : "0",
+            ["stay_awake"] = stayAwake ? "1" : "0",
+            ["power_on"] = powerOn ? "1" : "0",
+        }, ct);
+        EnsureOk(r, "START_SCREEN_STREAM");
+    }
+
+    public async Task StopScreenStreamAsync(CancellationToken ct = default)
+    {
+        var r = await SendAuthed("STOP_SCREEN_STREAM", new(), ct);
+        EnsureOk(r, "STOP_SCREEN_STREAM");
+    }
+
+    // Attaches this authenticated TCP connection to scrcpy_<scid> in raw byte-splice mode
+    // and transfers ownership of the underlying TcpClient to the caller.
+    public async Task<TcpClient> AttachScreenStreamAsync(uint scid, CancellationToken ct = default)
+    {
+        var r = await SendAuthed("ATTACH_SCREEN_STREAM", new() { ["scid"] = $"{scid:x8}" }, ct);
+        EnsureOk(r, "ATTACH_SCREEN_STREAM");
+        var rawClient = _client ?? throw new InvalidOperationException("No active TCP connection to attach");
+        _client = null;
+        _stream = null;
+        _authenticated = false;
+        return rawClient;
+    }
+
     private Task<RpcResponse> SendAuthed(string cmd, Dictionary<string, string> payload, CancellationToken ct, Stream? streamBody = null, Stream? bodyDest = null)
     {
         EnsureAuth();
@@ -365,9 +552,16 @@ public sealed class DarkLorRpcClient : IAsyncDisposable
 
     private async Task ConnectAsync(CancellationToken ct)
     {
-        _forwardPort = await _transport.ForwardAsync(_hwSerial, "localfilesystem:/dev/socket/darklord", ct);
-        _client = new TcpClient();
-        await _client.ConnectAsync("127.0.0.1", _forwardPort, ct);
+        _client = new TcpClient { NoDelay = true };
+        if (IsDirectTcp)
+        {
+            await _client.ConnectAsync(_directHost!, _directPort, ct);
+        }
+        else
+        {
+            _forwardPort = await _transport!.ForwardAsync(_hwSerial, "localfilesystem:/dev/socket/darklord", ct);
+            await _client.ConnectAsync("127.0.0.1", _forwardPort, ct);
+        }
         _stream = _client.GetStream();
     }
 
@@ -377,7 +571,7 @@ public sealed class DarkLorRpcClient : IAsyncDisposable
         try { _client?.Dispose(); } catch { }
         _stream = null;
         _client = null;
-        if (_forwardPort != 0)
+        if (_forwardPort != 0 && _transport != null)
         {
             try { await _transport.RemoveForwardAsync(_hwSerial, _forwardPort, ct); } catch { }
             _forwardPort = 0;

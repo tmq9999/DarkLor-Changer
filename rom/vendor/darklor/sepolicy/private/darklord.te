@@ -13,15 +13,20 @@ allow darklord darklor_data_file:dir create_dir_perms;
 allow darklord darklor_ctl_device:chr_file rw_file_perms;
 allow darklord darklord_socket:sock_file create_file_perms;
 allow darklord self:unix_stream_socket { create_socket_perms_no_ioctl listen accept };
+allow darklord self:tcp_socket { create_socket_perms_no_ioctl listen accept };
+allow darklord self:udp_socket { create_socket_perms };
+allowxperm darklord self:udp_socket ioctl { SIOCGIFFLAGS SIOCGIFADDR SIOCSIFFLAGS SIOCSIFADDR SIOCSIFNETMASK SIOCSIFBRDADDR };
 allow darklord self:netlink_route_socket { create_socket_perms_no_ioctl bind nlmsg_read nlmsg_write };
+r_dir_file(darklord, sysfs_net)
+allow darklord sysfs:lnk_file r_file_perms;
 allow darklord node:tcp_socket node_bind;
 allow darklord node:udp_socket node_bind;
 allow darklord port:tcp_socket name_bind;
 allow darklord port:udp_socket name_bind;
 allow darklord netd:unix_stream_socket connectto;
 allow darklord proc_net:file { open read getattr };
-# root control daemon crosses DAC boundaries for /data wipe, /cache management, and TPROXY netfilter rules
-allow darklord self:global_capability_class_set { dac_override dac_read_search chown fowner sys_admin net_admin net_raw };
+# root control daemon crosses DAC boundaries for /data wipe, /cache management, USB DHCP (:67), and TPROXY netfilter rules
+allow darklord self:global_capability_class_set { dac_override dac_read_search chown fowner sys_admin net_admin net_raw net_bind_service };
 # /cache/darklor lives under the cache partition root — daemon must traverse it
 allow darklord cache_file:dir { search read getattr };
 
@@ -36,16 +41,22 @@ binder_call(darklord, system_server)
 # and writes `cmd activity broadcast` stdout directly to the pipe fd created by darklord.
 binder_call(system_server, darklord)
 allow system_server darklord:fd use;
-allow system_server darklord:fifo_file { getattr write };
+allow system_server darklord:fifo_file { getattr read write };
 allow darklord package_service:service_manager find;
 allow darklord activity_service:service_manager find;
+allow darklord input_service:service_manager find;
+allow darklord settings_service:service_manager find;
+allow darklord content_service:service_manager find;
 
-# Selective cleanup of sdcard/media tracking dotfiles and /data/system dir traversal
+# Zero-ADB Scrcpy bridge: splice directly to shell's abstract scrcpy_* socket (jar/args staged in /cache/darklor)
+allow darklord shell:unix_stream_socket connectto;
+
+# Selective cleanup and PUSH_FILE to sdcard/media Download directory and /data/system dir traversal
 allow darklord system_data_file:dir rw_dir_perms;
-allow darklord media_rw_data_file:dir { rw_dir_perms rmdir };
-allow darklord media_rw_data_file:file { getattr r_file_perms unlink };
-allow darklord { sdcard_type fuse }:dir { rw_dir_perms rmdir };
-allow darklord { sdcard_type fuse }:file { getattr r_file_perms unlink };
+allow darklord media_rw_data_file:dir { create_dir_perms rmdir };
+allow darklord media_rw_data_file:file { create_file_perms unlink };
+allow darklord { sdcard_type fuse }:dir { create_dir_perms rmdir };
+allow darklord { sdcard_type fuse }:file { create_file_perms unlink };
 allow darklord { storage_file mnt_user_file }:dir r_dir_perms;
 allow darklord { storage_file mnt_user_file }:lnk_file r_file_perms;
 
@@ -53,6 +64,9 @@ allow darklord { storage_file mnt_user_file }:lnk_file r_file_perms;
 set_prop(darklord, exported_system_prop)
 set_prop(darklord, system_prop)
 set_prop(darklord, powerctl_prop)
+set_prop(darklord, usb_control_prop)
+set_prop(darklord, ctl_adbd_prop)
 
-# Silence benign libbase/init kmsg logging noise without opening kmsg_device access
+# Silence benign libbase/init kmsg logging and ip rt_tables lookup noise
 dontaudit darklord kmsg_device:chr_file write;
+dontaudit darklord net_data_file:dir search;
