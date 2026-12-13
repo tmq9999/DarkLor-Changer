@@ -13,3 +13,6 @@ PRODUCT_COPY_FILES += \
     $(DARKLOR_GENERATED_DIR)/darklor_auth.key:$(TARGET_COPY_OUT_SYSTEM)/etc/darklor_auth.key \
     $(DARKLOR_GENERATED_DIR)/adb_keys:$(TARGET_COPY_OUT_SYSTEM)/adb_keys
 
+# Optional out-of-git GApps prebuilts staged by rom/scripts/stage_gapps.sh
+$(call inherit-product-if-exists, $(DARKLOR_GENERATED_DIR)/gapps/gapps.mk)
+

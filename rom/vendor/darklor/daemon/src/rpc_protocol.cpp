@@ -1,25 +1,29 @@
 #include "darklor/rpc_protocol.h"
 
-#include "darklor/darklor_num.h"
-
 #include "darklor/backup_stream.h"
+#include "darklor/darklor_num.h"
+#include "darklor/early_init.h"
 #include "darklor/profile_kv.h"
 #include "darklor/sha256.h"
 #include "darklor/tproxy_manager.h"
 #include "darklor/wipe_engine.h"
-#include "darklor/early_init.h"
 
+#ifdef __ANDROID__
 #include <android-base/properties.h>
+#endif
 
 #include <algorithm>
 #include <array>
 #include <cerrno>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
 #include <random>
-#include <sys/stat.h>
+#include <set>
+#include <stdexcept>
 #include <sys/random.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 namespace darklor {
@@ -68,24 +72,22 @@ std::string SerializeStringMap(const std::map<std::string, std::string>& map) {
     return out;
 }
 
-std::optional<std::string> JsonGetString(std::string_view json, std::string_view key) {
-    const std::string needle = "\"" + std::string(key) + "\"";
-    size_t pos = json.find(needle);
-    if (pos == std::string_view::npos) {
+int HexDigitValue(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+std::optional<std::string> ParseJsonStringAt(std::string_view json, size_t* pos) {
+    if (pos == nullptr || *pos >= json.size() || json[*pos] != '"') {
         return std::nullopt;
     }
-    pos = json.find(':', pos + needle.size());
-    if (pos == std::string_view::npos) {
-        return std::nullopt;
-    }
-    pos = json.find('"', pos + 1);
-    if (pos == std::string_view::npos) {
-        return std::nullopt;
-    }
+    ++(*pos);
     std::string out;
     bool escape = false;
-    for (++pos; pos < json.size(); ++pos) {
-        const char c = json[pos];
+    while (*pos < json.size()) {
+        const char c = json[(*pos)++];
         if (escape) {
             switch (c) {
                 case 'n': out.push_back('\n'); break;
@@ -94,9 +96,19 @@ std::optional<std::string> JsonGetString(std::string_view json, std::string_view
                 case 'b': out.push_back('\b'); break;
                 case 'f': out.push_back('\f'); break;
                 case 'u':
-                    if (pos + 4 >= json.size()) return std::nullopt;
-                    pos += 4;
-                    out.push_back('?');
+                    if (*pos + 4 > json.size()) return std::nullopt;
+                    {
+                        const int h0 = HexDigitValue(json[*pos]);
+                        const int h1 = HexDigitValue(json[*pos + 1]);
+                        const int h2 = HexDigitValue(json[*pos + 2]);
+                        const int h3 = HexDigitValue(json[*pos + 3]);
+                        if (h0 == 0 && h1 == 0 && h2 >= 0 && h3 >= 0) {
+                            out.push_back(static_cast<char>((h2 << 4) | h3));
+                        } else {
+                            out.push_back('?');
+                        }
+                        *pos += 4;
+                    }
                     break;
                 default: out.push_back(c); break;
             }
@@ -113,6 +125,21 @@ std::optional<std::string> JsonGetString(std::string_view json, std::string_view
         out.push_back(c);
     }
     return std::nullopt;
+}
+
+std::optional<std::string> JsonGetString(std::string_view json, std::string_view key) {
+    const std::string needle = "\"" + std::string(key) + "\"";
+    size_t pos = json.find(needle);
+    if (pos == std::string_view::npos) {
+        return std::nullopt;
+    }
+    pos = json.find(':', pos + needle.size());
+    if (pos == std::string_view::npos) {
+        return std::nullopt;
+    }
+    ++pos;
+    while (pos < json.size() && IsSpaceAscii(json[pos])) ++pos;
+    return ParseJsonStringAt(json, &pos);
 }
 
 std::optional<uint64_t> JsonGetUint(std::string_view json, std::string_view key) {
@@ -165,6 +192,43 @@ std::optional<size_t> FindMatchingBrace(std::string_view json, size_t open) {
     return std::nullopt;
 }
 
+bool HasTopLevelJsonKey(std::string_view json, std::string_view key) {
+    if (json.size() < 2 || json.front() != '{') return false;
+    int depth = 0;
+    bool in_string = false;
+    bool escape = false;
+    for (size_t i = 0; i < json.size(); ++i) {
+        const char c = json[i];
+        if (in_string) {
+            if (escape) {
+                escape = false;
+            } else if (c == '\\') {
+                escape = true;
+            } else if (c == '"') {
+                in_string = false;
+            }
+            continue;
+        }
+        if (c == '{' || c == '[') {
+            ++depth;
+        } else if (c == '}' || c == ']') {
+            --depth;
+        } else if (c == '"' && depth == 1) {
+            size_t pos = i;
+            const auto parsed = ParseJsonStringAt(json, &pos);
+            if (!parsed.has_value()) return false;
+            while (pos < json.size() && IsSpaceAscii(json[pos])) ++pos;
+            if (pos < json.size() && json[pos] == ':' && *parsed == key) {
+                return true;
+            }
+            i = pos - 1;
+        } else if (c == '"') {
+            in_string = true;
+        }
+    }
+    return false;
+}
+
 std::map<std::string, std::string> ParseStringMap(std::string_view object) {
     std::map<std::string, std::string> out;
     size_t pos = object.find('{');
@@ -172,35 +236,26 @@ std::map<std::string, std::string> ParseStringMap(std::string_view object) {
         return out;
     }
     ++pos;
+    bool first = true;
     while (pos < object.size()) {
         while (pos < object.size() && IsSpaceAscii(object[pos])) ++pos;
         if (pos >= object.size() || object[pos] == '}') break;
-        if (object[pos] != '"') break;
-        const size_t key_start = ++pos;
-        while (pos < object.size() && object[pos] != '"') ++pos;
-        if (pos >= object.size()) break;
-        const std::string key(object.substr(key_start, pos - key_start));
-        pos = object.find(':', pos + 1);
-        if (pos == std::string_view::npos) break;
-        pos = object.find('"', pos + 1);
-        if (pos == std::string_view::npos) break;
-        ++pos;
-        bool escape = false;
-        std::string value;
-        while (pos < object.size()) {
-            const char c = object[pos++];
-            if (escape) {
-                value.push_back(c == 'n' ? '\n' : c == 'r' ? '\r' : c == 't' ? '\t' : c);
-                escape = false;
-            } else if (c == '\\') {
-                escape = true;
-            } else if (c == '"') {
-                break;
-            } else {
-                value.push_back(c);
-            }
+        if (!first) {
+            if (object[pos] != ',') break;
+            ++pos;
+            while (pos < object.size() && IsSpaceAscii(object[pos])) ++pos;
+            if (pos >= object.size() || object[pos] == '}') break;
         }
-        out[key] = value;
+        first = false;
+        const auto key = ParseJsonStringAt(object, &pos);
+        if (!key.has_value()) break;
+        while (pos < object.size() && IsSpaceAscii(object[pos])) ++pos;
+        if (pos >= object.size() || object[pos] != ':') break;
+        ++pos;
+        while (pos < object.size() && IsSpaceAscii(object[pos])) ++pos;
+        const auto value = ParseJsonStringAt(object, &pos);
+        if (!value.has_value()) break;
+        out[*key] = *value;
     }
     return out;
 }
@@ -234,8 +289,8 @@ std::vector<uint8_t> PackFrame(std::string_view header, const std::vector<uint8_
     return out;
 }
 
-std::optional<std::map<std::string, std::string>> ParsePayload(std::string_view json) {
-    const std::string needle = "\"payload\"";
+std::optional<std::map<std::string, std::string>> ParseSubObject(std::string_view json, std::string_view field_name) {
+    const std::string needle = "\"" + std::string(field_name) + "\"";
     const size_t key = json.find(needle);
     if (key == std::string_view::npos) {
         return std::map<std::string, std::string>{};
@@ -287,9 +342,241 @@ std::vector<std::string> SplitList(std::string_view value) {
     return out;
 }
 
+std::string JoinCsv(const std::vector<std::string>& items) {
+    std::string out;
+    for (size_t i = 0; i < items.size(); ++i) {
+        if (i > 0) out.push_back(',');
+        out += items[i];
+    }
+    return out;
+}
+
 std::string PayloadValue(const RpcRequest& request, std::string_view key, std::string_view fallback = {}) {
     const auto it = request.payload.find(std::string(key));
     return it == request.payload.end() ? std::string(fallback) : it->second;
+}
+
+bool HasInvalidKvChars(std::string_view sv) {
+    if (sv.size() > 4096) return true;
+    for (const unsigned char c : sv) {
+        if (c < 0x20 || c > 0x7e || c == '=') {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool AllDigitsInRange(std::string_view sv, size_t min_len, size_t max_len) {
+    if (sv.size() < min_len || sv.size() > max_len) return false;
+    for (const char c : sv) {
+        if (!IsDigitAscii(c)) return false;
+    }
+    return true;
+}
+
+bool AllHexInRange(std::string_view sv, size_t min_len, size_t max_len) {
+    if (sv.size() < min_len || sv.size() > max_len) return false;
+    for (const char c : sv) {
+        if (HexDigitValue(c) < 0) return false;
+    }
+    return true;
+}
+
+bool IsValidCountryIso(std::string_view sv) {
+    if (sv.size() != 2) return false;
+    for (const char c : sv) {
+        const bool alpha = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+        if (!alpha) return false;
+    }
+    return true;
+}
+
+bool IsValidPhoneNumber(std::string_view sv) {
+    if (sv.empty() || sv.size() > 32) return false;
+    for (const char c : sv) {
+        const bool ok = IsDigitAscii(c) || c == '+' || c == '-' || c == ' ' || c == '(' || c == ')' || c == '*' || c == '#';
+        if (!ok) return false;
+    }
+    return true;
+}
+
+bool IsValidNetworkType(std::string_view sv) {
+    if (sv.empty() || sv.size() > 32) return false;
+    for (const char c : sv) {
+        const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                        IsDigitAscii(c) || c == '_' || c == '-' || c == '+';
+        if (!ok) return false;
+    }
+    return true;
+}
+
+bool IsValidTimezone(std::string_view sv) {
+    if (sv.empty() || sv.size() > 64 || sv.find("..") != std::string_view::npos) return false;
+    for (const char c : sv) {
+        const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                        IsDigitAscii(c) || c == '/' || c == '_' || c == '+' || c == '-';
+        if (!ok) return false;
+    }
+    return true;
+}
+
+bool IsValidLocaleTag(std::string_view sv) {
+    if (sv.size() < 2 || sv.size() > 32) return false;
+    for (const char c : sv) {
+        const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                        IsDigitAscii(c) || c == '_' || c == '-';
+        if (!ok) return false;
+    }
+    return true;
+}
+
+bool PayloadHasAnyControlChars(const std::map<std::string, std::string>& payload) {
+    for (const auto& [k, v] : payload) {
+        for (const unsigned char c : k) {
+            if (c < 0x20 || c >= 0x7f) return true;
+        }
+        for (const unsigned char c : v) {
+            if (c < 0x20 || c >= 0x7f) return true;
+        }
+    }
+    return false;
+}
+
+uint16_t ParseStrictPort(std::string_view sv) {
+    if (sv.empty() || sv.size() > 5) return 0;
+    uint32_t value = 0;
+    for (const char c : sv) {
+        if (!IsDigitAscii(c)) return 0;
+        value = value * 10U + static_cast<uint32_t>(c - '0');
+    }
+    if (value == 0 || value > 65535U) return 0;
+    return static_cast<uint16_t>(value);
+}
+
+bool IsValidWipeMode(std::string_view mode) {
+    return mode == "lite" || mode == "standard" || mode == "deep" || mode == "factory_reset";
+}
+
+enum class ProfileLoadStatus {
+    kOk,
+    kNotFound,
+    kIoError,
+    kCorrupt,
+};
+
+ProfileLoadStatus LoadProfileKvFile(const char* path, std::map<std::string, std::string>* out) {
+    const int fd = ::open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) {
+        return errno == ENOENT ? ProfileLoadStatus::kNotFound : ProfileLoadStatus::kIoError;
+    }
+    std::string raw;
+    raw.resize(kProfileKvMaxSize + 1);
+    size_t total = 0;
+    while (total < raw.size()) {
+        const ssize_t n = ::read(fd, raw.data() + total, raw.size() - total);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            ::close(fd);
+            return ProfileLoadStatus::kIoError;
+        }
+        if (n == 0) break;
+        total += static_cast<size_t>(n);
+    }
+    ::close(fd);
+    if (total == 0 || total > kProfileKvMaxSize) {
+        return ProfileLoadStatus::kCorrupt;
+    }
+    raw.resize(total);
+    auto parsed = ParseAndVerifyProfileKv(raw);
+    if (!parsed.has_value()) {
+        return ProfileLoadStatus::kCorrupt;
+    }
+    *out = std::move(*parsed);
+    return ProfileLoadStatus::kOk;
+}
+
+std::optional<std::map<std::string, std::string>> ReadProfileKvFile(const char* path) {
+    std::map<std::string, std::string> parsed;
+    if (LoadProfileKvFile(path, &parsed) != ProfileLoadStatus::kOk) {
+        return std::nullopt;
+    }
+    return parsed;
+}
+
+std::string MergeAndWriteProfileKv(const std::string& kv_path,
+                                   const std::map<std::string, std::string>& updates) {
+    std::map<std::string, std::string> merged;
+    const ProfileLoadStatus status = LoadProfileKvFile(kv_path.c_str(), &merged);
+    if (status == ProfileLoadStatus::kIoError) {
+        return "ERR_IO";
+    }
+    if (status == ProfileLoadStatus::kCorrupt) {
+        return "ERR_BAD_STATE";
+    }
+    for (const auto& [k, v] : updates) {
+        merged[k] = v;
+    }
+    std::string encoded;
+    try {
+        encoded = SerializeProfileKv(merged);
+    } catch (const std::invalid_argument&) {
+        return "ERR_BAD_PAYLOAD";
+    }
+    if (!AtomicWriteFile(kv_path, encoded, 0644)) {
+        return "ERR_IO";
+    }
+    return {};
+}
+
+bool ExtractAuditReportJson(std::string_view stdout_text, std::string* report_out, std::string* error_reason) {
+    const std::string_view marker = "Broadcast completed:";
+    const size_t line_pos = stdout_text.find(marker);
+    if (line_pos == std::string_view::npos) {
+        *error_reason = "no_result_data";
+        return false;
+    }
+    const size_t line_end = stdout_text.find('\n', line_pos);
+    std::string_view line = line_end == std::string_view::npos
+                                ? stdout_text.substr(line_pos)
+                                : stdout_text.substr(line_pos, line_end - line_pos);
+    while (!line.empty() && (line.back() == '\r' || line.back() == ' ' || line.back() == '\t')) {
+        line.remove_suffix(1);
+    }
+
+    const std::string_view data_prefix = ", data=\"";
+    const size_t data_pos = line.find(data_prefix);
+    if (data_pos == std::string_view::npos) {
+        *error_reason = "no_result_data";
+        return false;
+    }
+    const size_t json_start = data_pos + data_prefix.size();
+    if (json_start >= line.size() || line[json_start] != '{') {
+        *error_reason = "invalid_json";
+        return false;
+    }
+    const auto close_brace = FindMatchingBrace(line, json_start);
+    if (!close_brace.has_value()) {
+        *error_reason = "invalid_json";
+        return false;
+    }
+    const size_t after_brace = *close_brace + 1;
+    if (after_brace >= line.size() || line[after_brace] != '"') {
+        *error_reason = "invalid_json";
+        return false;
+    }
+    const std::string_view trailing = line.substr(after_brace + 1);
+    if (!trailing.empty() && !trailing.starts_with(", extras:")) {
+        *error_reason = "invalid_json";
+        return false;
+    }
+
+    const std::string_view report = line.substr(json_start, *close_brace - json_start + 1);
+    if (!JsonGetUint(report, "schema_version").has_value()) {
+        *error_reason = "invalid_json";
+        return false;
+    }
+    *report_out = std::string(report);
+    return true;
 }
 
 [[maybe_unused]] bool TriggerReboot() {
@@ -300,27 +587,57 @@ std::string PayloadValue(const RpcRequest& request, std::string_view key, std::s
 #endif
 }
 
-// Writes /cache/recovery/command with --wipe_data then reboots into recovery.
-// The recovery executes the wipe automatically and reboots straight into the OS —
-// a fully unattended change+format cycle, no manual recovery interaction.
-[[maybe_unused]] bool TriggerRecoveryWipe() {
-#ifdef __ANDROID__
-    if (!AtomicWriteFile("/cache/recovery/command", "--wipe_data\n", 0644)) {
-        return false;
-    }
-    return android::base::SetProperty("sys.powerctl", "reboot,recovery");
-#else
-    return true;
-#endif
+bool SyncDirectory(const std::string& dir) {
+    const int dir_fd = ::open(dir.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (dir_fd < 0) return false;
+    const bool ok = ::fsync(dir_fd) == 0;
+    ::close(dir_fd);
+    return ok;
 }
 
 bool IsKnownCommand(std::string_view cmd) {
     static constexpr std::string_view kCommands[] = {
         "STATUS", "SET_PROFILE", "WIPE_CLEAN", "APPLY_AND_REBOOT", "HOT_UPDATE_SIM",
-        "HOT_UPDATE_LOCATION", "SET_PROXY", "CLEAR_PROXY", "SET_KEYBOX", "SET_PIF",
-        "SET_BATTERY", "BACKUP_STREAM", "RESTORE_STREAM", "RUN_SELF_AUDIT", "EARLY_INIT",
+        "HOT_UPDATE_LOCATION", "SET_PROXY", "CLEAR_PROXY", "SET_KEYBOX", "CLEAR_KEYBOX",
+        "SET_PIF", "SET_BATTERY", "BACKUP_STREAM", "RESTORE_STREAM", "RUN_SELF_AUDIT",
+        "EARLY_INIT",
     };
     return std::find(std::begin(kCommands), std::end(kCommands), cmd) != std::end(kCommands);
+}
+
+RpcSessionOptions NormalizeOptions(RpcSessionOptions opts) {
+    while (opts.cache_dir.size() > 1 && opts.cache_dir.back() == '/') {
+        opts.cache_dir.pop_back();
+    }
+    if (opts.cache_dir.empty()) {
+        opts.cache_dir = "/cache/darklor";
+    }
+    if (opts.ctl_device.empty()) {
+        opts.ctl_device = "/dev/darklor_ctl";
+    }
+    if (opts.tproxy_bin.empty()) {
+        opts.tproxy_bin = "/system/bin/hev-socks5-tproxy";
+    }
+    if (opts.audit_cmd_bin.empty()) {
+        opts.audit_cmd_bin = "/system/bin/cmd";
+    }
+    ProcessRunner defaults = DefaultProcessRunner();
+    if (!opts.process_runner.run) opts.process_runner.run = std::move(defaults.run);
+    if (!opts.process_runner.spawn) opts.process_runner.spawn = std::move(defaults.spawn);
+    if (!opts.process_runner.stop) opts.process_runner.stop = std::move(defaults.stop);
+    if (!opts.process_runner.is_alive) opts.process_runner.is_alive = std::move(defaults.is_alive);
+    if (!opts.kernel_pusher) {
+        opts.kernel_pusher = [](const std::string& kv_path, const std::string& ctl_path) {
+            return PushKernelStateDetailed(kv_path.c_str(), ctl_path.c_str());
+        };
+    }
+    return opts;
+}
+
+RpcSessionOptions MakeCacheDirOptions(std::string cache_dir) {
+    RpcSessionOptions opts;
+    opts.cache_dir = std::move(cache_dir);
+    return opts;
 }
 
 }  // namespace
@@ -344,7 +661,7 @@ std::optional<RpcRequest> DecodeRequest(std::span<const uint8_t> frame) {
     }
     auto id = JsonGetString(*header, "id");
     auto cmd = JsonGetString(*header, "cmd");
-    auto payload = ParsePayload(*header);
+    auto payload = ParseSubObject(*header, "payload");
     if (!id || !cmd || !payload) {
         return std::nullopt;
     }
@@ -373,19 +690,28 @@ std::optional<RpcResponse> DecodeResponse(std::span<const uint8_t> frame) {
     }
     auto id = JsonGetString(*header, "id");
     auto error = JsonGetString(*header, "error_code");
-    if (!id || !error) {
+    auto data = ParseSubObject(*header, "data");
+    if (!id || !error || !data) {
         return std::nullopt;
     }
     RpcResponse out;
     out.id = *id;
     out.error_code = *error;
     out.ok = header->find("\"ok\":true") != std::string_view::npos;
-    out.data = ParseStringMap(*header);
+    out.data = std::move(*data);
     out.stream.assign(frame.begin() + consumed, frame.end());
     return out;
 }
 
-RpcSession::RpcSession(std::string secret_hex) : secret_hex_(std::move(secret_hex)) {}
+RpcSession::RpcSession(std::string secret_hex, std::string cache_dir)
+    : RpcSession(std::move(secret_hex), MakeCacheDirOptions(std::move(cache_dir))) {}
+
+RpcSession::RpcSession(std::string secret_hex, RpcSessionOptions options)
+    : secret_hex_(std::move(secret_hex)), options_(NormalizeOptions(std::move(options))) {}
+
+std::string RpcSession::CachePath(std::string_view leaf) const {
+    return options_.cache_dir + "/" + std::string(leaf);
+}
 
 bool RpcSession::VerifyPeerUid(uint32_t uid) {
     const bool ok = uid == 0 || uid == 2000;
@@ -458,132 +784,491 @@ RpcResponse RpcSession::Dispatch(const RpcRequest& request) {
     RpcResponse response;
     response.id = request.id;
     response.ok = true;
+
     if (request.cmd == "STATUS") {
         response.data["daemon"] = "darklord";
         response.data["version"] = "1";
         response.data["authenticated"] = "true";
-        response.data["profile_loaded"] = ::access("/cache/darklor/profile.kv", F_OK) == 0 ? "true" : "false";
+        const auto parsed = ReadProfileKvFile(CachePath("profile.kv").c_str());
+        response.data["profile_loaded"] = parsed.has_value() ? "true" : "false";
+        if (parsed.has_value()) {
+            const auto add_field = [&](const char* kv_key, const char* resp_key) {
+                const auto it = parsed->find(kv_key);
+                if (it != parsed->end() && !it->second.empty()) {
+                    response.data[resp_key] = it->second;
+                }
+            };
+            add_field("META_PROFILE_ID", "profile_id");
+            add_field("BUILD_MODEL", "model");
+            add_field("BUILD_BRAND", "brand");
+            add_field("BUILD_FINGERPRINT", "fingerprint");
+        }
+        TproxyManager tproxy(options_.cache_dir, options_.process_runner, options_.tproxy_local_port,
+                             options_.tproxy_bin, options_.cmd_timeout_ms);
+        response.data["proxy_active"] = tproxy.IsActive() ? "true" : "false";
+        response.data["keybox_present"] = ::access(CachePath("keybox.xml").c_str(), R_OK) == 0 ? "true" : "false";
+        response.data["pif_present"] = ::access(CachePath("pif.json").c_str(), R_OK) == 0 ? "true" : "false";
     } else if (request.cmd == "SET_PROFILE") {
         const std::string kv = PayloadValue(request, "profile_kv");
         const auto parsed = ParseAndVerifyProfileKv(kv);
-        if (!parsed || !AtomicWriteFile("/cache/darklor/profile.kv", kv, 0640) ||
+        if (!parsed || !AtomicWriteFile(CachePath("profile.kv"), kv, 0644) ||
             (!PayloadValue(request, "profile_json").empty() &&
-             !AtomicWriteFile("/cache/darklor/profile.json", PayloadValue(request, "profile_json"), 0600))) {
+             !AtomicWriteFile(CachePath("profile.json"), PayloadValue(request, "profile_json"), 0600))) {
             return Error(request, "ERR_IO");
         }
         response.data["written"] = "profile.json,profile.kv";
     } else if (request.cmd == "WIPE_CLEAN" || request.cmd == "APPLY_AND_REBOOT") {
         WipeSpec spec;
         spec.mode = PayloadValue(request, "mode", "standard");
+        if (!IsValidWipeMode(spec.mode)) {
+            return Error(request, "ERR_BAD_PAYLOAD");
+        }
         spec.wipe_packages = SplitList(PayloadValue(request, "wipe_packages"));
         spec.uninstall_packages = SplitList(PayloadValue(request, "uninstall_packages"));
         spec.exempt_packages = {"com.android.adbkeyboard", "com.darklor.audit"};
-        const auto plan = BuildWipePlan(spec, SplitList(PayloadValue(request, "installed_3p")));
+        for (const auto& extra_exempt : SplitList(PayloadValue(request, "exempt_packages"))) {
+            if (IsValidPackageName(extra_exempt) &&
+                std::find(spec.exempt_packages.begin(), spec.exempt_packages.end(), extra_exempt) ==
+                    spec.exempt_packages.end()) {
+                spec.exempt_packages.push_back(extra_exempt);
+            }
+        }
+        const std::string wipe_dots = PayloadValue(request, "wipe_sdcard_dotfiles", "1");
+        spec.wipe_sdcard_dotfiles = (wipe_dots != "0" && wipe_dots != "false");
+        const std::string wipe_all = PayloadValue(request, "wipe_sdcard_all", "0");
+        spec.wipe_sdcard_all = (wipe_all == "1" || wipe_all == "true");
+
+        const auto installed_3p = SplitList(PayloadValue(request, "installed_3p"));
+        const auto plan = BuildWipePlan(spec, installed_3p);
         response.data["planned_actions"] = U64ToString(plan.size());
         response.data["requires_reboot"] = "true";
         if (request.cmd == "APPLY_AND_REBOOT") {
-            if (!PayloadValue(request, "profile_kv").empty()) {
-                const auto parsed = ParseAndVerifyProfileKv(PayloadValue(request, "profile_kv"));
-                if (!parsed || !AtomicWriteFile("/cache/darklor/profile.kv", PayloadValue(request, "profile_kv"), 0640)) {
+            // 1. Validate ALL inputs (profile_kv + proxy_action + ProxySpec) BEFORE any filesystem write.
+            const std::string kv = PayloadValue(request, "profile_kv");
+            const std::string json = PayloadValue(request, "profile_json");
+            std::optional<std::map<std::string, std::string>> parsed_kv;
+            if (!kv.empty()) {
+                parsed_kv = ParseAndVerifyProfileKv(kv);
+                if (!parsed_kv.has_value()) {
                     return Error(request, "ERR_BAD_PAYLOAD");
                 }
             }
-            // Execute the wipe plan commands (pm clear / rm) best-effort as root.
-            size_t executed = 0;
-            for (const auto& cmd : plan) {
-                if (cmd.rfind("pm ", 0) == 0 || cmd.rfind("rm ", 0) == 0) {
-                    if (::system(cmd.c_str()) != -1) ++executed;
+
+            const std::string proxy_action = PayloadValue(request, "proxy_action", "keep");
+            if (proxy_action != "keep" && proxy_action != "clear" && proxy_action != "replace") {
+                return Error(request, "ERR_BAD_PAYLOAD");
+            }
+            ProxySpec proxy;
+            if (proxy_action == "replace") {
+                proxy.scheme = PayloadValue(request, "scheme", "socks5");
+                proxy.host = PayloadValue(request, "host");
+                proxy.port = ParseStrictPort(PayloadValue(request, "port"));
+                proxy.user = PayloadValue(request, "user");
+                proxy.pass = PayloadValue(request, "pass");
+                proxy.fail_closed = PayloadValue(request, "fail_closed", "1") != "0";
+                if (!ValidateProxySpec(proxy)) {
+                    return Error(request, "ERR_BAD_PAYLOAD");
                 }
             }
-            response.data["executed_actions"] = U64ToString(executed);
-            // Wipe userdata IN PLACE instead of recovery --wipe_data: the recovery
-            // formats /cache too and would delete the freshly written profile.kv.
-            // Deleting all of /data/* except /cache preserves the new profile while
-            // removing every trace of the old identity. FBE re-keys on next boot
-            // because nothing remains to decrypt, so no "data corrupt" recovery loop.
-            // Wipe every trace of the previous identity EXCEPT the FBE/keystore
-            // crypto context — deleting that is what made userdata undecryptable
-            // and dropped us into "Can't load Android system" recovery.
-            // /data/misc (vold/FBE metadata) and /data/misc/keystore (master key)
-            // are deliberately preserved so the partition still mounts cleanly.
-            // Wipe identity-bearing state WITHOUT touching /data/system —
-            // deleting it kills the framework's own service state and drops the
-            // phone into "Can't load Android system" rescue party. Crypto context
-            // (vold/keystore in /data/misc) is preserved too.
-            static const char* const kDataWipePrefixes[] = {
-                "/data/data/", "/data/user/",
-                "/data/user_de/", "/data/app/", "/data/dalvik-cache/",
-                "/data/property/", "/data/tombstones/",
-                "/data/vendor/", "/data/backup/", "/data/ss/",
-                "/data/anr/", "/data/ota/", "/data/ota_package/",
-                "/data/drm/", "/data/mediadrm/", "/data/nfc/",
-                "/data/secure_element/", "/data/connection_history/",
-            };
-            size_t wiped_paths = 0;
-            for (const char* prefix : kDataWipePrefixes) {
-                char buf[160];
-                const int n = std::snprintf(buf, sizeof(buf), "rm -rf %s* 2>/dev/null", prefix);
-                if (n > 0 && ::system(buf) != -1) ++wiped_paths;
+
+            // 2. Atomically persist profile.kv (0644), profile.json (0600), proxy.conf (0600), and wipe markers.
+            const std::string kv_path = CachePath("profile.kv");
+            if (!kv.empty() && !AtomicWriteFile(kv_path, kv, 0644)) {
+                return Error(request, "ERR_IO");
             }
-            response.data["wiped_paths"] = U64ToString(wiped_paths);
-            // Reboot plain — profile.kv survives in /cache/darklor and the init
-            // overlay + early-init kernel state apply it on the way up.
-            response.data["rebooting"] = TriggerReboot() ? "true" : "false";
+            if (!json.empty() && !AtomicWriteFile(CachePath("profile.json"), json, 0600)) {
+                return Error(request, "ERR_IO");
+            }
+            const std::string proxy_path = CachePath("proxy.conf");
+            if (proxy_action == "clear") {
+                if (PayloadValue(request, "fail_closed") == "0") {
+                    if (!AtomicWriteFile(proxy_path, "fail_closed=0\n", 0600)) {
+                        return Error(request, "ERR_IO");
+                    }
+                } else if (::unlink(proxy_path.c_str()) != 0 && errno != ENOENT) {
+                    return Error(request, "ERR_IO");
+                }
+            } else if (proxy_action == "replace") {
+                if (!AtomicWriteFile(proxy_path, SerializeProxyConfig(proxy), 0600)) {
+                    return Error(request, "ERR_IO");
+                }
+            }
+
+            if (!AtomicWriteFile(CachePath(".pending_sys_wipe"), spec.mode + "\n", 0600)) {
+                return Error(request, "ERR_IO");
+            }
+            response.data["pending_boot_wipe"] = "true";
+
+            const bool pending_keystore_wipe = (spec.mode == "deep" || spec.mode == "factory_reset");
+            const std::string ks_dir = CachePath("ks");
+            const std::string ks_marker = CachePath("ks/pending_wipe");
+            if (pending_keystore_wipe) {
+                if (::mkdir(ks_dir.c_str(), 0770) != 0 && errno != EEXIST) {
+                    return Error(request, "ERR_IO");
+                }
+#ifdef __ANDROID__
+                (void)::chown(ks_dir.c_str(), 0, 1017);  // AID_KEYSTORE
+#endif
+                if (::chmod(ks_dir.c_str(), 0770) != 0) {
+                    return Error(request, "ERR_IO");
+                }
+                if (!AtomicWriteFile(ks_marker, "1\n", 0644)) {
+                    return Error(request, "ERR_IO");
+                }
+            } else if (::unlink(ks_marker.c_str()) != 0 && errno != ENOENT) {
+                return Error(request, "ERR_IO");
+            }
+            response.data["pending_keystore_wipe"] = pending_keystore_wipe ? "true" : "false";
+
+            // 3. Execute FBE-preserving selective wipe (pm clear/uninstall + safe telemetry/dotfile cleanup).
+            const std::string_view root_prefix =
+                (options_.cache_dir == "/cache/darklor") ? std::string_view{} : std::string_view(options_.cache_dir);
+            const auto exec_res = ExecuteWipePlan(spec, installed_3p, root_prefix);
+            response.data["executed_actions"] = U64ToString(exec_res.executed_actions);
+            response.data["wiped_paths"] = U64ToString(exec_res.wiped_paths);
+            response.data["failed_actions"] = U64ToString(exec_res.failed_actions);
+
+            // 4. Persist timezone from profile.kv when present; never mutate system UI language.
+            if (!parsed_kv.has_value()) {
+                parsed_kv = ReadProfileKvFile(kv_path.c_str());
+            }
+#ifdef __ANDROID__
+            if (parsed_kv.has_value()) {
+                const auto tz_it = parsed_kv->find("LOCATION_TIMEZONE");
+                if (tz_it != parsed_kv->end() && !tz_it->second.empty()) {
+                    response.data["timezone_applied"] =
+                        android::base::SetProperty("persist.sys.timezone", tz_it->second) ? "true" : "false";
+                }
+            }
+#endif
+            response.data["locale_preserved"] = "true";
+
+            // 5. Flush filesystem buffers cleanly before rebooting so profile & proxy state survive.
+            ::sync();
+            ::usleep(250000);
+            const bool rebooted = options_.reboot_trigger ? options_.reboot_trigger() : TriggerReboot();
+            if (!rebooted) {
+                return Error(request, "ERR_REBOOT_FAILED");
+            }
+            response.data["rebooting"] = "true";
         }
     } else if (request.cmd == "SET_PROXY") {
         ProxySpec proxy;
         proxy.scheme = PayloadValue(request, "scheme", "socks5");
         proxy.host = PayloadValue(request, "host");
-        proxy.port = static_cast<uint16_t>(ParseUlong(PayloadValue(request, "port", "0")));
+        proxy.port = ParseStrictPort(PayloadValue(request, "port"));
         proxy.user = PayloadValue(request, "user");
         proxy.pass = PayloadValue(request, "pass");
         proxy.fail_closed = PayloadValue(request, "fail_closed", "1") != "0";
-        const auto rules = BuildTproxyRules(proxy);
-        if (!AtomicWriteFile("/cache/darklor/proxy.conf", SerializeProxyConfig(proxy), 0600)) {
-            return Error(request, "ERR_IO");
+        if (!ValidateProxySpec(proxy)) {
+            return Error(request, "ERR_BAD_PAYLOAD");
+        }
+        TproxyManager tproxy(options_.cache_dir, options_.process_runner, options_.tproxy_local_port,
+                             options_.tproxy_bin, options_.cmd_timeout_ms);
+        const TproxyResult res = tproxy.Apply(proxy);
+        if (!res.ok) {
+            RpcResponse err = Error(request, res.error_code.empty() ? "ERR_PROXY_FAILED" : res.error_code);
+            err.data["active"] = "false";
+            err.data["fail_closed_armed"] = res.fail_closed_armed ? "true" : "false";
+            if (!res.failed_step.empty()) err.data["failed_step"] = res.failed_step;
+            return err;
         }
         response.data["active"] = "true";
-        response.data["local_port"] = "12345";
-        response.data["rules"] = U64ToString(rules.size());
+        response.data["local_port"] = U64ToString(options_.tproxy_local_port);
+        response.data["pid"] = LongToString(static_cast<long>(res.pid));
+        response.data["rules"] = U64ToString(res.applied_rules);
+        response.data["fail_closed_armed"] = "false";
     } else if (request.cmd == "CLEAR_PROXY") {
-        ::unlink("/cache/darklor/proxy.conf");
+        // Default fail_closed=0 so clearing a proxy restores normal internet unless explicitly kept armed.
+        const bool keep_fail_closed = PayloadValue(request, "fail_closed", "0") == "1";
+        TproxyManager tproxy(options_.cache_dir, options_.process_runner, options_.tproxy_local_port,
+                             options_.tproxy_bin, options_.cmd_timeout_ms);
+        const TproxyResult res = tproxy.Clear(keep_fail_closed);
+        if (!res.ok) {
+            RpcResponse err = Error(request, res.error_code.empty() ? "ERR_PROXY_FAILED" : res.error_code);
+            err.data["active"] = "false";
+            err.data["fail_closed_armed"] = res.fail_closed_armed ? "true" : "false";
+            if (!res.failed_step.empty()) err.data["failed_step"] = res.failed_step;
+            return err;
+        }
         response.data["active"] = "false";
-        response.data["fail_closed_armed"] = "true";
+        response.data["fail_closed_armed"] = res.fail_closed_armed ? "true" : "false";
+        response.data["stopped_pid"] = res.pid > 0 ? LongToString(static_cast<long>(res.pid)) : "0";
     } else if (request.cmd == "SET_KEYBOX") {
         if (request.stream.empty() ||
-            !AtomicWriteFile("/cache/darklor/keybox.xml",
-                             std::string_view(reinterpret_cast<const char*>(request.stream.data()), request.stream.size()), 0640)) {
+            !AtomicWriteFile(CachePath("keybox.xml"),
+                             std::string_view(reinterpret_cast<const char*>(request.stream.data()), request.stream.size()), 0644)) {
             return Error(request, "ERR_BAD_PAYLOAD");
         }
         response.data["installed"] = "true";
+    } else if (request.cmd == "CLEAR_KEYBOX") {
+        const std::string kb_path = CachePath("keybox.xml");
+        if (::unlink(kb_path.c_str()) != 0 && errno != ENOENT) {
+            return Error(request, "ERR_IO");
+        }
+        (void)SyncDirectory(options_.cache_dir);
+        response.data["cleared"] = "true";
+        response.data["keybox_present"] = "false";
     } else if (request.cmd == "SET_PIF") {
         const std::string json = PayloadValue(request, "pif_json");
-        if (json.empty() || !AtomicWriteFile("/cache/darklor/pif.json", json, 0640)) {
+        if (json.empty() || !AtomicWriteFile(CachePath("pif.json"), json, 0644)) {
             return Error(request, "ERR_BAD_PAYLOAD");
         }
         response.data["installed"] = "true";
-    } else if (request.cmd == "SET_BATTERY" || request.cmd == "HOT_UPDATE_SIM" || request.cmd == "HOT_UPDATE_LOCATION") {
+    } else if (request.cmd == "HOT_UPDATE_SIM") {
+        if (PayloadHasAnyControlChars(request.payload)) {
+            return Error(request, "ERR_BAD_PAYLOAD");
+        }
+        std::map<std::string, std::string> updates;
+        std::vector<std::string> updated_keys;
+        auto apply_field = [&](std::initializer_list<const char*> req_keys,
+                               const char* kv_key,
+                               auto validator) -> bool {
+            for (const char* rk : req_keys) {
+                const auto it = request.payload.find(rk);
+                if (it == request.payload.end()) continue;
+                if (it->second.empty()) continue;
+                if (HasInvalidKvChars(it->second) || !validator(it->second)) {
+                    return false;
+                }
+                updates[kv_key] = it->second;
+                updated_keys.emplace_back(kv_key);
+                break;
+            }
+            return true;
+        };
+
+        const bool valid =
+            apply_field({"imei", "imei0"}, "TELEPHONY_IMEI0", [](std::string_view v) { return AllDigitsInRange(v, 8, 20); }) &&
+            apply_field({"imei1"}, "TELEPHONY_IMEI1", [](std::string_view v) { return AllDigitsInRange(v, 8, 20); }) &&
+            apply_field({"meid"}, "TELEPHONY_MEID", [](std::string_view v) { return AllHexInRange(v, 8, 20); }) &&
+            apply_field({"imsi"}, "TELEPHONY_IMSI", [](std::string_view v) { return AllDigitsInRange(v, 5, 16); }) &&
+            apply_field({"iccid"}, "TELEPHONY_ICCID", [](std::string_view v) { return AllDigitsInRange(v, 10, 22); }) &&
+            apply_field({"eid"}, "TELEPHONY_EID", [](std::string_view v) { return AllHexInRange(v, 10, 40); }) &&
+            apply_field({"phone_number", "line1_number"}, "TELEPHONY_LINE1NUMBER", IsValidPhoneNumber) &&
+            apply_field({"carrier", "operator_name"}, "TELEPHONY_OPERATOR_NAME", [](std::string_view v) { return !v.empty() && v.size() <= 64; }) &&
+            apply_field({"mccmnc", "operator_numeric"}, "TELEPHONY_OPERATOR_NUMERIC", [](std::string_view v) { return AllDigitsInRange(v, 5, 6); }) &&
+            apply_field({"country_iso"}, "TELEPHONY_COUNTRY_ISO", IsValidCountryIso) &&
+            apply_field({"network_type"}, "TELEPHONY_NETWORK_TYPE", IsValidNetworkType);
+
+        if (!valid || updates.empty()) {
+            return Error(request, "ERR_BAD_PAYLOAD");
+        }
+        const std::string write_err = MergeAndWriteProfileKv(CachePath("profile.kv"), updates);
+        if (!write_err.empty()) {
+            return Error(request, write_err);
+        }
         response.data["applied"] = "true";
+        response.data["profile_updated"] = "true";
+        response.data["updated_keys"] = JoinCsv(updated_keys);
+        response.data["kernel_pushed"] = "false";
+        response.data["kernel_stage"] = "not_applicable";
+    } else if (request.cmd == "HOT_UPDATE_LOCATION") {
+        if (PayloadHasAnyControlChars(request.payload)) {
+            return Error(request, "ERR_BAD_PAYLOAD");
+        }
+        std::map<std::string, std::string> updates;
+        std::vector<std::string> updated_keys;
+        auto apply_field = [&](std::initializer_list<const char*> req_keys,
+                               const char* kv_key,
+                               auto validator) -> bool {
+            for (const char* rk : req_keys) {
+                const auto it = request.payload.find(rk);
+                if (it == request.payload.end()) continue;
+                if (it->second.empty()) continue;
+                if (HasInvalidKvChars(it->second) || !validator(it->second)) {
+                    return false;
+                }
+                updates[kv_key] = it->second;
+                updated_keys.emplace_back(kv_key);
+                break;
+            }
+            return true;
+        };
+
+        const bool valid =
+            apply_field({"lat", "latitude"}, "LOCATION_LATITUDE", [](std::string_view v) {
+                double d = 0.0;
+                return ParseStrictDouble(v, &d) && d >= -90.0 && d <= 90.0;
+            }) &&
+            apply_field({"lon", "longitude"}, "LOCATION_LONGITUDE", [](std::string_view v) {
+                double d = 0.0;
+                return ParseStrictDouble(v, &d) && d >= -180.0 && d <= 180.0;
+            }) &&
+            apply_field({"altitude", "alt"}, "LOCATION_ALTITUDE", [](std::string_view v) {
+                double d = 0.0;
+                return ParseStrictDouble(v, &d) && d >= -1000.0 && d <= 100000.0;
+            }) &&
+            apply_field({"accuracy", "accuracy_m"}, "LOCATION_ACCURACY_M", [](std::string_view v) {
+                double d = 0.0;
+                return ParseStrictDouble(v, &d) && d > 0.0 && d <= 100000.0;
+            }) &&
+            apply_field({"gnss_satellites", "gnss_sv_count"}, "LOCATION_GNSS_SV_COUNT", [](std::string_view v) {
+                long long n = 0;
+                return ParseStrictLong(v, &n) && n >= 1 && n <= 64;
+            }) &&
+            apply_field({"timezone"}, "LOCATION_TIMEZONE", IsValidTimezone) &&
+            apply_field({"locale"}, "LOCATION_LOCALE", IsValidLocaleTag);
+
+        if (!valid || updates.empty()) {
+            return Error(request, "ERR_BAD_PAYLOAD");
+        }
+        const std::string write_err = MergeAndWriteProfileKv(CachePath("profile.kv"), updates);
+        if (!write_err.empty()) {
+            return Error(request, write_err);
+        }
+#ifdef __ANDROID__
+        if (const auto tz_it = updates.find("LOCATION_TIMEZONE"); tz_it != updates.end()) {
+            response.data["timezone_applied"] =
+                android::base::SetProperty("persist.sys.timezone", tz_it->second) ? "true" : "false";
+        }
+#endif
+        response.data["locale_preserved"] = "true";
+        response.data["applied"] = "true";
+        response.data["profile_updated"] = "true";
+        response.data["updated_keys"] = JoinCsv(updated_keys);
+        response.data["kernel_pushed"] = "false";
+        response.data["kernel_stage"] = "not_applicable";
+    } else if (request.cmd == "SET_BATTERY") {
+        if (PayloadHasAnyControlChars(request.payload)) {
+            return Error(request, "ERR_BAD_PAYLOAD");
+        }
+        std::map<std::string, std::string> updates;
+        std::vector<std::string> updated_keys;
+        auto apply_int = [&](std::initializer_list<const char*> req_keys,
+                             const char* kv_key,
+                             long long min_val,
+                             long long max_val) -> bool {
+            for (const char* rk : req_keys) {
+                const auto it = request.payload.find(rk);
+                if (it == request.payload.end()) continue;
+                if (it->second.empty()) continue;
+                long long n = 0;
+                if (HasInvalidKvChars(it->second) || !ParseStrictLong(it->second, &n) || n < min_val || n > max_val) {
+                    return false;
+                }
+                updates[kv_key] = LongToString(static_cast<long>(n));
+                updated_keys.emplace_back(kv_key);
+                break;
+            }
+            return true;
+        };
+
+        bool valid =
+            apply_int({"level", "level_start"}, "BATTERY_LEVEL_START", 0, 100) &&
+            apply_int({"drain_pct_per_hour", "drain_decipct_hour"}, "BATTERY_DRAIN_DECIPCT_HOUR", 0, 1000) &&
+            apply_int({"temp_decidegc", "temp"}, "BATTERY_TEMP_DECIDEGC", -200, 1000) &&
+            apply_int({"voltage_mv", "voltage"}, "BATTERY_VOLTAGE_MV", 2500, 5000);
+
+        if (valid) {
+            for (const char* rk : {"hide_usb_charging", "hide_usb"}) {
+                const auto it = request.payload.find(rk);
+                if (it == request.payload.end() || it->second.empty()) continue;
+                if (it->second == "1" || it->second == "true") {
+                    updates["BATTERY_HIDE_USB_CHARGING"] = "1";
+                    updated_keys.emplace_back("BATTERY_HIDE_USB_CHARGING");
+                } else if (it->second == "0" || it->second == "false") {
+                    updates["BATTERY_HIDE_USB_CHARGING"] = "0";
+                    updated_keys.emplace_back("BATTERY_HIDE_USB_CHARGING");
+                } else {
+                    valid = false;
+                }
+                break;
+            }
+        }
+
+        if (!valid || updates.empty()) {
+            return Error(request, "ERR_BAD_PAYLOAD");
+        }
+        const std::string kv_path = CachePath("profile.kv");
+        const std::string write_err = MergeAndWriteProfileKv(kv_path, updates);
+        if (!write_err.empty()) {
+            return Error(request, write_err);
+        }
+
+        const KernelPushResult kres = options_.kernel_pusher(kv_path, options_.ctl_device);
+        if (!kres.ok && !kres.ctl_missing) {
+            RpcResponse err = Error(request, "ERR_IO");
+            err.data["applied"] = "false";
+            err.data["profile_updated"] = "true";
+            err.data["updated_keys"] = JoinCsv(updated_keys);
+            err.data["kernel_pushed"] = "false";
+            err.data["kernel_stage"] = kres.stage.empty() ? "ioctl_failed" : kres.stage;
+            return err;
+        }
+        response.data["applied"] = "true";
+        response.data["profile_updated"] = "true";
+        response.data["updated_keys"] = JoinCsv(updated_keys);
+        response.data["kernel_pushed"] = kres.ok ? "true" : "false";
+        response.data["kernel_stage"] = kres.ok ? "ok" : "unsupported";
     } else if (request.cmd == "BACKUP_STREAM") {
-        BackupRequest backup;
-        backup.packages = SplitList(PayloadValue(request, "packages"));
-        response.data["streaming"] = "tar+zstd";
-        response.data["format"] = "darklor-v1";
+        // Stabilization T1 fail-closed contract: never return fake OK or empty archive stream.
+        RpcResponse err = Error(request, "BACKUP_UNAVAILABLE");
+        err.data["status"] = "unavailable";
+        err.data["reason"] = "backup_stream_not_implemented";
+        return err;
     } else if (request.cmd == "RESTORE_STREAM") {
-        response.data["restored"] = request.stream.empty() ? "false" : "true";
-        response.data["rebooting"] = "true";
+        // Stabilization T1 fail-closed contract: reject all restore streams cleanly without mutation.
+        RpcResponse err = Error(request, "RESTORE_UNAVAILABLE");
+        err.data["status"] = "unavailable";
+        err.data["reason"] = "restore_stream_not_implemented";
+        return err;
     } else if (request.cmd == "RUN_SELF_AUDIT") {
-        response.data["audit"] = "pending";
+        const std::vector<std::string> audit_argv = {
+            options_.audit_cmd_bin,
+            "activity",
+            "broadcast",
+            "--user",
+            "0",
+            "--include-stopped-packages",
+            "--receiver-include-background",
+            "-n",
+            "com.darklor.audit/.AuditReceiver",
+        };
+        const CommandResult cmd_res = options_.process_runner.run(audit_argv, options_.audit_timeout_ms, true);
+        if (cmd_res.timed_out) {
+            RpcResponse err = Error(request, "ERR_AUDIT_TIMEOUT");
+            err.data["status"] = "error";
+            err.data["error"] = "timeout";
+            return err;
+        }
+        if (!cmd_res.launched || !cmd_res.ok) {
+            RpcResponse err = Error(request, "ERR_AUDIT_FAILED");
+            err.data["status"] = "error";
+            err.data["error"] = "exec_failed";
+            err.data["exit_code"] = LongToString(static_cast<long>(cmd_res.exit_code));
+            return err;
+        }
+        std::string report_json;
+        std::string parse_err;
+        if (!ExtractAuditReportJson(cmd_res.stdout_data, &report_json, &parse_err)) {
+            RpcResponse err = Error(request, "ERR_AUDIT_FAILED");
+            err.data["status"] = "error";
+            err.data["error"] = parse_err;
+            return err;
+        }
+        if (HasTopLevelJsonKey(report_json, "error")) {
+            RpcResponse err = Error(request, "ERR_AUDIT_FAILED");
+            err.data["status"] = "error";
+            err.data["error"] = "collector_error";
+            err.data["detail"] = JsonGetString(report_json, "error").value_or("unknown");
+            return err;
+        }
+        response.data["status"] = "ok";
+        response.data["audit"] = std::move(report_json);
     } else if (request.cmd == "EARLY_INIT") {
         // Re-run the kernel-state push on demand and report the failing stage
         // so the host can see exactly where early-init breaks down.
-        response.data["stage"] = darklor::PushKernelStateDiagnose("/cache/darklor/profile.kv", "/dev/darklor_ctl");
-        response.data["pushed"] = darklor::PushKernelStateFromProfile("/cache/darklor/profile.kv", "/dev/darklor_ctl") ? "true" : "false";
+        const std::string kv_path = CachePath("profile.kv");
+        const KernelPushResult kres = options_.kernel_pusher(kv_path, options_.ctl_device);
+        response.data["stage"] = kres.stage.empty() ? "unknown" : kres.stage;
+        response.data["pushed"] = kres.ok ? "true" : "false";
         // expose kv readability for remote diagnosis
         {
             struct stat stbuf{};
-            response.data["kv_exists"] = ::stat("/cache/darklor/profile.kv", &stbuf) == 0 ? "true" : "false";
-            if (::stat("/cache/darklor/profile.kv", &stbuf) == 0) response.data["kv_size"] = U64ToString(static_cast<unsigned long long>(stbuf.st_size));
+            const bool exists = ::stat(kv_path.c_str(), &stbuf) == 0;
+            response.data["kv_exists"] = exists ? "true" : "false";
+            if (exists) response.data["kv_size"] = U64ToString(static_cast<unsigned long long>(stbuf.st_size));
         }
     }
     return response;

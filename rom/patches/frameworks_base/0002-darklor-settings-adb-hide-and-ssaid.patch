@@ -1,56 +1,215 @@
 diff --git a/packages/SettingsProvider/src/com/android/providers/settings/DarkLorSettingsHooks.java b/packages/SettingsProvider/src/com/android/providers/settings/DarkLorSettingsHooks.java
 new file mode 100644
-index 0000000..43ec551
+index 0000000..766e765
 --- /dev/null
 +++ b/packages/SettingsProvider/src/com/android/providers/settings/DarkLorSettingsHooks.java
-@@ -0,0 +1,12 @@
+@@ -0,0 +1,85 @@
 +package com.android.providers.settings;
 +
++import android.os.Binder;
++import android.os.Process;
++import android.os.UserHandle;
++import android.text.TextUtils;
++
++import com.android.internal.os.DarkLorProfileCache;
++import com.android.providers.settings.SettingsState.Setting;
++
 +/**
-+ * SettingsProvider DarkLor policy notes: android_id supports per_package_hmac HMAC SSAID and
-+ * global_fixed SSAID; adb_enabled/adb_wifi_enabled/development_settings_enabled/mock_location read 0.
++ * DarkLor SettingsProvider hooks for app UIDs (UID >= FIRST_APPLICATION_UID):
++ * - Hides adb_enabled, adb_wifi_enabled, development_settings_enabled, and mock_location as "0".
++ * - Resolves android_id (SSAID) in per_package_hmac (HMAC-SHA256) or global_fixed mode from
++ *   Zygote-preloaded DarkLorProfileCache without disk access in untrusted_app.
 + */
 +final class DarkLorSettingsHooks {
-+    static final String PER_PACKAGE_HMAC = "per_package_hmac";
-+    static final String GLOBAL_FIXED = "global_fixed";
-+    static final String HMAC = "HMAC";
 +    private DarkLorSettingsHooks() {}
++
++    static boolean isCallerAppUid() {
++        final int uid = Binder.getCallingUid();
++        return Binder.getCallingUid() >= Process.FIRST_APPLICATION_UID
++                && UserHandle.getAppId(uid) >= Process.FIRST_APPLICATION_UID;
++    }
++
++    static boolean isHiddenSetting(String name) {
++        return "adb_enabled".equals(name)
++                || "adb_wifi_enabled".equals(name)
++                || "development_settings_enabled".equals(name)
++                || "mock_location".equals(name);
++    }
++
++    static String resolveAndroidId(String packageName, String fallback) {
++        final String mode = DarkLorProfileCache.profile("IDENTIFIERS_ANDROID_ID_MODE");
++        if ("per_package_hmac".equals(mode)) {
++            // HMAC-SHA256 per-package deterministic SSAID derived in DarkLorProfileCache.
++            return DarkLorProfileCache.androidId(packageName, fallback);
++        }
++        if ("global_fixed".equals(mode)) {
++            final String fixed = DarkLorProfileCache.profile("IDENTIFIERS_ANDROID_ID_FIXED");
++            if (!TextUtils.isEmpty(fixed)) {
++                return fixed;
++            }
++            final String seed = DarkLorProfileCache.profile("IDENTIFIERS_ANDROID_ID_SEED");
++            return TextUtils.isEmpty(seed) ? fallback : seed;
++        }
++        return fallback;
++    }
++
++    static Setting spoofSettingValue(SettingsState settingsState, Setting original, String name,
++            String overrideValue, String callingPackage) {
++        if (settingsState == null) {
++            return original;
++        }
++        // Use SettingsState.Setting copy constructor (read-only) rather than the mutating
++        // Setting(name, value, ...) constructor so we never invoke SettingsState.update(),
++        // never call PackageManager.getApplicationInfo(null, 0) under mLock, and never mutate mNextId.
++        final Setting base = (original != null && !original.isNull())
++                ? original
++                : settingsState.getNullSetting();
++        final String safePkg = callingPackage != null ? callingPackage : "android";
++        return settingsState.new Setting(base) {
++            @Override
++            public boolean isNull() {
++                return false;
++            }
++
++            @Override
++            public String getName() {
++                return name;
++            }
++
++            @Override
++            public String getValue() {
++                return overrideValue;
++            }
++
++            @Override
++            public String getPackageName() {
++                final String origPkg = super.getPackageName();
++                return origPkg != null ? origPkg : safePkg;
++            }
++        };
++    }
 +}
 diff --git a/packages/SettingsProvider/src/com/android/providers/settings/SettingsProvider.java b/packages/SettingsProvider/src/com/android/providers/settings/SettingsProvider.java
-index 354fe50..13a0694 100644
+index 354fe50..3a31a8b 100644
 --- a/packages/SettingsProvider/src/com/android/providers/settings/SettingsProvider.java
 +++ b/packages/SettingsProvider/src/com/android/providers/settings/SettingsProvider.java
-@@ -108,6 +108,7 @@ import android.util.proto.ProtoOutputStream;
- import com.android.internal.annotations.GuardedBy;
- import com.android.internal.content.PackageMonitor;
- import com.android.internal.os.BackgroundThread;
-+import com.android.internal.os.DarkLorProfileCache;
- import com.android.providers.settings.SettingsState.Setting;
- import com.android.server.SystemConfig;
+@@ -1362,6 +1362,11 @@ public class SettingsProvider extends ContentProvider {
+                     continue;
+                 }
+                 Setting setting = settingsState.getSettingLocked(name);
++                if (DarkLorSettingsHooks.isCallerAppUid()
++                        && DarkLorSettingsHooks.isHiddenSetting(name)) {
++                    setting = DarkLorSettingsHooks.spoofSettingValue(settingsState, setting, name,
++                            "0", getCallingPackage());
++                }
+                 appendSettingToCursor(result, setting);
+             }
  
-@@ -604,6 +605,22 @@ public class SettingsProvider extends ContentProvider {
-         Arguments args = new Arguments(uri, where, whereArgs, true);
-         String[] normalizedProjection = normalizeProjection(projection);
+@@ -1379,8 +1384,16 @@ public class SettingsProvider extends ContentProvider {
  
-+        if (args.name != null && Binder.getCallingUid() >= Process.FIRST_APPLICATION_UID) {
-+            final String callingPackage = getCallingPackage();
-+            if (DarkLorProfileCache.hideSettingValue(args.name)) {
-+                final int uid0 = UserHandle.getCallingUserId();
-+                final SettingsState state0 = mSettingsRegistry.getSettingsLocked(SETTINGS_TYPE_SECURE, uid0);
-+                return packageSettingForQuery(state0.new Setting(args.name, "0", false,
-+                        callingPackage, null), normalizedProjection);
+         // Get the value.
+         synchronized (mLock) {
+-            return mSettingsRegistry.getSettingLocked(SETTINGS_TYPE_GLOBAL,
++            final Setting setting = mSettingsRegistry.getSettingLocked(SETTINGS_TYPE_GLOBAL,
+                     UserHandle.USER_SYSTEM, name);
++            if (DarkLorSettingsHooks.isCallerAppUid()
++                    && DarkLorSettingsHooks.isHiddenSetting(name)) {
++                final SettingsState state = mSettingsRegistry.getSettingsLocked(
++                        SETTINGS_TYPE_GLOBAL, UserHandle.USER_SYSTEM);
++                return DarkLorSettingsHooks.spoofSettingValue(state, setting, name, "0",
++                        getCallingPackage());
 +            }
-+            if (Settings.Secure.ANDROID_ID.equals(args.name)) {
-+                final int userId = UserHandle.getCallingUserId();
-+                final Setting stored = getSecureSetting(args.name, userId);
-+                final String android_id = DarkLorProfileCache.androidId(callingPackage,
-+                        stored != null ? stored.getValue() : null);
-+                final SettingsState stateId = mSettingsRegistry.getSettingsLocked(SETTINGS_TYPE_SECURE, userId);
-+                return packageSettingForQuery(stateId.new Setting(args.name, android_id, false,
-+                        callingPackage, null), normalizedProjection);
++            return setting;
+         }
+     }
+ 
+@@ -1547,12 +1560,19 @@ public class SettingsProvider extends ContentProvider {
+ 
+                 // As of Android O, the SSAID is read from an app-specific entry in table
+                 // SETTINGS_FILE_SSAID, unless accessed by a system process.
+-                final Setting setting;
++                Setting setting;
+                 if (isNewSsaidSetting(name)) {
+                     setting = getSsaidSettingLocked(ssaidCallingPkg, owningUserId);
+                 } else {
+                     setting = mSettingsRegistry.getSettingLocked(SETTINGS_TYPE_SECURE, owningUserId,
+                             name);
++                    if (DarkLorSettingsHooks.isCallerAppUid()
++                            && DarkLorSettingsHooks.isHiddenSetting(name)) {
++                        final SettingsState secureState = mSettingsRegistry.getSettingsLocked(
++                                SETTINGS_TYPE_SECURE, owningUserId);
++                        setting = DarkLorSettingsHooks.spoofSettingValue(secureState, setting, name,
++                                "0", getCallingPackage());
++                    }
+                 }
+                 appendSettingToCursor(result, setting);
+             }
+@@ -1594,8 +1614,16 @@ public class SettingsProvider extends ContentProvider {
+ 
+         // Not the SSAID; do a straight lookup
+         synchronized (mLock) {
+-            return mSettingsRegistry.getSettingLocked(SETTINGS_TYPE_SECURE,
++            final Setting setting = mSettingsRegistry.getSettingLocked(SETTINGS_TYPE_SECURE,
+                     owningUserId, name);
++            if (DarkLorSettingsHooks.isCallerAppUid()
++                    && DarkLorSettingsHooks.isHiddenSetting(name)) {
++                final SettingsState state = mSettingsRegistry.getSettingsLocked(
++                        SETTINGS_TYPE_SECURE, owningUserId);
++                return DarkLorSettingsHooks.spoofSettingValue(state, setting, name, "0",
++                        getCallingPackage());
 +            }
-+        }
++            return setting;
+         }
+     }
+ 
+@@ -1633,10 +1661,12 @@ public class SettingsProvider extends ContentProvider {
+         final SettingsState ssaidSettings = mSettingsRegistry.getSettingsLocked(
+                 SETTINGS_TYPE_SSAID, owningUserId);
+ 
++        final String ssaidPkgName = callingPkg != null ? callingPkg.packageName : getCallingPackage();
 +
-         // If a legacy table that is gone, done.
-         if (REMOVED_LEGACY_TABLES.contains(args.table)) {
-             return new MatrixCursor(normalizedProjection, 0);
+         if (instantSsaid != null) {
+             // Use the stored value if it is still valid.
+             if (ssaid != null && instantSsaid.equals(ssaid.getValue())) {
+-                return mascaradeSsaidSetting(ssaidSettings, ssaid);
++                return mascaradeSsaidSetting(ssaidSettings, ssaid, ssaidPkgName);
+             }
+             // The value has changed, update the stored value.
+             final boolean success = ssaidSettings.insertSettingLocked(name, instantSsaid, null,
+@@ -1646,19 +1676,20 @@ public class SettingsProvider extends ContentProvider {
+             }
+             Setting setting = mSettingsRegistry.getSettingLocked(SETTINGS_TYPE_SSAID,
+                     owningUserId, name);
+-            return mascaradeSsaidSetting(ssaidSettings, setting);
++            return mascaradeSsaidSetting(ssaidSettings, setting, ssaidPkgName);
+         }
+ 
+         // Lazy initialize ssaid if not yet present in ssaid table.
+         if (ssaid == null || ssaid.isNull() || ssaid.getValue() == null) {
+             Setting setting = mSettingsRegistry.generateSsaidLocked(callingPkg, owningUserId);
+-            return mascaradeSsaidSetting(ssaidSettings, setting);
++            return mascaradeSsaidSetting(ssaidSettings, setting, ssaidPkgName);
+         }
+ 
+-        return mascaradeSsaidSetting(ssaidSettings, ssaid);
++        return mascaradeSsaidSetting(ssaidSettings, ssaid, ssaidPkgName);
+     }
+ 
+-    private Setting mascaradeSsaidSetting(SettingsState settingsState, Setting ssaidSetting) {
++    private Setting mascaradeSsaidSetting(SettingsState settingsState, Setting ssaidSetting,
++            String callingPackage) {
+         // SSAID settings are located in a dedicated table for internal bookkeeping
+         // but for the world they reside in the secure table, so adjust the key here.
+         // We have a special name when looking it up but want the world to see it as
+@@ -1675,6 +1706,11 @@ public class SettingsProvider extends ContentProvider {
+                 public String getName() {
+                     return Settings.Secure.ANDROID_ID;
+                 }
++
++                @Override
++                public String getValue() {
++                    return DarkLorSettingsHooks.resolveAndroidId(callingPackage, super.getValue());
++                }
+             };
+         }
+         return null;

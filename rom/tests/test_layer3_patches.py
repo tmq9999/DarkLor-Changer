@@ -1,4 +1,5 @@
 from pathlib import Path
+import re
 
 ROOT = Path(__file__).resolve().parents[1]
 PATCHES = ROOT / "patches"
@@ -41,3 +42,116 @@ def test_keystore2_patch_enforces_virtual_strongbox_and_no_unlocked_tee_fallback
     assert "com.google.android.gms.unstable" in p
     assert "keybox_missing" in p or "KEYBOX_MISSING" in p
     assert "deviceLocked=false" not in p
+    # Regression guard: keystore must never read /proc/<pid>/cmdline (SELinux AVC denial).
+    assert "/proc/" not in p
+    assert "caller_process_name" not in p
+    assert "ThreadState::get_calling_uid()" in p
+    # Real BoringSSL keybox X.509 attestation signer in km_compat.
+    assert "keystore2/src/km_compat/darklor_keybox.h" in p
+    assert "keystore2/src/km_compat/km_compat.cpp" in p
+    assert "1.3.6.1.4.1.11129.2.1.17" in p
+    assert "tryDarklorKeyboxAttestation" in p
+    assert "BuildSignedAttestationChain" in p
+    assert "ParseKeyboxXml" in p
+    assert "EncodeKeyDescriptionDer" in p
+    assert "CBB_add_asn1_bool(&rot_seq, 1)" in p
+    assert "X509_check_private_key" in p
+    for alias in ('"release"', '"security_patch"', '"securityPatch"'):
+        assert alias in p, f"keystore2/0001 darklor_keybox.h missing pif.json alias {alias}"
+    # RKP KeyMint 3.0 auto-detection, O=TEE vs O=StrongBox matching, CN=fake replacement, validity clamping, and safe diagnostic log.
+    for needle in (
+        "1.3.6.1.4.1.11129.2.1.30",
+        "DetectKeyboxCertProfile",
+        "attestation_version = 300",
+        "keymaster_version = 300",
+        "IsFakeOrEmptySubjectDer",
+        "Asn1TimeToEpochMs",
+        "IsPatchStaleMonths",
+        "first_cert_has_strongbox_org",
+        "pub fn keybox_present()",
+        "darklor_keybox: signed leaf rkp=",
+        "vendor_patch=",
+        "boot_patch=",
+    ):
+        assert needle in p, f"keystore2/0001 missing RKP KeyMint 3.0 feature: {needle}"
+
+
+def test_keystore2_patch_handles_pending_keystore_wipe_before_db_open():
+    p = _patch("system_security_keystore2", "0001-keystore2-virtual-strongbox-and-keybox-attest.patch")
+    assert "keystore2/src/keystore2_main.rs" in p
+    assert "/cache/darklor/ks/pending_wipe" in p
+    assert "std::fs::remove_file(DARKLOR_PENDING_KEYSTORE_WIPE)" in p
+    for db_name in (
+        "persistent.sqlite",
+        "persistent.sqlite-wal",
+        "persistent.sqlite-shm",
+        "persistent.sqlite-journal",
+    ):
+        assert db_name in p
+    assert p.index("/cache/darklor/ks/pending_wipe") < p.index("IdRotationState::new(db_path)")
+    assert p.index("persistent.sqlite-journal") < p.index("std::fs::remove_file(DARKLOR_PENDING_KEYSTORE_WIPE)")
+
+
+def test_native_gfx_patch_preloads_gpu_and_vulkan_in_zygote_before_fork():
+    p = _patch("frameworks_native", "0001-zygote-preload-egl-gles-vulkan-spoof.patch")
+    assert "darklor_zygote_preload_gpu_globals" in p
+    assert "darklor_zygote_preload_vulkan_globals" in p
+    assert p.count("__attribute__((constructor))") >= 2
+    assert "getuid() != 0" in p or "getuid() >= 10000" in p
+    assert "alignas(4096)" in p
+    assert "EGL/egl_platform_entries.cpp" in p
+    assert "glGetStringImpl" in p
+    assert "GLES_CM/gl.cpp" in p
+    assert "GetPhysicalDeviceProperties2" in p
+
+
+def test_vulkan_get_instance_proc_addr_intercepts_all_properties_variants():
+    p = _patch("frameworks_native", "0001-zygote-preload-egl-gles-vulkan-spoof.patch")
+    api_start = p.index("diff --git a/vulkan/libvulkan/api_gen.cpp")
+    api_end = p.index("diff --git a/vulkan/libvulkan/darklor_vulkan.cpp")
+    api_diff = p[api_start:api_end]
+    for needle in (
+        '"vkGetPhysicalDeviceProperties"',
+        '"vkGetPhysicalDeviceProperties2"',
+        '"vkGetPhysicalDeviceProperties2KHR"',
+        "reinterpret_cast<PFN_vkVoidFunction>(GetPhysicalDeviceProperties)",
+        "reinterpret_cast<PFN_vkVoidFunction>(GetPhysicalDeviceProperties2)",
+        "reinterpret_cast<PFN_vkVoidFunction>(GetPhysicalDeviceProperties2KHR)",
+        "VKAPI_ATTR void GetPhysicalDeviceProperties2KHR(",
+        "vulkan::driver::GetPhysicalDeviceProperties2(physicalDevice, pProperties)",
+        "darklor_vulkan_override_props(&pProperties->properties)",
+    ):
+        assert needle in api_diff, f"missing Vulkan GetInstanceProcAddr hook: {needle}"
+    # Must preserve Vulkan spec semantics: only return wrapper when underlying proc != nullptr.
+    assert "if (proc && pName)" in api_diff
+
+
+def test_privileged_readers_grants_cache_traversal_and_keeps_untrusted_neverallow():
+    sepolicy = ROOT / "vendor" / "darklor" / "sepolicy" / "private"
+    pr = (sepolicy / "privileged_readers.te").read_text(encoding="utf-8")
+    ua = (sepolicy / "untrusted_app.te").read_text(encoding="utf-8")
+
+    for domain in ("zygote", "system_server", "keystore", "mediadrmserver", "wificond", "bluetooth"):
+        assert re.search(
+            rf"allow\s+(?:\{{[^}}]*\b{domain}\b[^}}]*\}}|{domain})\s+cache_file:dir\s+search;",
+            pr,
+        ), f"missing cache_file:dir search for {domain} in privileged_readers.te"
+
+    # Task 2 keystore rules must remain intact.
+    assert "allow keystore cache_file:dir search;" in pr
+    assert "allow keystore darklor_data_file:file { r_file_perms unlink };" in pr
+    assert "allow keystore darklor_data_file:dir { search read open getattr write remove_name };" in pr
+    for domain in ("mediadrmserver", "wificond", "bluetooth"):
+        assert re.search(
+            rf"allow\s+(?:\{{[^}}]*\b{domain}\b[^}}]*\}}|{domain})\s+darklor_data_file:dir\s+r_dir_perms;",
+            pr,
+        ), f"missing darklor_data_file:dir r_dir_perms for {domain}"
+
+    for expected_neverallow in (
+        "neverallow { untrusted_app_all isolated_app ephemeral_app priv_app platform_app } darklor_data_file:file *;",
+        "neverallow { untrusted_app_all isolated_app ephemeral_app priv_app platform_app } darklor_data_file:dir *;",
+        "neverallow { untrusted_app_all isolated_app ephemeral_app priv_app platform_app } darklord_socket:sock_file *;",
+        "neverallow { untrusted_app_all isolated_app ephemeral_app priv_app platform_app } darklord:unix_stream_socket connectto;",
+        "neverallow { untrusted_app_all isolated_app ephemeral_app priv_app platform_app } darklor_ctl_device:chr_file *;",
+    ):
+        assert expected_neverallow in ua

@@ -29,6 +29,17 @@ public static class Strings
         ["Msg_DeviceBusy"] = ("Thiết bị đang bận", "Device busy"),
         ["Btn_Refresh"] = ("Làm mới", "Refresh"),
         ["Lbl_ApiRunning"] = ("API đang chạy", "API running"),
+        ["Outcome_Verified"] = ("Đã xác minh", "Verified"),
+        ["Outcome_Unverified"] = ("Chưa xác minh", "Unverified"),
+        ["Outcome_Accepted"] = ("Đã nhận lệnh", "Accepted"),
+        ["Outcome_Failed"] = ("Thất bại", "Failed"),
+        ["Msg_BackupDisabled"] = ("Sao lưu/Khôi phục tạm khóa (chưa xác minh trên thiết bị)", "Backup/Restore disabled (unverified on device)"),
+        ["Step_GenerateProfile"] = ("Đang tạo hồ sơ...", "Generating profile..."),
+        ["Step_Connect"] = ("Đang kết nối daemon...", "Connecting to daemon..."),
+        ["Step_ApplyReboot"] = ("Đang ghi hồ sơ & khởi động lại...", "Applying profile & rebooting..."),
+        ["Step_VerifyStatus"] = ("Đang đọc lại STATUS...", "Verifying STATUS..."),
+        ["Step_VerifyEarlyInit"] = ("Đang kiểm tra EARLY_INIT...", "Verifying EARLY_INIT..."),
+        ["Step_VerifyIdentity"] = ("Đang đối chiếu danh tính...", "Verifying identity..."),
     };
 
     public static string Get(string key, string culture)

@@ -32,18 +32,33 @@ public class DarkLorApiTests
     }
 
     [Fact]
-    public async Task Change_HonorsFactoryResetAndSdkModeParameters()
+    public async Task Change_HonorsFactoryResetAndAllSdkModeParameters()
     {
         await using var server = new DarkLorApiServer(0);
         await server.StartAsync();
         using var http = new HttpClient { BaseAddress = server.BaseAddress };
-        var dto = await http.GetFromJsonAsync<ApiResultDto>("/change?serial=ABC&factory_reset=true&sdk_mode=pin_a13");
-        Assert.NotNull(dto);
-        // No backend wired: endpoint still parses flags, then reports unavailable.
-        Assert.Equal("factory_reset", server.LastWipeMode);
-        Assert.Equal("PinA13", server.LastSdkMode);
-        Assert.False(dto!.Success);
-        Assert.Equal("DEVICE_BACKEND_UNAVAILABLE", dto.Message);
+
+        foreach (var (wire, expected) in new[]
+        {
+            ("strict_match", "StrictMatch"),
+            ("downward_full", "DownwardFull"),
+            ("upward_safe", "UpwardSafe"),
+            ("pin_a13", "PinA13"),
+        })
+        {
+            var dto = await http.GetFromJsonAsync<ApiResultDto>($"/change?serial=ABC&factory_reset=true&sdk_mode={wire}");
+            Assert.NotNull(dto);
+            Assert.Equal("factory_reset", server.LastWipeMode);
+            Assert.Equal(expected, server.LastSdkMode);
+            Assert.False(dto!.Success);
+            Assert.Equal("DEVICE_BACKEND_UNAVAILABLE", dto.Message);
+            Assert.Equal("failed", dto.Outcome);
+        }
+
+        var invalid = await http.GetFromJsonAsync<ApiResultDto>("/change?serial=ABC&sdk_mode=bogus");
+        Assert.NotNull(invalid);
+        Assert.False(invalid!.Success);
+        Assert.Equal("INVALID_SDK_MODE", invalid.Message);
     }
 
     [Fact]
@@ -62,4 +77,4 @@ public class DarkLorApiTests
     }
 }
 
-public sealed record ApiResultDto(string Name, bool Success, string Message, long ProcessTime);
+public sealed record ApiResultDto(string Name, bool Success, string Message, long ProcessTime, string? Outcome = null);

@@ -64,6 +64,7 @@ public sealed record BuildInfo
     public required string Release { get; init; }
     public required int Sdk { get; init; }
     public required SdkSpoofMode SdkSpoofMode { get; init; }
+    public IReadOnlyList<string> NativeSdkPropPackages { get; init; } = [];
     public required int FirstApiLevel { get; init; }
     public required string SecurityPatch { get; init; }
     public required string BuildId { get; init; }

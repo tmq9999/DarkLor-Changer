@@ -1,6 +1,10 @@
 #pragma once
 
+#include "darklor/early_init.h"
+#include "darklor/process_exec.h"
+
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <optional>
 #include <span>
@@ -28,6 +32,19 @@ struct RpcResponse {
     std::vector<uint8_t> stream;
 };
 
+struct RpcSessionOptions {
+    std::string cache_dir = "/cache/darklor";
+    std::string ctl_device = "/dev/darklor_ctl";
+    std::string tproxy_bin = "/system/bin/hev-socks5-tproxy";
+    std::string audit_cmd_bin = "/system/bin/cmd";
+    uint16_t tproxy_local_port = 12345;
+    int cmd_timeout_ms = 5000;
+    int audit_timeout_ms = 20000;
+    ProcessRunner process_runner{};
+    std::function<KernelPushResult(const std::string& kv_path, const std::string& ctl_path)> kernel_pusher{};
+    std::function<bool()> reboot_trigger{};
+};
+
 std::vector<uint8_t> EncodeRequest(const RpcRequest& request);
 std::optional<RpcRequest> DecodeRequest(std::span<const uint8_t> frame);
 std::vector<uint8_t> EncodeResponse(const RpcResponse& response);
@@ -38,7 +55,8 @@ bool ConstantTimeHexEquals(std::string_view a, std::string_view b);
 
 class RpcSession {
  public:
-    explicit RpcSession(std::string secret_hex);
+    explicit RpcSession(std::string secret_hex, std::string cache_dir = "/cache/darklor");
+    RpcSession(std::string secret_hex, RpcSessionOptions options);
 
     bool VerifyPeerUid(uint32_t uid);
     std::string IssueChallenge();
@@ -50,8 +68,10 @@ class RpcSession {
 
  private:
     RpcResponse Error(const RpcRequest& request, std::string error_code) const;
+    std::string CachePath(std::string_view leaf) const;
 
     std::string secret_hex_;
+    RpcSessionOptions options_;
     std::string nonce_hex_;
     bool nonce_used_ = true;
     bool authenticated_ = false;

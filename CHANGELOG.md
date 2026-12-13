@@ -3,6 +3,73 @@
 All notable changes to DarkLor-Changer are documented here, newest first.
 Format loosely follows [Keep a Changelog](https://keepachangelog.com/); versions track host/ROM milestones, not marketing releases.
 
+## [Unreleased] — Keyboxless `MEETS_BASIC_INTEGRITY` PASS, custom-ROM prop hiding & `CLEAR_KEYBOX` (`darklor.20261213.0513`)
+
+### Added & Fixed (`a419866`, `60217bb`)
+- **Keyboxless `spoofVendingSdk=32` (`a419866`, `60217bb`)**: pinned `com.android.vending` / `com.android.vending:*` strictly to `Build.VERSION.SDK_INT = 32` / `ro.build.version.sdk = "32"` (matching live `Phonesky 54.9.11-31`'s `minSdk=32`) in both `DarkLorProfileCache.java` and `bionic/0001` whenever `/cache/darklor/keybox.xml` is absent (or `spoofVendingSdk=true` in `pif.json`), routing Play Integrity to `<A13` legacy DroidGuard evaluation while automatically lifting back to `SDK_INT=33` + KeyMint 3.0 signer when a valid `keybox.xml` is installed; added optional `spoofVendingFinger` support.
+- **Custom-ROM & DarkLor prop hiding (`60217bb`)**: hid `ro.lineage.*`, `persist.lineage.*`, `ro.lineagelegal.*`, `init.svc.darklor*`, `init.svc_debug_pid.darklor*`, and `ro.darklor.*` across `__system_property_{find,get,read,read_callback,foreach}` strictly for `uid >= 10000`, and added `vendor_dlkm.` to `kDarklorPartitions` in `bionic/0001`.
+- **`CLEAR_KEYBOX` RPC (`60217bb`)**: idempotent unlink of `/cache/darklor/keybox.xml` + directory `fsync` in `darklord` (`rpc_protocol.cpp`) with unit test coverage.
+
+### Verified on Physical SM-G965N (`<sm-g965n-serial>`, `darklor.20261213.0513`)
+- **Play Integrity WITH ZERO KEYBOX (`keybox_present=false`, Xiaomi 15 `24129PN74G`, live Pixel Beta `pif.json`)**: **PASS** `deviceRecognitionVerdict=["MEETS_BASIC_INTEGRITY"]`, `appRecognitionVerdict="PLAY_RECOGNIZED"`, `playProtectVerdict="NO_ISSUES"`, `deviceActivityLevel="LEVEL_1"`, `deviceAttributes={"sdkVersion":32}`; `0` Play Store crashes, `0` `ErrorCode(-1000)`, `0` `keystore`/`darklord`/`cache_file` AVCs.
+- **Automated suites**: `pytest` **60/60**, `dotnet test host/DarkLorChanger.sln` **72/72**, VPS daemon `CTest` (`-Werror`) **5/5**, `host/Assets/flash/SHA256SUMS.txt` **11/11** (`AP_DarkLor.tar` `8adb8309...c34f9`).
+
+---
+
+## [Unreleased] — Fail-open proxy fix, Xiaomi 15 live gate & Rootless RKP KeyMint 3.0 keybox signer (`darklor.20261213.0423`)
+
+### Fixed (`33e91a0..15ba70f`)
+- **Play Store / GMS internet unblock (`33e91a0`)**: changed `rom/vendor/darklor/init/darklor_failclosed.sh` default to `fail_closed=0` (only arms `DARKLOR_FAILCLOSED` when `/cache/darklor/proxy.conf` exists with a non-empty `host=` and `fail_closed=1`), defaulted `CLEAR_PROXY` to `keep_fail_closed=false`, and unlinked `proxy.conf` in `TproxyManager::Clear()`. Play Store & GMS Checkin now succeed immediately after clean reboot with 0 `ECONNREFUSED`.
+- **Verified-boot props & DroidGuard PIF isolation (`616a334`, `57d5178`, `e1e734f`, `e1c8f95`)**: populated missing `ro.boot.flash.locked=1`, `ro.boot.vbmeta.device_state=locked`, `ro.boot.veritymode=enforcing`, `ro.boot.warranty_bit=0`, `ro.warranty_bit=0`, `ro.is_ever_orange=0` in `system_core/0001`; overrode all 8 verified-boot props (incl. `ro.boot.verifiedbootstate=green`) for `uid >= 10000` in `bionic/0001` and tightened constructor guard to `getuid() != 0` (0 shell `cache_file` AVCs); isolated both Java `DarkLorProfileCache` and native `bionic/0001` inside `com.google.android.gms.unstable` to `/cache/darklor/pif.json` (with full uppercase/lowercase/camelCase parity) or certified stock fallback (never synthetic profile fingerprints) + added `AndroidKeyStoreSpi.engineGetCertificateChain` PIF fallback hook when `keybox.xml` is absent.
+- **Rootless RKP KeyMint 3.0 `keybox.xml` X.509 Attestation Signer (`57d5178`, `e1e734f`, `806c856`, `e1c8f95`, `15ba70f`)**: implemented BoringSSL + `libkeystore2_crypto` X.509 leaf signing in `keystore2/src/km_compat/km_compat.cpp` + `darklor_keybox.h` keeping real Trustonic TEE keypairs (`exportKey`) while signing canonical KeyMint 3.0 (`300/300` on RKP `1.3.6.1.4.1.11129.2.1.30`/`Droid CA*`, matching `O=TEE`/`O=StrongBox`, `CN=Android Keystore Key`, clamped `cert0` validity window, aligned fresh `osPatchLevel`/`vendorPatchLevel`/`bootPatchLevel`, and `attestationApplicationId`); removed `/proc/<pid>/cmdline` AVC path in `darklor_attest.rs`.
+
+### Verified on Physical SM-G965N (`<sm-g965n-serial>`, `darklor.20261213.0423`)
+- **Automated tests**: `pytest` **58/58**, `dotnet test host/DarkLorChanger.sln` **72/72**, `host/Assets/flash/SHA256SUMS.txt` **11/11** (`AP_DarkLor.tar` `353c992f...3213b`).
+- **Live Xiaomi 15 Global (`24129PN74G`)**: 43s reboot (`OperationOutcome.Verified`), 5-layer `RUN_SELF_AUDIT` (`Qualcomm sun`, `Adreno (TM) 830` GL+Vulkan, `Android 15`), `Settings -> About phone` verified, `persist.sys.locale=en-US`, Play Store & Checkin live post-reboot, **0** `keystore`/`darklord`/`shell` AVCs, **0** `ErrorCode(-1000)`, **0** VINTF warnings.
+- **Live RKP KeyMint 3.0 proof**: `Finsky` logged `Integrity key attestation record generated successfully.` (`rkp=1 attest_ver=300 km_ver=300 sec_lvl=1 aaid_len=69/101 chain_len=5`), and flipping `pif.json` `osVersion` `150000 -> 130000` flipped Google's signed Play Integrity JSON `deviceAttributes.sdkVersion` `35 -> 33` (confirming Google's backend verified & parsed our leaf cert chain; public Telegram `<public-rkp-keybox.xml>` returned `0/3`, consistent with server-side soft-revocation + `Accounts: 0` + no certified A13+ `pif.json`).
+
+---
+
+## [Unreleased] — Hardware-verified Change fix, BiTGApps v5.1, VINTF clean & 5-layer audit (`darklor.20261213.0201`)
+
+### Fixed (Live Hardware Gate Remediation — `2f4200a..770a22a`)
+- **5 P0 boot-killers eliminated (`2f4200a`, `5feb6c1`)**: moved `ro.product.board`, `ro.board.platform`, `ro.build.version.security_patch`, `ro.vendor.build.security_patch`, and 7-partition `ro.*build.version.release*` out of global `init` (`system_core/0001`) into per-UID `bionic/0001` (protecting Exynos 9810 `*.exynos9810.so` HALs and Trustonic MDFPP Keymaster 3.0 / `vold` FBE anti-rollback); added `ro.hardware.gralloc=exynos9810` (`device_samsung_exynos9810-common/0001`) for in-process `graphics.mapper@2.1`; exempted system/platform apps (`SystemUI`) from `ComputerEngine` `org.lineageos.*` filtering (`frameworks_base/0004`); prevented Zygote/`system_server`/system apps from lowering `Build.VERSION.SDK_INT` (`frameworks_base/0001`).
+- **Silenced `"internal problem"` VINTF modal permanently (`e9f13ee`)**: enabled `CONFIG_NET_CLS_BPF=y` in `kernel_samsung_exynos9810/0003` -> `checkvintf --check-compat` returns `COMPATIBLE (rc=0)` and live `logcat` reports 0 `VintfObject` / `ActivityTaskManager` warnings.
+- **Settings -> About phone spoofing (`f08926e`, `e9f13ee`)**: enabled `Build.*` (`RELEASE`, `RELEASE_OR_PREVIEW_DISPLAY`, `SECURITY_PATCH`, `MODEL`, `HARDWARE`, `BOARD`, `DISPLAY`, `FINGERPRINT`) and `bionic/0001` per-process props (with Zygote pre-init guard) for `com.android.settings` while keeping `SDK_INT=33` pinned inside Settings.
+- **UI language preserved (`e9f13ee`)**: removed `persist.sys.locale` mutation from `rpc_protocol.cpp` so Changes keep the user's system UI language untouched.
+- **BiTGApps v5.1 baked into `/system/priv-app/` (`ebd5c9d..770a22a`)**: out-of-git staging via `rom/scripts/stage_gapps.sh` + `darklor.mk` (`LOCAL_REPLACE_PREBUILT_APK_INSTALLED` + `PRESIGNED` preserving Google v3/v3.1 signatures; 0 forbidden/overlay files; Play Store + GMS + GSF running out of the box).
+- **Hardened unprivileged 5-layer `AuditCollector` & reboot-safe `AdbProcessTransport` (`e9f13ee`, `9b1115d`)**: `AuditCollector` + JNI `nativeGetProp`/GLES/Vulkan/Widevine probes survive Android 13 permission boundaries cleanly; `AdbProcessTransport.WaitForRebootAsync` handles USB drop, verifies `boot_id` rotation, and waits for `sys.boot_completed=1` + `init.svc.darklord=running`.
+
+### Verified on Physical SM-G965N (`<sm-g965n-serial>`, `darklor.20261213.0201`)
+- **Automated tests**: `pytest` **55/55**, `dotnet test host/DarkLorChanger.sln` **72/72**, live `dotnet test host/DarkLor.DeviceTests` **1/1 PASSED [48s]**, VPS daemon `CTest` **5/5** (`-Werror`), VPS `secilc` `rc=0`, Release host republished to `host/dist/win-x64/`.
+- **Live Changes (5/5 consecutive passes, 0 bootloops, 0 VINTF dialogs, 0 `darklord` AVCs)**: verified both `UpwardSafe` (OPPO CPH2519 A15, `SDK=33`, `release=15`) and `DownwardFull` (Samsung SM-A135M A12 DE, `SDK=31`, `release=12`, `persist.sys.locale=en-US` preserved); both `RUN_SELF_AUDIT` reports schema-validated with all 5 layers rotating cleanly (`cpuinfo`, `boot_id`, `Build.*`, `GL`/`Vulkan` without Mali-G72 leak, `Widevine`, `Telephony` `SIM_STATE_READY`, `35 sensors`, `can_read_darklor_cache=false`, `adb_enabled_visible=0`).
+- **Settings -> About phone**: visually confirmed spoofed Model (`CPH2519`), Android version (`15`), Security update (`February 1, 2025`), Vendor security patch (`February 1, 2025`), Build number (`release-keys`), English UI, and 0 VINTF dialog.
+
+---
+
+## [Unreleased] — Change-bootloop remediation & signed 4-partition ROM (`darklor.20261212.1150`)
+
+### Fixed (ROM — RC-1 through RC-5, RC-7)
+- **RC-1 (`init` / `bionic` / `exynos9810-common`)**: Stopped overwriting global `ro.hardware` in `init` (which broke `init.${ro.hardware}.rc`, `fstab.${ro.hardware}`, and `libhardware`); moved `ro.hardware`, `ro.boot.hardware`, `ro.boot.serialno`, and downward/allowlisted `ro.build.version.sdk` spoofing strictly to per-UID `bionic` (`UID >= 10000`), expanded `init` overlay to all 7 partition scopes, and pinned `/vendor/etc/fstab.samsungexynos9810` + `${ro.boot.serialno}` in USB configfs.
+- **RC-2 (`darklord` wipe engine & SELinux)**: Removed destructive `rm -rf /data/{user,user_de,data,app,vendor,property}/*` wildcard and `::system()` calls; implemented POSIX `wipe_engine` (`pm clear`/`pm uninstall` via `fork`/`execv` + `setpgid` timeout), `init` `do_darklor_pending_wipe` (`on post-fs-data`), race-free `keystore2` marker wipe (`/cache/darklor/ks/pending_wipe`), `/cache` DAC `0771` + `0644` readable files, `binder_call(system_server, darklord)`, and `system_server darklord:fifo_file { getattr write }` (`secilc rc=0`, 0 `neverallow` violations).
+- **RC-4 (Zygote preload & GPU/Vulkan)**: Wired `ZygoteInit.preload()` to preload `DarkLorProfileCache` + `pif.json` before privilege drop (zero `untrusted_app` reads of `/cache/darklor/*`), preloaded `darklor_gpu` + `libvulkan` globals in Zygote with page-isolated `mprotect`, intercepted `vkGetPhysicalDeviceProperties`, `vkGetPhysicalDeviceProperties2`, and `vkGetPhysicalDeviceProperties2KHR` in `vulkan::api::GetInstanceProcAddr` (closing Mali-G72 leak), and added `cache_file:dir search` for coredomain privileged readers.
+- **RC-5 (Layer 4 real hooks)**: Replaced no-op stubs with real hooks in Telephony (`PhoneSubInfoController`, `SubscriptionController`, `TelephonyManager`, `ServiceState`, `EuiccManager`), Location/GNSS (`LocationManagerService`, `LocationProviderManager`, `GnssStatusProvider`), Sensors (`Sensor`, `SystemSensorManager`), PackageManager (`ComputerEngine`, `PackageManagerService`), SettingsProvider (`0002` repaired with `Binder.getCallingUid()`), and added Android 13 APEX patches for `packages/modules/Wifi` and `packages/modules/Bluetooth`.
+- **RC-7 (VPS build pipeline & packaging)**: Updated `rom/scripts/{apply_patches.sh,revert_patches.sh,build_vps.sh}` for all 19 patches across 13 repos + matching 4-partition Odin tars (`boot.tar`, `recovery.tar`, `system.tar`, `vendor.tar`, `AP_DarkLor.tar`) + `darklor-20.0-star2lte-signed.zip`; fixed `audit-app` NDK `sdk_version: "29"` / `libmediandk`, `keystore2` patch hunk count, and `ServiceState` `@hide` javadoc for `veridex`.
+
+### Fixed (Daemon & Windows `.NET 10` Host — RC-6 & Stabilization T1/T2/T4)
+- **Daemon operational handlers**: Wired real `SET_PROXY`/`CLEAR_PROXY` (`hev-socks5-tproxy` + `iptables`/`ip6tables` TPROXY via `fork`/`execv`), atomic `0644` `HOT_UPDATE_SIM`/`HOT_UPDATE_LOCATION`/`SET_BATTERY`, real `RUN_SELF_AUDIT` (`com.darklor.audit/.AuditReceiver`), and `STATUS` identity readback fields (`profile_id`, `model`, `brand`, `fingerprint`, `proxy_active`, `keybox_present`, `pif_present`).
+- **T1 Fail-closed Backup/Restore**: `BACKUP_STREAM` and `RESTORE_STREAM` explicitly return `BACKUP_UNAVAILABLE`/`RESTORE_UNAVAILABLE`; host rejects 0-byte, truncated, or unverified streams, preserves existing archive hashes without `.part` leftovers, and aborts `/backup?then_change=true` with 0 change commands.
+- **T2 Hardware Test Isolation**: Moved `LiveChangeTest` and `KvDumpTest` out of `host/DarkLor.Tests` into standalone `host/DarkLor.DeviceTests` outside `DarkLorChanger.sln`; default `dotnet test` touches zero ADB devices or secret files.
+- **T4 Honest `OperationOutcome` & Real UI/API Change**: Added `OperationOutcome` (`Accepted`, `Unverified`, `Verified`, `Failed`) across `DeviceBackend`, `DarkLorApiServer`, and WinForms tabs (no auto-retry on write timeout; UI shows `Chưa xác minh` / `Unverified` until post-reboot readback matches); replaced hardcoded `ProfileV1.CreateSample()` in `DevicesChangeTab` with `ProfileCoherenceGenerator.Generate`, added `sdk_mode` propagation to `/change`, and added `LOCATION_TIMEZONE`/`LOCATION_LOCALE` + snake_case `BUILD_SDK_SPOOF_MODE` to `ProfileKvEncoder`.
+
+### Verified
+- Host `.NET 10`: `dotnet test host/DarkLorChanger.sln` **64/64 passed**; `DarkLor.UI` + `DarkLor.Api` Release build & `win-x64` publish 0 warnings, 0 errors.
+- Python suite: `pytest` **49/49 passed**.
+- Daemon C++ suite on VPS: `CTest` (`-Wall -Wextra -Werror`) **5/5 passed**; `m4` + `checkpolicy` + `secilc` `rc=0`.
+- Signed 4-partition ROM build `darklor.20261212.1150` (`user`/`release-keys`, matching `SYSTEM`/`VENDOR` date `Sat Dec 12 11:50:21 UTC 2026`): 11/11 artifacts downloaded to `host/Assets/flash/` and verified SHA-256 byte-for-byte. **Pending: physical SM-G965N Odin flash + 3x consecutive Change hardware gate.**
+
+---
+
 ## [Unreleased] — on-device validation (in progress)
 
 ### Build complete (2026-12-11)

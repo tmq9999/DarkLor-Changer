@@ -21,7 +21,8 @@ public class DarkLorRpcClientTests
         await client.ConnectAndAuthenticateAsync(secret, CancellationToken.None);
 
         await using var client2 = new DarkLorRpcClient(transport, "SERIAL1");
-        await Assert.ThrowsAsync<InvalidOperationException>(() => client2.ConnectAndAuthenticateAsync("ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff", CancellationToken.None));
+        var authEx = await Assert.ThrowsAsync<DarkLorRpcException>(() => client2.ConnectAndAuthenticateAsync("ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff", CancellationToken.None));
+        Assert.Equal("ERR_AUTH_FAILED", authEx.ErrorCode);
     }
 
     [Fact]
@@ -69,8 +70,40 @@ public class DarkLorRpcClientTests
         var src = RandomNumberGenerator.GetBytes(256 * 1024);
         server.RestoreEchoBytes = src;
         using var dest = new MemoryStream();
-        await client.BackupStreamAsync(new BackupRequest(), dest, CancellationToken.None);
+        var proof = await client.BackupStreamAsync(new BackupRequest(), dest, CancellationToken.None);
+        Assert.Equal(src.Length, proof.BytesWritten);
         Assert.Equal(SHA256.HashData(src), SHA256.HashData(dest.ToArray()));
+    }
+
+    [Fact]
+    public async Task BackupAndRestoreStream_FailClosed_OnUnavailableAndLegacyStubs()
+    {
+        const string secret = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
+        await using var server = new MockDarkLordServer(secret);
+        await server.StartAsync();
+        var transport = new FakeAdbTransport(server.Port, online: true);
+        await using var client = new DarkLorRpcClient(transport, "SERIAL1");
+        await client.ConnectAndAuthenticateAsync(secret, CancellationToken.None);
+
+        server.BackupUnavailable = true;
+        var ex1 = await Assert.ThrowsAsync<DarkLorRpcException>(() =>
+            client.BackupStreamAsync(new BackupRequest(), new MemoryStream(), CancellationToken.None));
+        Assert.Equal("BACKUP_UNAVAILABLE", ex1.ErrorCode);
+
+        server.BackupUnavailable = false;
+        server.BackupLegacyZeroBytesOk = true;
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            client.BackupStreamAsync(new BackupRequest(), new MemoryStream(), CancellationToken.None));
+
+        server.RestoreUnavailable = true;
+        var ex2 = await Assert.ThrowsAsync<DarkLorRpcException>(() =>
+            client.RestoreStreamAsync(new MemoryStream(new byte[] { 1, 2, 3 }), CancellationToken.None));
+        Assert.Equal("RESTORE_UNAVAILABLE", ex2.ErrorCode);
+
+        server.RestoreUnavailable = false;
+        server.RestoreLegacyFlagOnly = true;
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            client.RestoreStreamAsync(new MemoryStream(new byte[] { 1, 2, 3 }), CancellationToken.None));
     }
 
     private sealed class FakeAdbTransport : IAdbTransport

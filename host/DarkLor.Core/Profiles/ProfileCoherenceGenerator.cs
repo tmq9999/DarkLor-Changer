@@ -55,14 +55,56 @@ public sealed class ProfileCoherenceGenerator
     public ProfileCoherenceGenerator() : this(new CatalogRepository()) { }
     public ProfileCoherenceGenerator(CatalogRepository catalog) => _catalog = catalog;
 
+    public static bool TryParseSdkSpoofMode(string? raw, out SdkSpoofMode mode)
+    {
+        mode = SdkSpoofMode.StrictMatch;
+        if (string.IsNullOrWhiteSpace(raw)) return false;
+        switch (raw.Trim().ToLowerInvariant())
+        {
+            case "strict_match":
+            case "strictmatch":
+                mode = SdkSpoofMode.StrictMatch;
+                return true;
+            case "downward_full":
+            case "downwardfull":
+                mode = SdkSpoofMode.DownwardFull;
+                return true;
+            case "upward_safe":
+            case "upwardsafe":
+                mode = SdkSpoofMode.UpwardSafe;
+                return true;
+            case "pin_a13":
+            case "pina13":
+                mode = SdkSpoofMode.PinA13;
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    public static string FormatSdkSpoofMode(SdkSpoofMode mode) => mode switch
+    {
+        SdkSpoofMode.StrictMatch => "strict_match",
+        SdkSpoofMode.DownwardFull => "downward_full",
+        SdkSpoofMode.UpwardSafe => "upward_safe",
+        SdkSpoofMode.PinA13 => "pin_a13",
+        _ => "strict_match",
+    };
+
     public ProfileV1 Generate(ProfileFilter filter, Random? rng = null)
     {
-        rng ??= new Random();
-        var d = _catalog.PickDevice(filter.Brand, filter.Model, filter.Os);
-        var carrier = ResolveCarrier(filter);
+        rng ??= Random.Shared;
+        var d = _catalog.PickDevice(filter.Brand, filter.Model, filter.Os, rng, filter.SdkSpoofMode);
+        var carrier = ResolveCarrier(filter, rng);
         var mode = filter.SdkSpoofMode ?? (d.Sdk < 33 ? SdkSpoofMode.DownwardFull : d.Sdk == 33 ? SdkSpoofMode.StrictMatch : SdkSpoofMode.UpwardSafe);
         var release = mode == SdkSpoofMode.PinA13 ? "13" : d.Release;
         var sdk = mode == SdkSpoofMode.PinA13 ? 33 : d.Sdk;
+        var fingerprint = mode == SdkSpoofMode.PinA13 && d.Release != "13"
+            ? d.Fingerprint.Replace($":{d.Release}/", ":13/", StringComparison.Ordinal)
+            : d.Fingerprint;
+        var description = mode == SdkSpoofMode.PinA13 && d.Release != "13"
+            ? d.Description.Replace($" {d.Release} ", " 13 ", StringComparison.Ordinal)
+            : d.Description;
         var tac = TacForBrand(d.Brand, rng);
         var imei = MakeImei(tac, rng);
         var imsi = carrier.OperatorNumeric + RandomDigits(rng, 15 - carrier.OperatorNumeric.Length);
@@ -76,7 +118,7 @@ public sealed class ProfileCoherenceGenerator
         return new ProfileV1
         {
             Meta = new ProfileMeta { SchemaVersion = 1, ProfileId = Guid.NewGuid().ToString(), CreatedUtc = DateTimeOffset.UtcNow.ToString("O"), PresetName = d.MarketName, WidevineSeed = RandomHex(rng, 64), BootId = Guid.NewGuid().ToString(), VerifiedBootHash = RandomHex(rng, 64) },
-            Build = new BuildInfo { Brand = d.Brand, Manufacturer = d.Manufacturer, Model = d.Model, MarketName = d.MarketName, Device = d.Device, Product = d.Product, Board = d.Board, Hardware = d.Hardware, Platform = d.Platform, SocManufacturer = d.SocManufacturer, SocModel = d.SocModel, Bootloader = d.Bootloader, Baseband = d.Baseband, Release = release, Sdk = sdk, SdkSpoofMode = mode, FirstApiLevel = d.FirstApiLevel, SecurityPatch = d.SecurityPatch, BuildId = d.BuildId, DisplayId = d.DisplayId, Incremental = d.Incremental, Description = d.Description, Flavor = d.Flavor, Host = d.Host, Date = d.Date, DateUtc = d.DateUtc, Fingerprint = d.Fingerprint },
+            Build = new BuildInfo { Brand = d.Brand, Manufacturer = d.Manufacturer, Model = d.Model, MarketName = d.MarketName, Device = d.Device, Product = d.Product, Board = d.Board, Hardware = d.Hardware, Platform = d.Platform, SocManufacturer = d.SocManufacturer, SocModel = d.SocModel, Bootloader = d.Bootloader, Baseband = d.Baseband, Release = release, Sdk = sdk, SdkSpoofMode = mode, FirstApiLevel = d.FirstApiLevel, SecurityPatch = d.SecurityPatch, BuildId = d.BuildId, DisplayId = d.DisplayId, Incremental = d.Incremental, Description = description, Flavor = d.Flavor, Host = d.Host, Date = d.Date, DateUtc = d.DateUtc, Fingerprint = fingerprint },
             Hardware = new HardwareInfo { SerialNo = serial, CpuHardware = d.CpuHardware, CpuModelName = d.CpuModelName, CpuAbiFeatures = d.CpuAbiFeatures, SocId = d.SocId, KernelRelease = d.KernelRelease, KernelVersion = d.KernelVersion, GlVendor = d.GlVendor, GlRenderer = d.GlRenderer, GlVersion = d.GlVersion, VkVendorId = d.VkVendorId, VkDeviceId = d.VkDeviceId, VkDeviceName = d.VkDeviceName, SensorVendorMap = d.SensorVendorMap },
             Telephony = new TelephonyInfo { Enabled = true, SimCount = 1, Imei0 = imei, Imsi = imsi, Iccid = iccid, PhoneNumber = "+" + carrier.CountryCode + RandomDigits(rng, 10), SimCountryIso = carrier.CountryIso, SimOperatorNumeric = carrier.OperatorNumeric, SimOperatorName = carrier.CarrierName, NetCountryIso = carrier.CountryIso, NetOperatorNumeric = carrier.OperatorNumeric, NetOperatorName = carrier.CarrierName, NetworkType = "LTE" },
             Network = new NetworkInfo { WifiMac = RandomMac(rng), WifiSsid = "HomeWifi", WifiBssid = RandomMac(rng), WifiScanSynthetic = [], BtMac = RandomMac(rng), BtName = d.MarketName },
@@ -86,7 +128,7 @@ public sealed class ProfileCoherenceGenerator
         };
     }
 
-    private CarrierCatalogEntry ResolveCarrier(ProfileFilter filter)
+    private CarrierCatalogEntry ResolveCarrier(ProfileFilter filter, Random rng)
     {
         if (!string.IsNullOrWhiteSpace(filter.CustomCarrier))
         {
@@ -105,7 +147,7 @@ public sealed class ProfileCoherenceGenerator
         }
         if (!string.IsNullOrWhiteSpace(filter.CarrierFilter))
             return _catalog.PickCarrierByName(filter.CarrierFilter, filter.CountryIso);
-        return _catalog.PickCarrier(filter.CountryIso);
+        return _catalog.PickCarrier(filter.CountryIso, rng);
     }
 
     private static string CountryCodeFor(string iso) => iso.ToLowerInvariant() switch

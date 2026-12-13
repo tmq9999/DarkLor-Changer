@@ -1,0 +1,786 @@
+#include "darklor/darklor_num.h"
+#include "darklor/early_init.h"
+#include "darklor/process_exec.h"
+#include "darklor/profile_kv.h"
+#include "darklor/rpc_protocol.h"
+#include "darklor/tproxy_manager.h"
+#include "darklor/wipe_engine.h"
+
+#include <algorithm>
+#include <cerrno>
+#include <cstdlib>
+#include <fcntl.h>
+#include <iostream>
+#include <map>
+#include <set>
+#include <stdexcept>
+#include <string>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <vector>
+
+namespace {
+
+int g_failures = 0;
+
+void Check(bool condition, const char* name) {
+    if (!condition) {
+        ++g_failures;
+        std::cerr << "FAIL: " << name << '\n';
+    }
+}
+
+std::string MakeSandboxDir(const char* tag) {
+    const std::string dir = std::string("/tmp/darklor_ops_") + tag + "_" +
+                            darklor::U64ToString(static_cast<unsigned long long>(::getpid()));
+    darklor::RemoveTreeContentsOnly(dir);
+    ::rmdir(dir.c_str());
+    ::mkdir(dir.c_str(), 0755);
+    return dir;
+}
+
+void CleanupSandboxDir(const std::string& dir) {
+    darklor::RemoveTreeContentsOnly(dir);
+    ::rmdir(dir.c_str());
+}
+
+std::string ReadTextFile(const std::string& path) {
+    const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return {};
+    std::string out;
+    char buf[4096];
+    for (;;) {
+        const ssize_t n = ::read(fd, buf, sizeof(buf));
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            break;
+        }
+        if (n == 0) break;
+        out.append(buf, static_cast<size_t>(n));
+    }
+    ::close(fd);
+    return out;
+}
+
+bool PathExists(const std::string& path) {
+    struct stat st{};
+    return ::lstat(path.c_str(), &st) == 0;
+}
+
+mode_t FileMode(const std::string& path) {
+    struct stat st{};
+    if (::lstat(path.c_str(), &st) != 0) return 0;
+    return st.st_mode & 0777;
+}
+
+void Authenticate(darklor::RpcSession& session, const std::string& secret) {
+    const std::string nonce = session.IssueChallenge();
+    const std::string hmac = darklor::ComputeHmacSha256Hex(secret, nonce);
+    Check(session.VerifyChallenge(hmac), "mock session authenticates");
+}
+
+struct MockRuntime {
+    std::vector<std::vector<std::string>> ran_argvs;
+    std::vector<bool> ran_capture_flags;
+    std::vector<std::vector<std::string>> spawned_argvs;
+    std::vector<pid_t> stopped_pids;
+    std::set<pid_t> alive_pids;
+    pid_t next_pid = 41000;
+    std::string fail_on_substring;
+    bool fail_spawn = false;
+    bool kill_on_alive_check = false;
+    darklor::CommandResult audit_result;
+
+    darklor::ProcessRunner Runner() {
+        darklor::ProcessRunner r;
+        r.run = [this](const std::vector<std::string>& argv, int /*timeout_ms*/, bool capture_stdout) {
+            ran_argvs.push_back(argv);
+            ran_capture_flags.push_back(capture_stdout);
+            if (!argv.empty() && argv[0].find("cmd") != std::string::npos && capture_stdout) {
+                return audit_result;
+            }
+            std::string joined;
+            for (const auto& a : argv) {
+                if (!joined.empty()) joined.push_back(' ');
+                joined += a;
+            }
+            darklor::CommandResult res;
+            res.launched = true;
+            if (!fail_on_substring.empty() && joined.find(fail_on_substring) != std::string::npos) {
+                res.ok = false;
+                res.exit_code = 1;
+                return res;
+            }
+            res.ok = true;
+            res.exit_code = 0;
+            return res;
+        };
+        r.spawn = [this](const std::vector<std::string>& argv) -> pid_t {
+            spawned_argvs.push_back(argv);
+            if (fail_spawn) return -1;
+            const pid_t pid = next_pid++;
+            alive_pids.insert(pid);
+            return pid;
+        };
+        r.stop = [this](pid_t pid, int /*timeout_ms*/) -> bool {
+            stopped_pids.push_back(pid);
+            alive_pids.erase(pid);
+            return true;
+        };
+        r.is_alive = [this](pid_t pid) -> bool {
+            if (kill_on_alive_check) {
+                alive_pids.erase(pid);
+                return false;
+            }
+            return alive_pids.count(pid) > 0;
+        };
+        return r;
+    }
+
+    int FindCallIndex(const std::string& needle) const {
+        for (size_t i = 0; i < ran_argvs.size(); ++i) {
+            std::string joined;
+            for (const auto& a : ran_argvs[i]) {
+                if (!joined.empty()) joined.push_back(' ');
+                joined += a;
+            }
+            if (joined.find(needle) != std::string::npos) {
+                return static_cast<int>(i);
+            }
+        }
+        return -1;
+    }
+};
+
+void TestRpcMultiKeyPayloadAndResponseRoundTrip() {
+    darklor::RpcRequest req;
+    req.id = "m1";
+    req.cmd = "HOT_UPDATE_SIM";
+    req.payload["imei"] = "353912109876543";
+    req.payload["imsi"] = "310260123456789";
+    req.payload["carrier"] = "T-Mobile \"US\"";
+    req.payload["country_iso"] = "us";
+
+    const auto encoded_req = darklor::EncodeRequest(req);
+    const auto decoded_req = darklor::DecodeRequest(encoded_req);
+    Check(decoded_req.has_value(), "multi-key request decodes");
+    Check(decoded_req && decoded_req->payload.size() == 4, "all 4 payload keys preserved");
+    Check(decoded_req && decoded_req->payload.at("imei") == "353912109876543", "imei round-trips");
+    Check(decoded_req && decoded_req->payload.at("imsi") == "310260123456789", "imsi round-trips");
+    Check(decoded_req && decoded_req->payload.at("carrier") == "T-Mobile \"US\"", "escaped quotes round-trip");
+    Check(decoded_req && decoded_req->payload.at("country_iso") == "us", "country_iso round-trips");
+
+    darklor::RpcResponse resp;
+    resp.id = "m1";
+    resp.ok = true;
+    resp.data["status"] = "ok";
+    resp.data["audit"] = "{\"schema_version\":1,\"profile_id\":\"p-1\"}";
+    const auto encoded_resp = darklor::EncodeResponse(resp);
+    const auto decoded_resp = darklor::DecodeResponse(encoded_resp);
+    Check(decoded_resp.has_value(), "multi-key response decodes");
+    Check(decoded_resp && decoded_resp->ok, "response ok=true");
+    Check(decoded_resp && decoded_resp->data.size() == 2, "response data map has 2 keys");
+    Check(decoded_resp && decoded_resp->data.at("audit") == resp.data["audit"], "nested JSON string round-trips");
+}
+
+void TestProxyYamlGenerationAndValidation() {
+    darklor::ProxySpec spec;
+    spec.scheme = "socks5";
+    spec.host = "203.0.113.42";
+    spec.port = 1080;
+    spec.user = "alice_01";
+    spec.pass = "s3cr3t-Pass.9";
+    spec.fail_closed = true;
+
+    Check(darklor::ValidateProxySpec(spec), "valid SOCKS5 proxy accepted");
+    const std::string yaml = darklor::GenerateHevSocks5Yaml(spec, 12345);
+    Check(yaml.find("type: socks5\n") != std::string::npos, "YAML includes tunnel type");
+    Check(yaml.find("port: 1080\n") != std::string::npos, "YAML includes upstream port");
+    Check(yaml.find("address: '203.0.113.42'\n") != std::string::npos, "YAML quotes host safely");
+    Check(yaml.find("username: 'alice_01'\n") != std::string::npos, "YAML includes username");
+    Check(yaml.find("password: 's3cr3t-Pass.9'\n") != std::string::npos, "YAML includes password");
+    Check(yaml.find("port: 12345\n") != std::string::npos, "YAML includes local TPROXY port");
+    Check(yaml.find("fail-closed: true\n") != std::string::npos, "YAML includes fail-closed flag");
+
+    darklor::ProxySpec no_auth = spec;
+    no_auth.user.clear();
+    no_auth.pass.clear();
+    const std::string no_auth_yaml = darklor::GenerateHevSocks5Yaml(no_auth, 12345);
+    Check(no_auth_yaml.find("username:") == std::string::npos, "empty user omitted from YAML");
+    Check(no_auth_yaml.find("password:") == std::string::npos, "empty pass omitted from YAML");
+
+    auto check_rejected = [](darklor::ProxySpec bad, const char* msg) {
+        Check(!darklor::ValidateProxySpec(bad), msg);
+        bool threw = false;
+        try {
+            (void)darklor::GenerateHevSocks5Yaml(bad, 12345);
+        } catch (const std::invalid_argument&) {
+            threw = true;
+        }
+        Check(threw, msg);
+    };
+
+    { auto b = spec; b.scheme = "ftp"; check_rejected(b, "invalid proxy scheme rejected"); }
+    { auto b = spec; b.port = 0; check_rejected(b, "port 0 rejected"); }
+    { auto b = spec; b.host = ""; check_rejected(b, "empty host rejected"); }
+    { auto b = spec; b.host = "-flag"; check_rejected(b, "leading dash host rejected"); }
+    { auto b = spec; b.host = "1.2.3.4;rm -rf /"; check_rejected(b, "semicolon in host rejected"); }
+    { auto b = spec; b.host = "1.2.3.4\nfail_closed=0"; check_rejected(b, "newline in host rejected"); }
+    { auto b = spec; b.user = "bob' #comment"; check_rejected(b, "quote/hash in user rejected"); }
+    { auto b = spec; b.pass = "p$(id)"; check_rejected(b, "command substitution in pass rejected"); }
+    { auto b = spec; b.pass = std::string("a\0b", 3); check_rejected(b, "embedded NUL in pass rejected"); }
+    { auto b = spec; b.user = "u`id`"; check_rejected(b, "backtick in user rejected"); }
+}
+
+void TestSetProxyAndClearProxyLifecycleAndRollback() {
+    const std::string dir = MakeSandboxDir("proxy");
+    const std::string secret(64, 'a');
+    MockRuntime mock;
+
+    darklor::RpcSessionOptions opts;
+    opts.cache_dir = dir;
+    opts.process_runner = mock.Runner();
+    darklor::RpcSession session(secret, opts);
+    Authenticate(session, secret);
+
+    // 1. Valid SET_PROXY writes proxy.conf + YAML, spawns hev-socks5-tproxy, applies rules, disarms fail-closed.
+    darklor::RpcRequest set_req;
+    set_req.id = "p1";
+    set_req.cmd = "SET_PROXY";
+    set_req.payload = {
+        {"scheme", "socks5"},
+        {"host", "198.51.100.7"},
+        {"port", "1080"},
+        {"user", "usr1"},
+        {"pass", "pwd1"},
+        {"fail_closed", "1"},
+    };
+    const auto r1 = session.Dispatch(set_req);
+    Check(r1.ok, "SET_PROXY succeeds");
+    Check(r1.data.at("active") == "true", "SET_PROXY active=true");
+    Check(r1.data.at("local_port") == "12345", "SET_PROXY local_port=12345");
+    Check(r1.data.at("pid") == "41000", "SET_PROXY reports spawned PID");
+    Check(r1.data.at("fail_closed_armed") == "false", "SET_PROXY disarms fail-closed after TPROXY live");
+    Check(FileMode(dir + "/proxy.conf") == 0600, "proxy.conf written 0600");
+    Check(FileMode(dir + "/hev-socks5-tproxy.yml") == 0600, "hev-socks5-tproxy.yml written 0600");
+    Check(FileMode(dir + "/hev-socks5-tproxy.pid") == 0600, "hev-socks5-tproxy.pid written 0600");
+    Check(ReadTextFile(dir + "/hev-socks5-tproxy.yml").find("address: '198.51.100.7'") != std::string::npos,
+          "generated YAML persisted to cache dir");
+    Check(mock.spawned_argvs.size() == 1, "hev-socks5-tproxy spawned once");
+    Check(mock.spawned_argvs[0] == std::vector<std::string>({"/system/bin/hev-socks5-tproxy",
+                                                             "--config", dir + "/proxy.conf",
+                                                             "--port", "12345"}),
+          "exact hev-socks5-tproxy argv passed without shell");
+
+    const int tproxy_idx = mock.FindCallIndex("-j TPROXY --on-ip 127.0.0.1 --on-port 12345 --tproxy-mark 0x1/0x1");
+    const int mark_idx = mock.FindCallIndex("-m owner --uid-owner 10000-99999 -j MARK --set-mark 0x1/0x1");
+    const int route_idx = mock.FindCallIndex("/system/bin/ip route replace local 0.0.0.0/0 dev lo table 100");
+    const int v6_idx = mock.FindCallIndex("/system/bin/ip6tables -A DARKLOR_V6_DROP -j DROP");
+    const int disarm_idx = mock.FindCallIndex("/system/bin/iptables -X DARKLOR_FAILCLOSED");
+    Check(tproxy_idx >= 0 && mark_idx > tproxy_idx && route_idx > mark_idx && v6_idx > route_idx && disarm_idx > v6_idx,
+          "TPROXY/MARK/route/IPv6 applied in order before disarming fail-closed");
+
+    // STATUS reflects live proxy_active=true.
+    darklor::RpcRequest st_req{"s1", "STATUS", {}, {}};
+    const auto st1 = session.Dispatch(st_req);
+    Check(st1.ok && st1.data.at("proxy_active") == "true", "STATUS reports proxy_active=true");
+
+    // 2. Replacing proxy stops previous PID before spawning next PID.
+    set_req.id = "p2";
+    set_req.payload["host"] = "198.51.100.8";
+    const auto r2 = session.Dispatch(set_req);
+    Check(r2.ok && r2.data.at("pid") == "41001", "second SET_PROXY spawns replacement PID");
+    Check(std::find(mock.stopped_pids.begin(), mock.stopped_pids.end(), 41000) != mock.stopped_pids.end(),
+          "replacement SET_PROXY stops prior PID");
+
+    // 3. Error rollback when iptables rule fails: kills newly spawned PID, tears down TPROXY, keeps fail-closed armed.
+    mock.ran_argvs.clear();
+    mock.stopped_pids.clear();
+    mock.fail_on_substring = "route replace";
+    set_req.id = "p3";
+    set_req.payload["host"] = "198.51.100.9";
+    const auto r3 = session.Dispatch(set_req);
+    Check(!r3.ok && r3.error_code == "ERR_PROXY_FAILED", "iptables/ip failure returns ERR_PROXY_FAILED");
+    Check(r3.data.at("active") == "false", "failed SET_PROXY reports active=false");
+    Check(r3.data.at("fail_closed_armed") == "true", "failed SET_PROXY keeps fail_closed armed");
+    Check(std::find(mock.stopped_pids.begin(), mock.stopped_pids.end(), 41002) != mock.stopped_pids.end(),
+          "rollback stops newly spawned PID");
+    Check(mock.FindCallIndex("-t mangle -X DARKLOR_TPROXY") >= 0, "rollback tears down DARKLOR_TPROXY");
+    Check(!PathExists(dir + "/hev-socks5-tproxy.pid"), "rollback removes pidfile");
+    Check(!PathExists(dir + "/hev-socks5-tproxy.yml"), "rollback removes yaml");
+    Check(!PathExists(dir + "/proxy.conf"), "rollback removes proxy.conf");
+    mock.fail_on_substring.clear();
+
+    // 4. Error rollback when hev-socks5-tproxy exits early during setup.
+    mock.kill_on_alive_check = true;
+    mock.ran_argvs.clear();
+    set_req.id = "p3b";
+    const auto r3b = session.Dispatch(set_req);
+    Check(!r3b.ok && r3b.error_code == "ERR_PROXY_FAILED" && r3b.data.at("failed_step") == "tproxy_exited",
+          "early tproxy exit triggers rollback");
+    Check(mock.FindCallIndex("/system/bin/iptables -X DARKLOR_FAILCLOSED") < 0,
+          "fail-closed never disarmed when tproxy exits early");
+    mock.kill_on_alive_check = false;
+
+    // 5. Re-apply then CLEAR_PROXY (default fail_closed=0): disarms fail-closed, tears down TPROXY, stops PID, unlinks proxy.conf.
+    set_req.id = "p4";
+    const auto r4 = session.Dispatch(set_req);
+    Check(r4.ok, "re-apply proxy before clear");
+    const pid_t active_pid = static_cast<pid_t>(darklor::ParseUlong(r4.data.at("pid"), 0));
+    mock.ran_argvs.clear();
+    mock.stopped_pids.clear();
+
+    darklor::RpcRequest clear_req{"c1", "CLEAR_PROXY", {}, {}};
+    const auto rc1 = session.Dispatch(clear_req);
+    Check(rc1.ok, "CLEAR_PROXY default succeeds");
+    Check(rc1.data.at("active") == "false", "CLEAR_PROXY active=false");
+    Check(rc1.data.at("fail_closed_armed") == "false", "CLEAR_PROXY default disarms fail-closed");
+    Check(rc1.data.at("stopped_pid") == darklor::LongToString(static_cast<long>(active_pid)), "CLEAR_PROXY reports stopped PID");
+    Check(std::find(mock.stopped_pids.begin(), mock.stopped_pids.end(), active_pid) != mock.stopped_pids.end(),
+          "CLEAR_PROXY stops tracked PID");
+    Check(mock.FindCallIndex("/system/bin/iptables -X DARKLOR_FAILCLOSED") >= 0, "CLEAR_PROXY default disarms DARKLOR_FAILCLOSED");
+    Check(mock.FindCallIndex("/system/bin/iptables -t mangle -X DARKLOR_TPROXY") >= 0, "CLEAR_PROXY tears down DARKLOR_TPROXY");
+    Check(!PathExists(dir + "/hev-socks5-tproxy.pid"), "CLEAR_PROXY removes pidfile");
+    Check(!PathExists(dir + "/proxy.conf"), "CLEAR_PROXY removes proxy.conf");
+
+    // 6. CLEAR_PROXY with explicit fail_closed=1 arms fail-closed BEFORE tearing down TPROXY and removes proxy.conf.
+    set_req.id = "p5";
+    Check(session.Dispatch(set_req).ok, "re-apply proxy before explicit fail-closed clear");
+    mock.ran_argvs.clear();
+    clear_req.id = "c2";
+    clear_req.payload["fail_closed"] = "1";
+    const auto rc2 = session.Dispatch(clear_req);
+    Check(rc2.ok && rc2.data.at("fail_closed_armed") == "true", "CLEAR_PROXY fail_closed=1 keeps fail-closed armed");
+    const int arm_idx = mock.FindCallIndex("/system/bin/iptables -A DARKLOR_FAILCLOSED -j DROP");
+    const int tear_idx = mock.FindCallIndex("/system/bin/iptables -t mangle -X DARKLOR_TPROXY");
+    Check(arm_idx >= 0 && tear_idx > arm_idx, "CLEAR_PROXY fail_closed=1 arms fail-closed before tearing down TPROXY");
+    Check(!PathExists(dir + "/proxy.conf"), "CLEAR_PROXY fail_closed=1 removes proxy.conf");
+
+    // 7. Reject shell-injection payload in SET_PROXY before spawning anything.
+    mock.spawned_argvs.clear();
+    darklor::RpcRequest bad_proxy{"p_bad", "SET_PROXY", {{"scheme", "socks5"}, {"host", "1.2.3.4;id"}, {"port", "1080"}}, {}};
+    const auto rb = session.Dispatch(bad_proxy);
+    Check(!rb.ok && rb.error_code == "ERR_BAD_PAYLOAD", "SET_PROXY rejects metachar host");
+    Check(mock.spawned_argvs.empty(), "rejected SET_PROXY never spawns tproxy");
+
+    CleanupSandboxDir(dir);
+}
+
+void TestHotUpdateSimAndLocationAndBattery() {
+    const std::string dir = MakeSandboxDir("hotupdate");
+    const std::string secret(64, 'b');
+    const std::string kv_path = dir + "/profile.kv";
+
+    const std::string initial_kv = darklor::SerializeProfileKv({
+        {"BUILD_BRAND", "google"},
+        {"BUILD_FINGERPRINT", "google/shiba/shiba:14/UQ1A/1:user/release-keys"},
+        {"BUILD_MODEL", "Pixel 8"},
+        {"META_PROFILE_ID", "prof-999"},
+    });
+    Check(darklor::AtomicWriteFile(kv_path, initial_kv, 0600), "seed initial profile.kv");
+
+    int kernel_push_calls = 0;
+    darklor::KernelPushResult next_kernel_result;
+    next_kernel_result.ok = true;
+    next_kernel_result.stage = "ok";
+
+    darklor::RpcSessionOptions opts;
+    opts.cache_dir = dir;
+    opts.kernel_pusher = [&](const std::string& kp, const std::string& /*ctl*/) {
+        ++kernel_push_calls;
+        Check(kp == kv_path, "kernel pusher receives sandbox profile.kv path");
+        return next_kernel_result;
+    };
+    darklor::RpcSession session(secret, opts);
+    Authenticate(session, secret);
+
+    // 1. HOT_UPDATE_SIM merges keys atomically with 0644 and preserves existing keys.
+    darklor::RpcRequest sim_req;
+    sim_req.id = "sim1";
+    sim_req.cmd = "HOT_UPDATE_SIM";
+    sim_req.payload = {
+        {"imei", "353912109876543"},
+        {"imsi", "310260123456789"},
+        {"iccid", "89012601234567890123"},
+        {"phone_number", "+14155550199"},
+        {"carrier", "T-Mobile"},
+        {"mccmnc", "310260"},
+        {"country_iso", "us"},
+    };
+    const auto rs = session.Dispatch(sim_req);
+    Check(rs.ok && rs.data.at("applied") == "true" && rs.data.at("profile_updated") == "true", "HOT_UPDATE_SIM succeeds");
+    Check(FileMode(kv_path) == 0644, "HOT_UPDATE_SIM writes profile.kv with 0644");
+    auto parsed = darklor::ParseAndVerifyProfileKv(ReadTextFile(kv_path));
+    Check(parsed.has_value(), "merged profile.kv SHA256 verifies");
+    Check(parsed && parsed->at("BUILD_MODEL") == "Pixel 8", "existing BUILD_MODEL preserved");
+    Check(parsed && parsed->at("TELEPHONY_IMEI0") == "353912109876543", "TELEPHONY_IMEI0 updated");
+    Check(parsed && parsed->at("TELEPHONY_IMSI") == "310260123456789", "TELEPHONY_IMSI updated");
+    Check(parsed && parsed->at("TELEPHONY_OPERATOR_NAME") == "T-Mobile", "TELEPHONY_OPERATOR_NAME updated");
+    Check(parsed && parsed->at("TELEPHONY_COUNTRY_ISO") == "us", "TELEPHONY_COUNTRY_ISO updated");
+
+    // Invalid SIM payloads rejected without touching profile.kv.
+    const std::string snapshot_after_sim = ReadTextFile(kv_path);
+    {
+        darklor::RpcRequest bad{"sim_bad1", "HOT_UPDATE_SIM", {{"carrier", "Evil\nBUILD_MODEL=Hacked"}}, {}};
+        const auto r = session.Dispatch(bad);
+        Check(!r.ok && r.error_code == "ERR_BAD_PAYLOAD", "HOT_UPDATE_SIM rejects newline injection");
+    }
+    {
+        darklor::RpcRequest bad{"sim_bad2", "HOT_UPDATE_SIM", {{"carrier", std::string("a\0b", 3)}}, {}};
+        const auto r = session.Dispatch(bad);
+        Check(!r.ok && r.error_code == "ERR_BAD_PAYLOAD", "HOT_UPDATE_SIM rejects NUL byte");
+    }
+    {
+        darklor::RpcRequest bad{"sim_bad3", "HOT_UPDATE_SIM", {{"imsi", "notdigits"}}, {}};
+        const auto r = session.Dispatch(bad);
+        Check(!r.ok && r.error_code == "ERR_BAD_PAYLOAD", "HOT_UPDATE_SIM rejects non-digit IMSI");
+    }
+    {
+        darklor::RpcRequest bad{"sim_bad4", "HOT_UPDATE_SIM", {}, {}};
+        const auto r = session.Dispatch(bad);
+        Check(!r.ok && r.error_code == "ERR_BAD_PAYLOAD", "HOT_UPDATE_SIM rejects empty payload");
+    }
+    Check(ReadTextFile(kv_path) == snapshot_after_sim, "rejected HOT_UPDATE_SIM leaves profile.kv unchanged");
+
+    // 2. HOT_UPDATE_LOCATION merges keys atomically with 0644 and validates bounds.
+    darklor::RpcRequest loc_req;
+    loc_req.id = "loc1";
+    loc_req.cmd = "HOT_UPDATE_LOCATION";
+    loc_req.payload = {
+        {"lat", "37.774929"},
+        {"lon", "-122.419416"},
+        {"accuracy_m", "4.5"},
+        {"gnss_satellites", "12"},
+        {"timezone", "America/Los_Angeles"},
+        {"locale", "en-US"},
+    };
+    const auto rl = session.Dispatch(loc_req);
+    Check(rl.ok && rl.data.at("applied") == "true", "HOT_UPDATE_LOCATION succeeds");
+    Check(FileMode(kv_path) == 0644, "HOT_UPDATE_LOCATION preserves 0644");
+    parsed = darklor::ParseAndVerifyProfileKv(ReadTextFile(kv_path));
+    Check(parsed && parsed->at("LOCATION_LATITUDE") == "37.774929", "LOCATION_LATITUDE updated");
+    Check(parsed && parsed->at("LOCATION_LONGITUDE") == "-122.419416", "LOCATION_LONGITUDE updated");
+    Check(parsed && parsed->at("LOCATION_TIMEZONE") == "America/Los_Angeles", "LOCATION_TIMEZONE updated");
+    Check(parsed && parsed->at("LOCATION_LOCALE") == "en-US", "LOCATION_LOCALE updated");
+    Check(parsed && parsed->at("TELEPHONY_IMSI") == "310260123456789", "prior SIM keys preserved");
+
+    const std::string snapshot_after_loc = ReadTextFile(kv_path);
+    Check(!session.Dispatch({"loc_b1", "HOT_UPDATE_LOCATION", {{"lat", "95.0"}}, {}}).ok, "lat > 90 rejected");
+    Check(!session.Dispatch({"loc_b2", "HOT_UPDATE_LOCATION", {{"lon", "-181.0"}}, {}}).ok, "lon < -180 rejected");
+    Check(!session.Dispatch({"loc_b3", "HOT_UPDATE_LOCATION", {{"lat", "37.5abc"}}, {}}).ok, "non-numeric lat rejected");
+    Check(!session.Dispatch({"loc_b4", "HOT_UPDATE_LOCATION", {{"timezone", "UTC\r\nBAD=1"}}, {}}).ok, "CRLF in timezone rejected");
+    Check(ReadTextFile(kv_path) == snapshot_after_loc, "rejected HOT_UPDATE_LOCATION leaves profile.kv unchanged");
+
+    // 3. SET_BATTERY updates profile.kv (0644) and pushes kernel state honestly.
+    darklor::RpcRequest bat_req;
+    bat_req.id = "bat1";
+    bat_req.cmd = "SET_BATTERY";
+    bat_req.payload = {
+        {"level", "78"},
+        {"drain_pct_per_hour", "5"},
+        {"temp_decidegc", "315"},
+        {"voltage_mv", "4120"},
+        {"hide_usb_charging", "1"},
+    };
+    const auto rb1 = session.Dispatch(bat_req);
+    Check(rb1.ok && rb1.data.at("applied") == "true", "SET_BATTERY succeeds with kernel push");
+    Check(rb1.data.at("kernel_pushed") == "true" && rb1.data.at("kernel_stage") == "ok", "SET_BATTERY reports kernel_pushed=true");
+    Check(kernel_push_calls == 1, "kernel pusher called once");
+    Check(FileMode(kv_path) == 0644, "SET_BATTERY keeps profile.kv 0644");
+    parsed = darklor::ParseAndVerifyProfileKv(ReadTextFile(kv_path));
+    Check(parsed && parsed->at("BATTERY_LEVEL_START") == "78", "BATTERY_LEVEL_START updated");
+    Check(parsed && parsed->at("BATTERY_TEMP_DECIDEGC") == "315", "BATTERY_TEMP_DECIDEGC updated");
+    Check(parsed && parsed->at("BATTERY_VOLTAGE_MV") == "4120", "BATTERY_VOLTAGE_MV updated");
+    Check(parsed && parsed->at("BATTERY_HIDE_USB_CHARGING") == "1", "BATTERY_HIDE_USB_CHARGING updated");
+
+    // Honest reporting when /dev/darklor_ctl is missing (ENOENT / unsupported).
+    next_kernel_result = {false, true, "open_ctl", ENOENT};
+    bat_req.id = "bat2";
+    bat_req.payload["level"] = "64";
+    const auto rb2 = session.Dispatch(bat_req);
+    Check(rb2.ok && rb2.data.at("profile_updated") == "true", "SET_BATTERY updates profile even without ctl device");
+    Check(rb2.data.at("kernel_pushed") == "false" && rb2.data.at("kernel_stage") == "unsupported",
+          "SET_BATTERY honestly reports kernel_pushed=false when ctl missing");
+
+    // Honest error when ctl device exists but ioctl fails.
+    next_kernel_result = {false, false, "ioctl_e14", EFAULT};
+    bat_req.id = "bat3";
+    const auto rb3 = session.Dispatch(bat_req);
+    Check(!rb3.ok && rb3.error_code == "ERR_IO" && rb3.data.at("kernel_pushed") == "false" &&
+              rb3.data.at("kernel_stage") == "ioctl_e14",
+          "SET_BATTERY fails honestly when ioctl errors");
+
+    // Validation bounds on SET_BATTERY.
+    Check(!session.Dispatch({"bat_b1", "SET_BATTERY", {{"level", "101"}}, {}}).ok, "battery level > 100 rejected");
+    Check(!session.Dispatch({"bat_b2", "SET_BATTERY", {{"voltage_mv", "9000"}}, {}}).ok, "voltage out of range rejected");
+    Check(!session.Dispatch({"bat_b3", "SET_BATTERY", {{"hide_usb_charging", "yes"}}, {}}).ok, "invalid bool rejected");
+
+    // STATUS exposes profile_id, model, brand, fingerprint from verified profile.kv.
+    const auto st = session.Dispatch({"st_id", "STATUS", {}, {}});
+    Check(st.ok && st.data.at("profile_loaded") == "true", "STATUS reports verified profile_loaded=true");
+    Check(st.data.at("profile_id") == "prof-999", "STATUS exposes profile_id");
+    Check(st.data.at("model") == "Pixel 8", "STATUS exposes model");
+    Check(st.data.at("brand") == "google", "STATUS exposes brand");
+    Check(st.data.at("fingerprint") == "google/shiba/shiba:14/UQ1A/1:user/release-keys", "STATUS exposes fingerprint");
+
+    // Corrupt profile.kv fails closed on merge and STATUS reports profile_loaded=false.
+    Check(darklor::AtomicWriteFile(kv_path, "BUILD_MODEL=Corrupt\n", 0644), "corrupt profile.kv");
+    const auto st_bad = session.Dispatch({"st_bad", "STATUS", {}, {}});
+    Check(st_bad.ok && st_bad.data.at("profile_loaded") == "false", "STATUS reports profile_loaded=false for corrupt kv");
+    const auto sim_corrupt = session.Dispatch(sim_req);
+    Check(!sim_corrupt.ok && sim_corrupt.error_code == "ERR_BAD_STATE", "merge fails closed on corrupt profile.kv");
+
+    CleanupSandboxDir(dir);
+}
+
+void TestRunSelfAuditRealOutputAndHonestErrors() {
+    const std::string dir = MakeSandboxDir("audit");
+    const std::string secret(64, 'c');
+    MockRuntime mock;
+
+    darklor::RpcSessionOptions opts;
+    opts.cache_dir = dir;
+    opts.process_runner = mock.Runner();
+    darklor::RpcSession session(secret, opts);
+    Authenticate(session, secret);
+
+    // 1. Valid AuditReceiver broadcast output -> returns real JSON report.
+    const std::string sample_report =
+        "{\"schema_version\":1,\"profile_id\":\"p-42\",\"stealth_integrity\":{\"su_found\":false}}";
+    mock.audit_result = {true, true, false, 0,
+                         "Broadcasting: Intent { cmp=com.darklor.audit/.AuditReceiver }\n"
+                         "Broadcast completed: result=0, data=\"" + sample_report + "\"\n"};
+    const auto r_ok = session.Dispatch({"a1", "RUN_SELF_AUDIT", {}, {}});
+    Check(r_ok.ok, "RUN_SELF_AUDIT succeeds on valid report");
+    Check(r_ok.data.at("status") == "ok", "RUN_SELF_AUDIT status=ok");
+    Check(r_ok.data.at("audit") == sample_report, "RUN_SELF_AUDIT returns exact AuditReportV1 JSON");
+    Check(mock.ran_argvs.size() == 1 &&
+              mock.ran_argvs[0] == std::vector<std::string>({"/system/bin/cmd", "activity", "broadcast",
+                                                             "--user", "0", "--include-stopped-packages",
+                                                             "--receiver-include-background", "-n",
+                                                             "com.darklor.audit/.AuditReceiver"}),
+          "RUN_SELF_AUDIT invokes exact cmd activity broadcast argv");
+    Check(mock.ran_capture_flags.size() == 1 && mock.ran_capture_flags[0], "RUN_SELF_AUDIT captures stdout");
+
+    // 2. Trailing extras clause still parses cleanly.
+    mock.audit_result = {true, true, false, 0,
+                         "Broadcast completed: result=0, data=\"" + sample_report + "\", extras: Bundle[EMPTY]\n"};
+    const auto r_ext = session.Dispatch({"a2", "RUN_SELF_AUDIT", {}, {}});
+    Check(r_ext.ok && r_ext.data.at("audit") == sample_report, "RUN_SELF_AUDIT parses report with trailing extras");
+
+    // 3. AuditReceiver exception JSON fails honestly (status=error, collector_error).
+    mock.audit_result = {true, true, false, 0,
+                         "Broadcast completed: result=0, data=\"{\"schema_version\":1,\"error\":\"SecurityException\"}\"\n"};
+    const auto r_col = session.Dispatch({"a3", "RUN_SELF_AUDIT", {}, {}});
+    Check(!r_col.ok && r_col.error_code == "ERR_AUDIT_FAILED", "collector error fails closed");
+    Check(r_col.data.at("status") == "error" && r_col.data.at("error") == "collector_error" &&
+              r_col.data.at("detail") == "SecurityException",
+          "collector error surfaces structured status=error + detail");
+
+    // 4. Missing audit app (no data="..." in broadcast output).
+    mock.audit_result = {true, true, false, 0, "Broadcast completed: result=0\n"};
+    const auto r_nodata = session.Dispatch({"a4", "RUN_SELF_AUDIT", {}, {}});
+    Check(!r_nodata.ok && r_nodata.error_code == "ERR_AUDIT_FAILED" &&
+              r_nodata.data.at("status") == "error" && r_nodata.data.at("error") == "no_result_data",
+          "missing audit data fails honestly");
+
+    // 5. Timeout -> ERR_AUDIT_TIMEOUT + status=error.
+    mock.audit_result = {true, false, true, -1, ""};
+    const auto r_to = session.Dispatch({"a5", "RUN_SELF_AUDIT", {}, {}});
+    Check(!r_to.ok && r_to.error_code == "ERR_AUDIT_TIMEOUT" &&
+              r_to.data.at("status") == "error" && r_to.data.at("error") == "timeout",
+          "audit timeout returns ERR_AUDIT_TIMEOUT");
+
+    // 6. Exec failure -> ERR_AUDIT_FAILED + status=error.
+    mock.audit_result = {true, false, false, 127, ""};
+    const auto r_exec = session.Dispatch({"a6", "RUN_SELF_AUDIT", {}, {}});
+    Check(!r_exec.ok && r_exec.error_code == "ERR_AUDIT_FAILED" &&
+              r_exec.data.at("status") == "error" && r_exec.data.at("error") == "exec_failed",
+          "audit exec failure returns status=error");
+
+    // 7. Malformed non-JSON data -> invalid_json.
+    mock.audit_result = {true, true, false, 0, "Broadcast completed: result=0, data=\"pending\"\n"};
+    const auto r_bad = session.Dispatch({"a7", "RUN_SELF_AUDIT", {}, {}});
+    Check(!r_bad.ok && r_bad.data.at("status") == "error" && r_bad.data.at("error") == "invalid_json",
+          "non-JSON audit output rejected");
+
+#ifdef DARKLOR_DAEMON_SRC_DIR
+    const std::string rpc_src = ReadTextFile(std::string(DARKLOR_DAEMON_SRC_DIR) + "/src/rpc_protocol.cpp");
+    Check(rpc_src.find("\"pending\"") == std::string::npos, "no fake audit=pending in rpc_protocol.cpp");
+    const std::string tproxy_src = ReadTextFile(std::string(DARKLOR_DAEMON_SRC_DIR) + "/src/tproxy_manager.cpp");
+    Check(tproxy_src.find("system(") == std::string::npos && tproxy_src.find("popen(") == std::string::npos,
+          "no system/popen in tproxy_manager.cpp");
+    const std::string backup_src = ReadTextFile(std::string(DARKLOR_DAEMON_SRC_DIR) + "/src/backup_stream.cpp");
+    Check(backup_src.find("system(") == std::string::npos && backup_src.find("popen(") == std::string::npos,
+          "no system/popen in backup_stream.cpp");
+#endif
+
+    CleanupSandboxDir(dir);
+}
+
+void TestBackupAndRestoreFailClosed() {
+    const std::string dir = MakeSandboxDir("backup");
+    const std::string secret(64, 'd');
+    const std::string kv_path = dir + "/profile.kv";
+    const std::string orig_kv = darklor::SerializeProfileKv({{"BUILD_MODEL", "KeepMe"}});
+    Check(darklor::AtomicWriteFile(kv_path, orig_kv, 0644), "seed profile before restore test");
+
+    darklor::RpcSession session(secret, dir);
+    Authenticate(session, secret);
+
+    darklor::RpcRequest backup_req{"b1", "BACKUP_STREAM", {{"packages", "com.example.app"}}, {}};
+    const auto rb = session.Dispatch(backup_req);
+    Check(!rb.ok && rb.error_code == "BACKUP_UNAVAILABLE", "BACKUP_STREAM fails closed with BACKUP_UNAVAILABLE");
+    Check(rb.stream.empty(), "BACKUP_STREAM emits 0 stream bytes");
+    Check(rb.data.at("status") == "unavailable", "BACKUP_STREAM reports status=unavailable");
+
+    const auto rb_round = darklor::DecodeResponse(darklor::EncodeResponse(rb));
+    Check(rb_round.has_value() && !rb_round->ok && rb_round->error_code == "BACKUP_UNAVAILABLE" && rb_round->stream.empty(),
+          "BACKUP_UNAVAILABLE wire frame round-trips cleanly");
+
+    darklor::RpcRequest restore_empty{"r1", "RESTORE_STREAM", {}, {}};
+    const auto rr1 = session.Dispatch(restore_empty);
+    Check(!rr1.ok && rr1.error_code == "RESTORE_UNAVAILABLE", "empty RESTORE_STREAM fails closed");
+    Check(rr1.data.count("rebooting") == 0, "RESTORE_STREAM never claims rebooting");
+
+    darklor::RpcRequest restore_bytes{"r2", "RESTORE_STREAM", {}, {'t', 'a', 'r', 'z', 's', 't'}};
+    const auto rr2 = session.Dispatch(restore_bytes);
+    Check(!rr2.ok && rr2.error_code == "RESTORE_UNAVAILABLE", "non-empty RESTORE_STREAM fails closed");
+    Check(ReadTextFile(kv_path) == orig_kv, "RESTORE_STREAM never mutates existing profile.kv");
+
+    CleanupSandboxDir(dir);
+}
+
+void TestDaemonPolishFixes() {
+    const std::string dir = MakeSandboxDir("polish");
+    const std::string secret(64, 'e');
+
+    // 1. TriggerReboot() == false returns ERR_REBOOT_FAILED.
+    darklor::RpcSessionOptions opts;
+    opts.cache_dir = dir;
+    opts.reboot_trigger = []() { return false; };
+    darklor::RpcSession session(secret, opts);
+    Authenticate(session, secret);
+
+    darklor::RpcRequest apply_req;
+    apply_req.id = "reb1";
+    apply_req.cmd = "APPLY_AND_REBOOT";
+    apply_req.payload["mode"] = "standard";
+    const auto r_reb = session.Dispatch(apply_req);
+    Check(!r_reb.ok && r_reb.error_code == "ERR_REBOOT_FAILED", "APPLY_AND_REBOOT returns ERR_REBOOT_FAILED on reboot error");
+
+    // 2. WIPE_CLEAN honors exempt_packages, wipe_sdcard_dotfiles, wipe_sdcard_all + includes com.google.android.webview.
+    darklor::WipeSpec spec;
+    spec.mode = "standard";
+    const auto plan = darklor::BuildWipePlan(spec, {});
+    Check(std::any_of(plan.begin(), plan.end(), [](const std::string& s) {
+              return s == "pm clear com.google.android.webview";
+          }),
+          "default wipe plan clears com.google.android.webview");
+
+    darklor::RpcRequest wipe_default{"w1", "WIPE_CLEAN", {{"mode", "standard"}}, {}};
+    darklor::RpcRequest wipe_nodots{"w2", "WIPE_CLEAN", {{"mode", "standard"}, {"wipe_sdcard_dotfiles", "0"}}, {}};
+    darklor::RpcRequest wipe_exempt{"w3", "WIPE_CLEAN", {{"mode", "standard"}, {"wipe_packages", "com.keep.me"}, {"exempt_packages", "com.keep.me"}}, {}};
+    const auto rw1 = session.Dispatch(wipe_default);
+    const auto rw2 = session.Dispatch(wipe_nodots);
+    const auto rw3 = session.Dispatch(wipe_exempt);
+    Check(rw1.ok && rw2.ok && rw3.ok, "WIPE_CLEAN variants succeed");
+    const auto n1 = darklor::ParseUlong(rw1.data.at("planned_actions"), 0);
+    const auto n2 = darklor::ParseUlong(rw2.data.at("planned_actions"), 0);
+    const auto n3 = darklor::ParseUlong(rw3.data.at("planned_actions"), 0);
+    Check(n2 < n1, "wipe_sdcard_dotfiles=0 reduces planned actions");
+    Check(n3 == n1, "exempt_packages excludes com.keep.me from wipe_packages");
+
+    CleanupSandboxDir(dir);
+}
+
+void TestRealProcessExecSubprocessControls() {
+    // Reject non-absolute binary path (no PATH lookup / no shell).
+    const auto rel = darklor::RunArgvWithTimeout({"echo", "hi"}, 1000, true);
+    Check(!rel.launched && !rel.ok, "relative executable path rejected");
+
+    const char* echo_bin = ::access("/bin/echo", X_OK) == 0 ? "/bin/echo" : "/usr/bin/echo";
+    const auto ok_res = darklor::RunArgvWithTimeout({echo_bin, "hello-darklor"}, 2000, true);
+    Check(ok_res.launched && ok_res.ok && ok_res.stdout_data.find("hello-darklor") != std::string::npos,
+          "RunArgvWithTimeout captures stdout cleanly");
+
+    const char* sleep_bin = ::access("/bin/sleep", X_OK) == 0 ? "/bin/sleep" : "/usr/bin/sleep";
+    const auto to_res = darklor::RunArgvWithTimeout({sleep_bin, "5"}, 120, false);
+    Check(to_res.launched && !to_res.ok && to_res.timed_out, "RunArgvWithTimeout kills hung process group on timeout");
+
+    // Real SpawnDetachedArgv + IsManagedProcessAlive + StopManagedProcess.
+    const pid_t pid = darklor::SpawnDetachedArgv({sleep_bin, "30"}, 30);
+    Check(pid > 1, "SpawnDetachedArgv launches long-running child");
+    Check(darklor::IsManagedProcessAlive(pid), "spawned child reported alive");
+    Check(darklor::StopManagedProcess(pid, 1500), "StopManagedProcess terminates child cleanly");
+    Check(!darklor::IsManagedProcessAlive(pid), "stopped child no longer alive");
+
+    const pid_t bad_pid = darklor::SpawnDetachedArgv({"/nonexistent_darklor_tproxy_bin"}, 50);
+    Check(bad_pid < 0, "SpawnDetachedArgv detects immediate exec failure");
+}
+
+void TestSetAndClearKeyboxLifecycle() {
+    const std::string dir = MakeSandboxDir("keybox");
+    const std::string secret(64, 'f');
+
+    darklor::RpcSessionOptions opts;
+    opts.cache_dir = dir;
+    darklor::RpcSession session(secret, opts);
+    Authenticate(session, secret);
+
+    const auto st0 = session.Dispatch(darklor::RpcRequest{"k0", "STATUS", {}, {}});
+    Check(st0.ok && st0.data.at("keybox_present") == "false", "initial STATUS keybox_present=false");
+
+    // Idempotent CLEAR_KEYBOX when absent succeeds cleanly.
+    const auto clr0 = session.Dispatch(darklor::RpcRequest{"k1", "CLEAR_KEYBOX", {}, {}});
+    Check(clr0.ok && clr0.data.at("cleared") == "true" && clr0.data.at("keybox_present") == "false",
+          "CLEAR_KEYBOX succeeds when keybox.xml absent");
+
+    // Empty SET_KEYBOX fails closed.
+    const auto bad_set = session.Dispatch(darklor::RpcRequest{"k2", "SET_KEYBOX", {}, {}});
+    Check(!bad_set.ok && bad_set.error_code == "ERR_BAD_PAYLOAD", "empty SET_KEYBOX rejected");
+
+    // Valid SET_KEYBOX installs keybox.xml 0644.
+    const std::string sample_xml = "<AndroidAttestation><NumberOfKeyboxes>1</NumberOfKeyboxes></AndroidAttestation>";
+    darklor::RpcRequest set_req;
+    set_req.id = "k3";
+    set_req.cmd = "SET_KEYBOX";
+    set_req.stream.assign(sample_xml.begin(), sample_xml.end());
+    const auto set_ok = session.Dispatch(set_req);
+    Check(set_ok.ok && set_ok.data.at("installed") == "true", "SET_KEYBOX installs keybox.xml");
+    Check(PathExists(dir + "/keybox.xml") && FileMode(dir + "/keybox.xml") == 0644,
+          "keybox.xml written with 0644 perms");
+
+    const auto st1 = session.Dispatch(darklor::RpcRequest{"k4", "STATUS", {}, {}});
+    Check(st1.ok && st1.data.at("keybox_present") == "true", "STATUS reports keybox_present=true");
+
+    // CLEAR_KEYBOX unlinks keybox.xml cleanly.
+    const auto clr1 = session.Dispatch(darklor::RpcRequest{"k5", "CLEAR_KEYBOX", {}, {}});
+    Check(clr1.ok && clr1.data.at("cleared") == "true" && clr1.data.at("keybox_present") == "false",
+          "CLEAR_KEYBOX removes installed keybox.xml");
+    Check(!PathExists(dir + "/keybox.xml"), "keybox.xml unlinked from disk");
+
+    const auto st2 = session.Dispatch(darklor::RpcRequest{"k6", "STATUS", {}, {}});
+    Check(st2.ok && st2.data.at("keybox_present") == "false", "STATUS reports keybox_present=false after clear");
+
+    CleanupSandboxDir(dir);
+}
+
+}  // namespace
+
+int main() {
+    TestRpcMultiKeyPayloadAndResponseRoundTrip();
+    TestProxyYamlGenerationAndValidation();
+    TestSetProxyAndClearProxyLifecycleAndRollback();
+    TestHotUpdateSimAndLocationAndBattery();
+    TestRunSelfAuditRealOutputAndHonestErrors();
+    TestBackupAndRestoreFailClosed();
+    TestDaemonPolishFixes();
+    TestRealProcessExecSubprocessControls();
+    TestSetAndClearKeyboxLifecycle();
+    if (g_failures == 0) {
+        std::cout << "test_daemon_ops: all tests passed\n";
+        return EXIT_SUCCESS;
+    }
+    return EXIT_FAILURE;
+}

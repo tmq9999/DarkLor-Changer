@@ -1,18 +1,18 @@
 # DarkLor-Changer implementation state
 
-- Plan: `docs/superpowers/plans/2026-12-11-darklor-shared-and-rom.md`
-- Updated: 2026-12-10 UTC
+- Plan: `docs/superpowers/plans/2026-12-12-darklor-change-fix.md` (+ `docs/superpowers/plans/2026-12-12-darklor-stabilization.md` T1–T4)
+- Branch: `fix/change-bootloop` (base `master@b215c01`)
+- Updated: 2026-12-12 UTC
 
 | Task | Status | Verification |
 |---|---|---|
-| Task 1 — Shared contracts and enriched catalogs | completed | `python3 -m pytest shared/tests/test_contracts.py -v` — 3 passed |
-| Task 2 — darklord profile.kv + atomic I/O | completed | `ctest --test-dir rom/vendor/darklor/daemon/build --output-on-failure` — 1 passed |
-| Task 3 — authenticated RPC protocol | completed | `ctest --test-dir rom/vendor/darklor/daemon/build --output-on-failure` — 2 passed |
-| Task 4 — wipe/TPROXY/backup engine | completed | `ctest --test-dir rom/vendor/darklor/daemon/build --output-on-failure` — 3 passed |
-| Task 5 — vendor overlay, SELinux, early init | completed | `python3 -m pytest rom/vendor/darklor/tests/test_sepolicy_and_init.py -v` — 3 passed; tproxy source host compile check passed |
-| Task 6 — Layer 1/2 patchsets | completed | `python3 -m pytest rom/tests/test_layer1_layer2_patches.py -q` — 6 passed; `git apply --reverse --check` passed for all 7 Layer 1/2 patches |
-| Task 7 — Layer 3 patchsets + Widevine ID | completed | `python3 -m pytest rom/tests/test_layer3_patches.py -q` — 3 passed; `ctest` — 4 passed; reverse `git apply --check` passed for all Layer 3 patches |
-| Task 8 — Layer 4 framework patchsets | completed | `python3 -m pytest rom/tests/test_layer4_patches.py -q` — 6 passed; `git apply --reverse --check` passed for all Layer 4 patches |
-| Task 9 — DarkLorAudit APK | completed | `python3 -m pytest rom/vendor/darklor/audit-app/tests/test_audit_schema_contract.py -q` — 2 passed |
-| Task 10 — VPS manifest/build/flash pipeline | completed | `python3 -m pytest rom/tests/test_vps_scripts.py -q` — 3 passed; full pytest 26 passed; ctest 4 passed |
-| LineageOS sync + patch validation + first build | completed | `repo sync` completed; `git apply --check` passed for all patchsets; `lineage_star2lte-user` `mka bootimage` completed successfully and produced `out/target/product/star2lte/boot.img` |
+| Task 1 — Global `ro.hardware` safety + 7-partition `init` overlay + per-UID `bionic` + pinned `fstab`/USB serial | completed | Commits `8362e42..17dce35`; `dotnet test` + `pytest` + VPS `git apply --check` clean |
+| Task 2 — Safe POSIX `wipe_engine`, `init` + race-free `keystore2` boot wipe, `/cache` DAC `0771`/`0644`, SELinux | completed | Commits `60faea6..4148aa2`; CTest + `pytest` + VPS `secilc rc=0` (0 neverallow) |
+| Task 3 — Zygote preload (`DarkLorProfileCache` + PIF + GPU/Vulkan) + `cache_file` traversal | completed | Commit `39e2086`; Reviewer approved (0 Critical, 0 Important); VPS `clang++` + `secilc rc=0` |
+| Task 5 — Real Layer 4 hooks (Telephony, Location/GNSS, Sensors, PM, Android 13 Wifi/BT APEX, `0002` repair) + Vulkan `GetInstanceProcAddr` fix | completed | Commit `31036fc` (merged); 8 AOSP modules `javac` + `clang++` 0 errors; `pytest` 48/48 |
+| Task 6 (Daemon + SELinux) — Real `SET_PROXY`/`CLEAR_PROXY`, atomic `HOT_UPDATE_*`/`SET_BATTERY`, `RUN_SELF_AUDIT`, T1 `BACKUP_UNAVAILABLE`/`RESTORE_UNAVAILABLE` | completed | Commit `9ed7f5d` (merged); VPS CTest 5/5 `-Werror`; VPS `secilc rc=0` (`system_server darklord:fifo_file`) |
+| Task 6 (Host `.NET 10` + T1/T2/T4) — Real `ProfileCoherenceGenerator` in UI, `sdk_mode` API, `LOCATION_TIMEZONE`/`LOCALE`, `OperationOutcome`, fail-closed backup, `DarkLor.DeviceTests` isolation | completed | Commit `1df1968` (merged); `dotnet test host/DarkLorChanger.sln` 64/64; Release UI/API published to `host/dist/win-x64/` (0 warnings/0 errors) |
+| Task 4 — `rom/scripts/` update, VPS sync, full signed 4-partition LineageOS 20.0 build (`darklor.20261213.0513`) & live SM-G965N hardware gate | **VERIFIED ON HARDWARE** | Commits `b60e438..60217bb`; 60/60 `pytest`, 72/72 `dotnet test`, 1/1 `DarkLor.DeviceTests` live pass, 5/5 CTest `-Werror`, `secilc rc=0`; `CONFIG_NET_CLS_BPF=y` (`checkvintf COMPATIBLE rc=0`, 0 VINTF dialog); BiTGApps v5.1 `PRESIGNED` baked into `/system/priv-app/` + fail-open `darklor_failclosed.sh` (Play Store & Checkin work immediately post-reboot); keyboxless **`MEETS_BASIC_INTEGRITY` + `PLAY_RECOGNIZED` + `NO_ISSUES` PASS** on Xiaomi 15 (`24129PN74G`) via `spoofVendingSdk=32` + `CLEAR_KEYBOX` + hidden `ro.lineage.*`/`init.svc.darklor*`/`vendor_dlkm.*` (0 crashes, 0 `-1000`, 0 AVCs); RKP KeyMint 3.0 (`300/300`) X.509 signer verified ready for any unbanned private keybox; `com.android.settings` About Phone spoof + `persist.sys.locale=en-US` preserved; 11/11 artifacts in `host/Assets/flash/` SHA-256 verified |
+
+## Next Milestone (Merge Approval)
+- Hardware gate passed on physical SM-G965N (`<sm-g965n-serial>`). Ready to merge `fix/change-bootloop` into `main` upon user approval.

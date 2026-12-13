@@ -8,6 +8,16 @@ index 87764c2..f217f18 100644
  
  on early-init
      mkdir /mnt/vendor/efs 0771 radio system
+@@ -849,7 +850,7 @@ on fs
+ 
+ on fs
+-    mount_all /vendor/etc/fstab.${ro.hardware}
+-    swapon_all /vendor/etc/fstab.${ro.hardware}
++    mount_all /vendor/etc/fstab.samsungexynos9810
++    swapon_all /vendor/etc/fstab.samsungexynos9810
+ 
+     mount none /mnt/vendor/efs /efs bind
+     mount none /mnt/vendor/cpefs /cpefs bind
 diff --git a/configs/init/init.samsungexynos9810.usb.rc b/configs/init/init.samsungexynos9810.usb.rc
 index 97b7a0b..56cde33 100644
 --- a/configs/init/init.samsungexynos9810.usb.rc
@@ -31,3 +41,14 @@ index 97b7a0b..56cde33 100644
      write /sys/kernel/config/usb_gadget/g1/strings/0x409/manufacturer ${ro.product.vendor.manufacturer}
      write /sys/kernel/config/usb_gadget/g1/strings/0x409/product ${ro.product.vendor.model}
      write /sys/kernel/config/usb_gadget/g1/configs/b.1/strings/0x409/configuration "Conf 1"
+diff --git a/vendor.prop b/vendor.prop
+--- a/vendor.prop
++++ b/vendor.prop
+@@ -38,6 +38,7 @@ persist.sys.sf.color_saturation=1.0
+ persist.sys.sf.native_mode=2
+ ro.hardware.egl=mali
+ ro.hardware.vulkan=mali
++ro.hardware.gralloc=exynos9810
+ 
+ ### KEYSTORE
+ ro.hardware.keystore=mdfpp

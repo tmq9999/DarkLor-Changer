@@ -1,10 +1,11 @@
 #include "darklor/early_init.h"
 
-#include "darklor/profile_kv.h"
 #include "darklor/darklor_num.h"
+#include "darklor/profile_kv.h"
 
 #include <cerrno>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <fcntl.h>
 #include <string>
@@ -37,6 +38,8 @@ struct KState {
     char kernel_release[128];
     char kernel_version[128];
 };
+
+static_assert(sizeof(KState) == 1720, "KState ABI must match darklor_kstate_uapi");
 
 // _IOW('D', 0x1, struct darklor_kstate_uapi) with the real sizeof 1720
 // (4x u32 + 4x s32 + 16 + 6 + 2 + 1024 + 5*128 = 1720, not 1716).
@@ -92,23 +95,56 @@ int ParseBatteryFlag(std::string_view key, const std::map<std::string, std::stri
     return it->second == "1" ? 1 : 0;
 }
 
+int32_t ParseSignedField(std::string_view sv) {
+    long long parsed = 0;
+    if (!ParseStrictLong(sv, &parsed)) return 0;
+    if (parsed < -2147483648LL || parsed > 2147483647LL) return 0;
+    return static_cast<int32_t>(parsed);
+}
+
 }  // namespace
 
-// Stage-diagnosing variant: writes the failing stage into `stage` — one of
-// open_kv, read_kv, parse_kv, open_ctl, ioctl, ok.
-const char* PushKernelStateDiagnose(const char* kv_path, const char* ctl_path);
+KernelPushResult PushKernelStateDetailed(const char* kv_path, const char* ctl_path) {
+    KernelPushResult res;
+    if (kv_path == nullptr || ctl_path == nullptr) {
+        res.stage = "open_kv";
+        res.err_no = EINVAL;
+        return res;
+    }
 
-bool PushKernelStateFromProfile(const char* kv_path, const char* ctl_path) {
     const int kfd = ::open(kv_path, O_RDONLY | O_CLOEXEC);
-    if (kfd < 0) return false;
+    if (kfd < 0) {
+        res.stage = "open_kv";
+        res.err_no = errno;
+        return res;
+    }
     std::string raw;
-    raw.resize(128 * 1024);
-    const ssize_t n = ::read(kfd, raw.data(), raw.size());
+    raw.resize(kProfileKvMaxSize + 1);
+    size_t total = 0;
+    while (total < raw.size()) {
+        const ssize_t n = ::read(kfd, raw.data() + total, raw.size() - total);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            res.err_no = errno;
+            ::close(kfd);
+            res.stage = "read_kv";
+            return res;
+        }
+        if (n == 0) break;
+        total += static_cast<size_t>(n);
+    }
     ::close(kfd);
-    if (n <= 0) return false;
-    raw.resize(static_cast<size_t>(n));
+    if (total == 0 || total > kProfileKvMaxSize) {
+        res.stage = "read_kv";
+        return res;
+    }
+    raw.resize(total);
+
     const auto kv = ParseAndVerifyProfileKv(raw);
-    if (!kv.has_value()) return false;
+    if (!kv.has_value()) {
+        res.stage = "parse_kv";
+        return res;
+    }
 
     KState st{};
     st.version = 1;
@@ -128,46 +164,44 @@ bool PushKernelStateFromProfile(const char* kv_path, const char* ctl_path) {
 
     st.mem_total_mb = static_cast<uint32_t>(ParseUlong(get("KERNEL_MEM_TOTAL_MB"), 0));
     st.battery_flags = static_cast<uint32_t>(ParseBatteryFlag("BATTERY_HIDE_USB_CHARGING", *kv));
-    st.battery_level_start = static_cast<int32_t>(ParseUlong(get("BATTERY_LEVEL_START"), 0));
-    st.battery_drain_decipct_hour = static_cast<int32_t>(ParseUlong(get("BATTERY_DRAIN_DECIPCT_HOUR"), 0));
-    st.battery_temp_decidegc = static_cast<int32_t>(ParseUlong(get("BATTERY_TEMP_DECIDEGC"), 0));
-    st.battery_voltage_mv = static_cast<int32_t>(ParseUlong(get("BATTERY_VOLTAGE_MV"), 0));
+    st.battery_level_start = ParseSignedField(get("BATTERY_LEVEL_START"));
+    st.battery_drain_decipct_hour = ParseSignedField(get("BATTERY_DRAIN_DECIPCT_HOUR"));
+    st.battery_temp_decidegc = ParseSignedField(get("BATTERY_TEMP_DECIDEGC"));
+    st.battery_voltage_mv = ParseSignedField(get("BATTERY_VOLTAGE_MV"));
 
     ParseUuidBytes(get("KERNEL_BOOT_ID"), st.boot_id);
     ParseMac(get("KERNEL_WLAN_MAC"), st.wlan_mac);
 
     const int cfd = ::open(ctl_path, O_WRONLY | O_CLOEXEC);
-    if (cfd < 0) return false;
-    const int rc = ::ioctl(cfd, static_cast<unsigned long>(kIocSetState), &st);
-    ::close(cfd);
-    return rc == 0;
-}
-
-const char* PushKernelStateDiagnose(const char* kv_path, const char* ctl_path) {
-    const int kfd = ::open(kv_path, O_RDONLY | O_CLOEXEC);
-    if (kfd < 0) return "open_kv";
-    std::string raw;
-    raw.resize(128 * 1024);
-    const ssize_t n = ::read(kfd, raw.data(), raw.size());
-    ::close(kfd);
-    if (n <= 0) return "read_kv";
-    raw.resize(static_cast<size_t>(n));
-    const auto kv = ParseAndVerifyProfileKv(raw);
-    if (!kv.has_value()) return "parse_kv";
-
-    const int cfd = ::open(ctl_path, O_WRONLY | O_CLOEXEC);
-    if (cfd < 0) return "open_ctl";
-    // minimal valid state — enough to test the ioctl path itself
-    KState st{};
-    st.version = 1;
-    st.valid = 1;
+    if (cfd < 0) {
+        res.err_no = errno;
+        res.ctl_missing = (res.err_no == ENOENT);
+        res.stage = "open_ctl";
+        return res;
+    }
     const int rc = ::ioctl(cfd, static_cast<unsigned long>(kIocSetState), &st);
     const int saved_errno = errno;
     ::close(cfd);
-    if (rc == 0) return "ok";
-    // encode errno into the stage string so the host sees the exact failure
-    static char stagebuf[32];
+    if (rc == 0) {
+        res.ok = true;
+        res.stage = "ok";
+        return res;
+    }
+    res.err_no = saved_errno;
+    char stagebuf[32];
     std::snprintf(stagebuf, sizeof(stagebuf), "ioctl_e%d", saved_errno);
+    res.stage = stagebuf;
+    return res;
+}
+
+bool PushKernelStateFromProfile(const char* kv_path, const char* ctl_path) {
+    return PushKernelStateDetailed(kv_path, ctl_path).ok;
+}
+
+const char* PushKernelStateDiagnose(const char* kv_path, const char* ctl_path) {
+    const KernelPushResult res = PushKernelStateDetailed(kv_path, ctl_path);
+    static char stagebuf[32];
+    CopyStr(stagebuf, sizeof(stagebuf), res.stage);
     return stagebuf;
 }
 

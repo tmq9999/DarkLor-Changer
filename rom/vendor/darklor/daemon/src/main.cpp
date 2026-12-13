@@ -95,9 +95,10 @@ std::string LoadSecret(const std::string& path) {
 void DebugLog(const char* msg) {
     const int fd = ::open("/dev/kmsg", O_WRONLY | O_CLOEXEC);
     if (fd >= 0) {
-        (void)::write(fd, "<6>darklord: ", 15);
-        (void)::write(fd, msg, std::strlen(msg));
-        (void)::write(fd, "\n", 1);
+        std::string line = "<6>darklord: ";
+        line += msg;
+        line.push_back('\n');
+        (void)WriteAll(fd, reinterpret_cast<const uint8_t*>(line.data()), line.size());
         ::close(fd);
     }
 }
@@ -113,6 +114,12 @@ int Serve(const std::string& socket_path, const std::string& secret) {
     const char* env = ::getenv("ANDROID_SOCKET_darklord");
     if (env != nullptr) {
         server = static_cast<int>(darklor::ParseUlong(env, 0));
+        if (server > 0) {
+            const int flags = ::fcntl(server, F_GETFD);
+            if (flags >= 0) {
+                (void)::fcntl(server, F_SETFD, flags | FD_CLOEXEC);
+            }
+        }
         // init binds but does NOT listen on handed-down sockets — we must listen.
         need_listen = true;
         { char b[160]; int n = std::snprintf(b, sizeof(b), "darklord: env='%s' fd=%d", env, server); if (n > 0) { b[n < 160 ? n : 159] = 0; DebugLog(b); } }
@@ -194,7 +201,7 @@ int main(int argc, char** argv) {
     DebugLog("darklord: starting, secret len check done");
     if (secret.empty()) {
         static const char msg[] = "darklord: missing or invalid secret file\n";
-        (void)::write(STDERR_FILENO, msg, sizeof(msg) - 1);
+        (void)WriteAll(STDERR_FILENO, reinterpret_cast<const uint8_t*>(msg), sizeof(msg) - 1);
         return 1;
     }
     return Serve(socket_path, secret);
