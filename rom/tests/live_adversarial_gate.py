@@ -33,7 +33,7 @@ DEFAULT_UDP_PORT = 41936
 
 BLACKLIST_RE = re.compile(
     r"(samsung|exynos|9810|star2|g965|g960|shannon360|slsi_platform|odin_download|"
-    r"snapqb|semco|warranty_bit|rfcal_date|em\.model|em\.did|ap_serial|dram_info|"
+    r"snapqb|semco|warranty_bit|rfcal_date|ro\.boot\.em\.model|ro\.boot\.em\.did|ap_serial|dram_info|"
     r"lineage|seedvault|protonaosp|calyxos|mali|"
     r"darklor|test-keys|unofficial|mdfpp|universal9810|max86915|0x53)",
     re.IGNORECASE,
