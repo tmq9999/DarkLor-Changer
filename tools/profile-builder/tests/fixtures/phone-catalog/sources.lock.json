@@ -1,0 +1,27 @@
+{
+  "classification": {
+    "aliases.json": "4192ce559726fe38539098e9301be1906e0177b8908b4f3900c532276d497405",
+    "markets.json": "ee05ff3bee01a57e438efad4502965a86bac71a1cf39b511337848b25f7c8b39"
+  },
+  "cutoff_date": "2026-12-14",
+  "inputs": {
+    "android-apis.json": "77837a33e9e6cad476d83efe85eb131245a83eca0732b01f88620365a6806eca",
+    "evidence.json": "e95912eec1ad01a4a60b1d918315534ec118c8b86bb3815a37792e5f0daa47d3",
+    "observations.json": "3ee91c741cdfbacbbc5d174015d1e0f1114eb5a1cb2f55a6161a92094723b2ea",
+    "year-review.csv": "0fd79497f379e3acc732b1cdcc2f74ae2b04f47e3efb4336c6ae307e4c4a0cf2"
+  },
+  "snapshot": "fixture-v1",
+  "sources": [
+    {
+      "captured_on": "2026-12-14",
+      "expected": {
+        "rows": 1
+      },
+      "id": "demo",
+      "kind": "catalog_json",
+      "path": "devices.json",
+      "sha256": "8f507fd2124f75329f685b32cb4764c31c5e3057342fc4547ff2058731cc9eb9",
+      "url": "https://example.org/fixture"
+    }
+  ]
+}

@@ -53,5 +53,9 @@
   "classification": {
     "aliases.json": "70e48753fd86a4275e17694c3e2f1e64bc570fc3bf1ba17d387f6eb7c85371b1",
     "markets.json": "4639a81d228cfe69c2296acb0a521a26cd827d700cf232e8e32372ae3ccaa802"
+  },
+  "inputs": {
+    "android-apis.json": "77837a33e9e6cad476d83efe85eb131245a83eca0732b01f88620365a6806eca",
+    "year-review.csv": "0fd79497f379e3acc732b1cdcc2f74ae2b04f47e3efb4336c6ae307e4c4a0cf2"
   }
 }

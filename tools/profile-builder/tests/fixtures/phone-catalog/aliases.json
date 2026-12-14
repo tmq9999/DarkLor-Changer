@@ -1,0 +1,89 @@
+{
+  "cutoff_date": "2026-12-14",
+  "evidence": {
+    "sample": {
+      "captured_on": "2026-12-14",
+      "path": "evidence/fixture.html",
+      "sha256": "448de280225151e728cffed35c5a43b5617078789ce9ced08d2ccd6fa8882644",
+      "url": "https://example.org/fixture"
+    }
+  },
+  "phones": {
+    "demo": {
+      "branch": "samsung",
+      "brands": [
+        "Samsung"
+      ],
+      "evidence_ids": [
+        "sample"
+      ],
+      "family_id": "demo",
+      "generation_id": "demo.1",
+      "group": "samsung",
+      "market_name": "Demo",
+      "sale_windows": [
+        {
+          "evidence_ids": [
+            "sample"
+          ],
+          "first": "2026-12-14",
+          "last": "2026-12-14",
+          "market": "US"
+        }
+      ],
+      "variants": [
+        {
+          "model": "Test",
+          "sale_windows": [
+            {
+              "evidence_ids": [
+                "sample"
+              ],
+              "first": "2026-12-14",
+              "last": "2026-12-14",
+              "market": "US"
+            }
+          ],
+          "variant_id": "demo.one"
+        },
+        {
+          "model": "Test",
+          "sale_windows": [
+            {
+              "evidence_ids": [
+                "sample"
+              ],
+              "first": "2026-12-14",
+              "last": "2026-12-14",
+              "market": "US"
+            }
+          ],
+          "variant_id": "demo.two"
+        }
+      ]
+    },
+    "other": {
+      "branch": "samsung",
+      "brands": [
+        "Samsung"
+      ],
+      "evidence_ids": [
+        "sample"
+      ],
+      "family_id": "demo",
+      "generation_id": "demo.1",
+      "group": "samsung",
+      "market_name": "Other demo",
+      "sale_windows": [
+        {
+          "evidence_ids": [
+            "sample"
+          ],
+          "first": "2026-12-14",
+          "last": "2026-12-14",
+          "market": "US"
+        }
+      ]
+    }
+  }
+}

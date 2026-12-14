@@ -1,0 +1,83 @@
+{
+  "demo.one-stable-demo.1-sample": {
+    "build_key": [
+      "demo.one",
+      "stable",
+      "demo.1",
+      "sample"
+    ],
+    "captured_on": "2026-12-14",
+    "fields": [
+      "brand",
+      "build_id",
+      "device",
+      "incremental",
+      "manufacturer",
+      "market_name",
+      "model",
+      "product",
+      "release",
+      "sdk"
+    ],
+    "kind": "oem",
+    "locator": "test fixture",
+    "path": "evidence/fixture.html",
+    "released_on": "2026-12-14",
+    "sha256": "448de280225151e728cffed35c5a43b5617078789ce9ced08d2ccd6fa8882644",
+    "url": "https://example.org/fixture"
+  },
+  "demo.one-stable-demo.2-sample": {
+    "build_key": [
+      "demo.one",
+      "stable",
+      "demo.2",
+      "sample"
+    ],
+    "captured_on": "2026-12-14",
+    "fields": [
+      "brand",
+      "build_id",
+      "device",
+      "incremental",
+      "manufacturer",
+      "market_name",
+      "model",
+      "product",
+      "release",
+      "sdk"
+    ],
+    "kind": "oem",
+    "locator": "test fixture",
+    "path": "evidence/fixture.html",
+    "released_on": "2026-12-14",
+    "sha256": "448de280225151e728cffed35c5a43b5617078789ce9ced08d2ccd6fa8882644",
+    "url": "https://example.org/fixture"
+  },
+  "demo.two-beta-demo.1-sample": {
+    "build_key": [
+      "demo.two",
+      "beta",
+      "demo.1",
+      "sample"
+    ],
+    "captured_on": "2026-12-14",
+    "fields": [
+      "brand",
+      "build_id",
+      "device",
+      "incremental",
+      "manufacturer",
+      "market_name",
+      "model",
+      "product",
+      "release",
+      "sdk"
+    ],
+    "kind": "oem",
+    "locator": "test fixture",
+    "path": "evidence/fixture.html",
+    "released_on": "2026-12-14",
+    "sha256": "448de280225151e728cffed35c5a43b5617078789ce9ced08d2ccd6fa8882644",
+    "url": "https://example.org/fixture"
+  }
+}
