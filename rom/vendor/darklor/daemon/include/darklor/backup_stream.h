@@ -27,7 +27,8 @@ class BackupStream {
                               std::vector<uint8_t>* out_archive,
                               std::string* out_sha256_hex,
                               size_t* out_file_count,
-                              std::string* out_error);
+                              std::string* out_error,
+                              std::string_view packages_csv = {});
 
     static bool RestoreDirectory(const std::string& cache_dir,
                                  std::span<const uint8_t> archive,

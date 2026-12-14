@@ -1,6 +1,7 @@
 using System.Drawing;
 using System.Windows.Forms;
 using DarkLor.Core;
+using DarkLor.UI.Localization;
 
 namespace DarkLor.UI.Controls;
 
@@ -9,6 +10,7 @@ public sealed class DeviceFleetPanel : UserControl
     private readonly HostServices? _services;
     private readonly UiPreferences _prefs;
 
+    private readonly GroupBox _grpFleet = new();
     private readonly Button _btnRefresh = new();
     private readonly CheckBox _chkSelectAll = new();
     private readonly Label _lblStatus = new();
@@ -99,13 +101,11 @@ public sealed class DeviceFleetPanel : UserControl
 
     private void BuildUi()
     {
-        var box = new GroupBox
-        {
-            Dock = DockStyle.Fill,
-            Text = "Danh sách thiết bị kết nối (Double-click mở Scrcpy · Chuột phải để cài APK, truyền file, Integrity, Audit...)",
-            Padding = new Padding(8, 6, 8, 6),
-        };
-        DarkLorTheme.StyleGroupBox(box);
+        _grpFleet.Dock = DockStyle.Fill;
+        _grpFleet.Text = "Danh sách thiết bị kết nối (Double-click mở Scrcpy · Chuột phải để cài APK, truyền file, Integrity, Audit...)";
+        _grpFleet.Padding = new Padding(8, 6, 8, 6);
+        DarkLorTheme.StyleGroupBox(_grpFleet);
+        var box = _grpFleet;
 
         var layout = new TableLayoutPanel
         {
@@ -293,13 +293,15 @@ public sealed class DeviceFleetPanel : UserControl
 
     private void BuildContextMenu()
     {
+        _rowMenu.Items.Clear();
         _rowMenu.BackColor = DarkLorTheme.BgElevated;
         _rowMenu.ForeColor = DarkLorTheme.TextPrimary;
         _rowMenu.ShowImageMargin = false;
+        var isVi = Strings.CurrentCulture.StartsWith("vi", StringComparison.OrdinalIgnoreCase);
 
-        void AddItem(string text, Func<string, Task> action)
+        void AddItem(string vi, string en, Func<string, Task> action)
         {
-            var item = new ToolStripMenuItem(text) { ForeColor = DarkLorTheme.TextPrimary };
+            var item = new ToolStripMenuItem(isVi ? vi : en) { ForeColor = DarkLorTheme.TextPrimary };
             item.Click += async (_, _) =>
             {
                 if (SelectedSerial is { Length: > 0 } s) await action(s);
@@ -307,9 +309,9 @@ public sealed class DeviceFleetPanel : UserControl
             _rowMenu.Items.Add(item);
         }
 
-        void AddSync(string text, Action<string> action)
+        void AddSync(string vi, string en, Action<string> action)
         {
-            var item = new ToolStripMenuItem(text) { ForeColor = DarkLorTheme.TextPrimary };
+            var item = new ToolStripMenuItem(isVi ? vi : en) { ForeColor = DarkLorTheme.TextPrimary };
             item.Click += (_, _) =>
             {
                 if (SelectedSerial is { Length: > 0 } s) action(s);
@@ -317,41 +319,60 @@ public sealed class DeviceFleetPanel : UserControl
             _rowMenu.Items.Add(item);
         }
 
-        AddSync("Mở màn hình (Scrcpy)", s => ScrcpyRequested?.Invoke(s));
-        AddSync("Quản lý Package (Wipe / Uninstall)...", s => PackageManagerRequested?.Invoke(s));
+        AddSync("Mở màn hình (Scrcpy)", "Remote Screen (Scrcpy)", s => ScrcpyRequested?.Invoke(s));
+        AddSync("Quản lý Package (Wipe / Uninstall)...", "Package Manager (Wipe / Uninstall)...", s => PackageManagerRequested?.Invoke(s));
         _rowMenu.Items.Add(new ToolStripSeparator());
-        AddItem("Đổi danh tính (Change)", async s => { if (SingleChangeRequested != null) await SingleChangeRequested(s); });
-        AddItem("Random + Đổi danh tính", async s => { if (SingleRandomChangeRequested != null) await SingleRandomChangeRequested(s); });
-        AddItem("Đổi danh tính + Deep Wipe", async s => { if (SingleDeepWipeChangeRequested != null) await SingleDeepWipeChangeRequested(s); });
-        AddItem("Đổi SIM ngay (không reboot)", async s => { if (SingleSimRequested != null) await SingleSimRequested(s); });
-        AddItem("Đổi Vị trí ngay (không reboot)", async s => { if (SingleLocationRequested != null) await SingleLocationRequested(s); });
-        AddItem("Đổi Pin ngay (không reboot)", async s => { if (SingleBatteryRequested != null) await SingleBatteryRequested(s); });
+        AddItem("Đổi danh tính (Change)", "Change Identity", async s => { if (SingleChangeRequested != null) await SingleChangeRequested(s); });
+        AddItem("Random + Đổi danh tính", "Random + Change", async s => { if (SingleRandomChangeRequested != null) await SingleRandomChangeRequested(s); });
+        AddItem("Đổi danh tính + Factory Wipe", "Change + Factory Wipe", async s => { if (SingleDeepWipeChangeRequested != null) await SingleDeepWipeChangeRequested(s); });
+        AddItem("Đổi SIM ngay (không reboot)", "Change SIM Only (no reboot)", async s => { if (SingleSimRequested != null) await SingleSimRequested(s); });
+        AddItem("Đổi Vị trí ngay (không reboot)", "Change Location (no reboot)", async s => { if (SingleLocationRequested != null) await SingleLocationRequested(s); });
+        AddItem("Đổi Pin ngay (không reboot)", "Change Battery (no reboot)", async s => { if (SingleBatteryRequested != null) await SingleBatteryRequested(s); });
         _rowMenu.Items.Add(new ToolStripSeparator());
-        AddItem("Bật Proxy dòng này", async s =>
+        AddItem("Bật Proxy dòng này", "Set Proxy (this row)", async s =>
         {
             if (RowSetProxyRequested != null) await RowSetProxyRequested(s, GetProxyForSerial(s));
         });
-        AddItem("Xóa Proxy dòng này", async s =>
+        AddItem("Xóa Proxy dòng này", "Clear Proxy (this row)", async s =>
         {
             if (RowClearProxyRequested != null) await RowClearProxyRequested(s);
         });
-        AddItem("Check IP Proxy dòng này", async s =>
+        AddItem("Check IP Proxy dòng này", "Check Proxy IP", async s =>
         {
             if (RowCheckIpRequested != null) await RowCheckIpRequested(s, GetProxyForSerial(s));
         });
         _rowMenu.Items.Add(new ToolStripSeparator());
-        AddItem("Cài đặt APK / XAPK...", async s => { if (InstallApkRequested != null) await InstallApkRequested(s); });
-        AddItem("Truyền file vào điện thoại...", async s => { if (PushFileRequested != null) await PushFileRequested(s); });
-        AddItem("Cài đặt ADB Keyboard", async s => { if (InstallAdbKeyboardRequested != null) await InstallAdbKeyboardRequested(s); });
+        AddItem("Cài đặt APK / XAPK...", "Install APK / XAPK...", async s => { if (InstallApkRequested != null) await InstallApkRequested(s); });
+        AddItem("Truyền file vào điện thoại...", "Push File to Device...", async s => { if (PushFileRequested != null) await PushFileRequested(s); });
+        AddItem("Cài đặt ADB Keyboard", "Install ADB Keyboard", async s => { if (InstallAdbKeyboardRequested != null) await InstallAdbKeyboardRequested(s); });
         _rowMenu.Items.Add(new ToolStripSeparator());
-        AddItem("Update Integrity (Auto Keybox / PIF)", async s => { if (UpdateIntegrityRequested != null) await UpdateIntegrityRequested(s); });
-        AddItem("Tự kiểm tra toàn vẹn (5 lớp)", async s => { if (SelfAuditRequested != null) await SelfAuditRequested(s); });
+        AddItem("Update Integrity (Auto Keybox / PIF)", "Update Integrity (Auto Keybox / PIF)", async s => { if (UpdateIntegrityRequested != null) await UpdateIntegrityRequested(s); });
+        AddItem("Tự kiểm tra toàn vẹn (5 lớp)", "Self-Audit (5 layers)", async s => { if (SelfAuditRequested != null) await SelfAuditRequested(s); });
         _rowMenu.Items.Add(new ToolStripSeparator());
-        AddItem("Chế độ Zero-ADB (USB-Direct, tắt ADB)", async s => { if (SetAdbModeRequested != null) await SetAdbModeRequested(s, "off"); });
-        AddItem("Bật ADB bảo trì (USB-Direct + ADB)", async s => { if (SetAdbModeRequested != null) await SetAdbModeRequested(s, "on"); });
+        AddItem("Chế độ Zero-ADB (USB-Direct, tắt ADB)", "Zero-ADB Mode (USB-Direct, disable ADB)", async s => { if (SetAdbModeRequested != null) await SetAdbModeRequested(s, "off"); });
+        AddItem("Bật ADB bảo trì (USB-Direct + ADB)", "Enable Maintenance ADB (USB-Direct + ADB)", async s => { if (SetAdbModeRequested != null) await SetAdbModeRequested(s, "on"); });
         _rowMenu.Items.Add(new ToolStripSeparator());
-        AddItem("Khởi động lại (Reboot)", async s => { if (RebootRequested != null) await RebootRequested(s); });
-        AddSync("Copy Serial", s => Clipboard.SetText(s));
+        AddItem("Khởi động lại (Reboot)", "Reboot Device", async s => { if (RebootRequested != null) await RebootRequested(s); });
+        AddSync("Copy Serial", "Copy Serial", s => Clipboard.SetText(s));
+    }
+
+    public void ApplyLocalization()
+    {
+        var isVi = Strings.CurrentCulture.StartsWith("vi", StringComparison.OrdinalIgnoreCase);
+        _grpFleet.Text = isVi
+            ? "Danh sách thiết bị kết nối (Double-click mở Scrcpy · Chuột phải để cài APK, truyền file, Integrity, Audit...)"
+            : "Connected Devices (Double-click for Scrcpy · Right-click for APK, Push File, Integrity, Audit...)";
+        _btnRefresh.Text = isVi ? "Làm mới thiết bị" : "Refresh Devices";
+        _chkSelectAll.Text = isVi ? "Chọn tất cả" : "Select All";
+        if (_lblStatus.Text is "Sẵn sàng" or "Ready")
+            _lblStatus.Text = isVi ? "Sẵn sàng" : "Ready";
+        if (_grid.Columns.Count >= 10)
+        {
+            _grid.Columns[4].HeaderText = isVi ? "Kết nối" : "Link";
+            if (_grid.Columns[6] is DataGridViewButtonColumn setCol) setCol.Text = isVi ? "Bật" : "Set";
+            if (_grid.Columns[7] is DataGridViewButtonColumn clrCol) clrCol.Text = isVi ? "Xóa" : "Clear";
+        }
+        BuildContextMenu();
     }
 
     public string GetProxyForSerial(string serial)

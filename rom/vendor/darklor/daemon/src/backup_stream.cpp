@@ -1,6 +1,7 @@
 #include "darklor/backup_stream.h"
 
 #include "darklor/darklor_num.h"
+#include "darklor/process_exec.h"
 #include "darklor/profile_kv.h"
 #include "darklor/sha256.h"
 
@@ -8,7 +9,9 @@
 #include <cerrno>
 #include <cstring>
 #include <fcntl.h>
+#include <fstream>
 #include <set>
+#include <sstream>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -16,8 +19,8 @@ namespace darklor {
 namespace {
 
 constexpr char kArchiveMagic[8] = {'D', 'L', 'B', 'K', 'V', '1', '\0', '\n'};
-constexpr size_t kMaxArchiveBytes = 16 * 1024 * 1024;
-constexpr size_t kMaxSingleEntryBytes = 4 * 1024 * 1024;
+constexpr size_t kMaxArchiveBytes = 512ULL * 1024ULL * 1024ULL;
+constexpr size_t kMaxSingleEntryBytes = 480ULL * 1024ULL * 1024ULL;
 
 struct AllowedEntrySpec {
     const char* name;
@@ -31,7 +34,95 @@ constexpr AllowedEntrySpec kAllowedFiles[] = {
     {"pif.json", 0644, false},
     {"keybox.xml", 0644, false},
     {"proxy.conf", 0600, false},
+    {"packages.txt", 0644, false},
+    {"appdata.tar.gz", 0600, false},
 };
+
+bool IsSafePackageName(std::string_view pkg) {
+    if (pkg.empty() || pkg.size() > 128 || pkg.find("..") != std::string_view::npos) {
+        return false;
+    }
+    bool has_dot = false;
+    for (char c : pkg) {
+        if (c == '.') {
+            has_dot = true;
+        } else if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                     (c >= '0' && c <= '9') || c == '_')) {
+            return false;
+        }
+    }
+    return has_dot;
+}
+
+bool IsExcludedFromAutoBackup(std::string_view pkg) {
+    return pkg.rfind("com.google.android.gms", 0) == 0 ||
+           pkg.rfind("com.google.android.gsf", 0) == 0 ||
+           pkg == "com.android.vending" ||
+           pkg == "com.darklor.audit" ||
+           pkg.rfind("org.lineageos.", 0) == 0 ||
+           pkg.rfind("com.android.", 0) == 0;
+}
+
+bool PathExists(const std::string& p) {
+    struct stat st{};
+    return ::lstat(p.c_str(), &st) == 0;
+}
+
+std::vector<std::string> ResolveBackupPackages(std::string_view packages_csv) {
+    std::vector<std::string> out;
+    if (packages_csv.empty()) return out;
+
+    bool all_user = false;
+    std::set<std::string> seen;
+    size_t start = 0;
+    while (start < packages_csv.size()) {
+        const size_t comma = packages_csv.find(',', start);
+        const std::string_view tok = comma == std::string_view::npos
+            ? packages_csv.substr(start)
+            : packages_csv.substr(start, comma - start);
+        if (tok == "__all_user__") {
+            all_user = true;
+        } else if (IsSafePackageName(tok) && seen.insert(std::string(tok)).second) {
+            out.emplace_back(tok);
+        }
+        if (comma == std::string_view::npos) break;
+        start = comma + 1;
+    }
+
+    if (all_user) {
+        std::ifstream plist("/data/system/packages.list");
+        std::string line;
+        while (std::getline(plist, line)) {
+            std::istringstream iss(line);
+            std::string pkg;
+            int uid = 0;
+            int debug = 0;
+            std::string data_dir;
+            if (!(iss >> pkg >> uid >> debug >> data_dir)) continue;
+            if (uid < 10000) continue;
+            if (!IsSafePackageName(pkg) || IsExcludedFromAutoBackup(pkg)) continue;
+            if (data_dir.rfind("/data/user/0/", 0) != 0 && data_dir.rfind("/data/data/", 0) != 0) continue;
+            if (seen.insert(pkg).second) {
+                out.push_back(std::move(pkg));
+            }
+        }
+    }
+    return out;
+}
+
+int LookupPackageUid(std::string_view target_pkg) {
+    std::ifstream plist("/data/system/packages.list");
+    std::string line;
+    while (std::getline(plist, line)) {
+        std::istringstream iss(line);
+        std::string pkg;
+        int uid = 0;
+        if ((iss >> pkg >> uid) && pkg == target_pkg && uid >= 10000) {
+            return uid;
+        }
+    }
+    return -1;
+}
 
 void AppendBe16(std::vector<uint8_t>* out, uint16_t v) {
     out->push_back(static_cast<uint8_t>((v >> 8U) & 0xffU));
@@ -126,7 +217,8 @@ bool BackupStream::PackDirectory(const std::string& cache_dir,
                                  std::vector<uint8_t>* out_archive,
                                  std::string* out_sha256_hex,
                                  size_t* out_file_count,
-                                 std::string* out_error) {
+                                 std::string* out_error,
+                                 std::string_view packages_csv) {
     if (!out_archive || !out_sha256_hex) return false;
 
     struct PackedItem {
@@ -137,6 +229,10 @@ bool BackupStream::PackDirectory(const std::string& cache_dir,
     std::vector<PackedItem> items;
 
     for (const auto& spec : kAllowedFiles) {
+        if (std::string_view(spec.name) == "appdata.tar.gz" ||
+            std::string_view(spec.name) == "packages.txt") {
+            continue;
+        }
         std::string body;
         const ReadStatus st = ReadBoundedFile(cache_dir + "/" + spec.name, &body);
         if (st == ReadStatus::kNotFound) {
@@ -158,6 +254,45 @@ bool BackupStream::PackDirectory(const std::string& cache_dir,
             return false;
         }
         items.push_back(PackedItem{spec.name, static_cast<uint32_t>(spec.mode), std::move(body)});
+    }
+
+    // Optional Full Backup: pack user app data (/data/user/0, /data/user_de/0, Android/data)
+    const std::vector<std::string> pkgs = ResolveBackupPackages(packages_csv);
+    if (!pkgs.empty()) {
+        std::vector<std::string> tar_args = {"/system/bin/tar", "-czf"};
+        const std::string tmp_tar = cache_dir + "/.dlbk_appdata.tar.gz";
+        (void)::unlink(tmp_tar.c_str());
+        tar_args.push_back(tmp_tar);
+        tar_args.push_back("-C");
+        tar_args.push_back("/");
+
+        std::string pkg_list_body;
+        std::vector<std::string> rel_paths;
+        for (const auto& pkg : pkgs) {
+            bool added_pkg = false;
+            const std::string p_ce = "data/user/0/" + pkg;
+            const std::string p_de = "data/user_de/0/" + pkg;
+            const std::string p_ext = "data/media/0/Android/data/" + pkg;
+            if (PathExists("/" + p_ce)) { rel_paths.push_back(p_ce); added_pkg = true; }
+            if (PathExists("/" + p_de)) { rel_paths.push_back(p_de); added_pkg = true; }
+            if (PathExists("/" + p_ext)) { rel_paths.push_back(p_ext); added_pkg = true; }
+            if (added_pkg) {
+                pkg_list_body += pkg;
+                pkg_list_body.push_back('\n');
+            }
+        }
+        if (!rel_paths.empty()) {
+            for (const auto& rp : rel_paths) tar_args.push_back(rp);
+            const CommandResult tar_res = RunArgvWithTimeout(tar_args, 120000, false, 0);
+            if (tar_res.ok) {
+                std::string appdata_body;
+                if (ReadBoundedFile(tmp_tar, &appdata_body) == ReadStatus::kOk && !appdata_body.empty()) {
+                    items.push_back(PackedItem{"packages.txt", 0644U, std::move(pkg_list_body)});
+                    items.push_back(PackedItem{"appdata.tar.gz", 0600U, std::move(appdata_body)});
+                }
+            }
+            (void)::unlink(tmp_tar.c_str());
+        }
     }
 
     std::string manifest = "{\"format\":\"darklor-v1\",\"version\":1,\"files\":" +
@@ -295,19 +430,61 @@ bool BackupStream::RestoreDirectory(const std::string& cache_dir,
     }
 
     // All archive checks passed before any disk mutation; write atomically now.
+    std::string restored_packages_txt;
+    std::string restored_appdata_tar;
     for (const auto& f : files) {
+        if (f.name == "packages.txt") {
+            restored_packages_txt = f.body;
+            continue;
+        }
+        if (f.name == "appdata.tar.gz") {
+            restored_appdata_tar = f.body;
+            continue;
+        }
         if (!AtomicWriteFile(cache_dir + "/" + f.name, f.body, f.mode)) {
             if (out_error) *out_error = "ERR_IO";
             return false;
         }
     }
     for (const auto& spec : kAllowedFiles) {
-        if (spec.required) continue;
+        if (spec.required || std::string_view(spec.name) == "appdata.tar.gz" ||
+            std::string_view(spec.name) == "packages.txt") {
+            continue;
+        }
         if (seen_names.find(spec.name) == seen_names.end()) {
             const std::string path = cache_dir + "/" + spec.name;
             if (::unlink(path.c_str()) != 0 && errno != ENOENT) {
                 if (out_error) *out_error = "ERR_IO";
                 return false;
+            }
+        }
+    }
+
+    // Restore optional user app data tarball + fix UID/GID ownership and SELinux contexts
+    if (!restored_appdata_tar.empty()) {
+        const std::string tmp_tar = cache_dir + "/.dlbk_restore.tar.gz";
+        if (AtomicWriteFile(tmp_tar, restored_appdata_tar, 0600)) {
+            (void)RunArgvWithTimeout({"/system/bin/tar", "-xzf", tmp_tar, "-C", "/"}, 120000, false, 0);
+            (void)::unlink(tmp_tar.c_str());
+
+            std::istringstream iss(restored_packages_txt);
+            std::string pkg;
+            while (std::getline(iss, pkg)) {
+                if (!IsSafePackageName(pkg)) continue;
+                const int uid = LookupPackageUid(pkg);
+                if (uid >= 10000) {
+                    const std::string owner = LongToString(uid) + ":" + LongToString(uid);
+                    const std::string ce = "/data/user/0/" + pkg;
+                    const std::string de = "/data/user_de/0/" + pkg;
+                    if (PathExists(ce)) {
+                        (void)RunArgvWithTimeout({"/system/bin/chown", "-R", owner, ce}, 15000, false, 0);
+                        (void)RunArgvWithTimeout({"/system/bin/restorecon", "-R", ce}, 15000, false, 0);
+                    }
+                    if (PathExists(de)) {
+                        (void)RunArgvWithTimeout({"/system/bin/chown", "-R", owner, de}, 15000, false, 0);
+                        (void)RunArgvWithTimeout({"/system/bin/restorecon", "-R", de}, 15000, false, 0);
+                    }
+                }
             }
         }
     }

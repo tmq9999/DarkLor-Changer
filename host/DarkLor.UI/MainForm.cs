@@ -30,8 +30,8 @@ public sealed class MainForm : Form
     public MainForm(HostServices? services = null, string? configPath = null)
     {
         Text = "DarkLor Changer — Rootless Android Fleet Controller";
-        Size = new Size(1380, 880);
-        MinimumSize = new Size(1160, 740);
+        Size = new Size(1340, 840);
+        MinimumSize = new Size(1000, 660);
         StartPosition = FormStartPosition.CenterScreen;
         BackColor = DarkLorTheme.BgApp;
         ForeColor = DarkLorTheme.TextPrimary;
@@ -497,6 +497,10 @@ public sealed class MainForm : Form
             _tabs.TabPages[1].Text = "Backup & Restore";
             _tabs.TabPages[2].Text = "Settings & API";
         }
+        _fleet.ApplyLocalization();
+        _devicesTab.ApplyLocalization();
+        _backupTab.ApplyLocalization();
+        _apiTab.ApplyLocalization();
     }
 
     protected override void OnFormClosing(FormClosingEventArgs e)

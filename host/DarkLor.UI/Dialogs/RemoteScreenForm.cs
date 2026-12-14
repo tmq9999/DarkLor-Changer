@@ -1,6 +1,7 @@
 using System.Drawing;
 using System.Windows.Forms;
 using DarkLor.Scrcpy;
+using DarkLor.UI.Localization;
 
 namespace DarkLor.UI.Dialogs;
 
@@ -104,16 +105,22 @@ public class RemoteScreenForm : Form
                 Text = label,
                 Dock = DockStyle.Fill,
                 Margin = new Padding(2, 0, 2, 0),
+                TabStop = false,
             };
             DarkLorTheme.StyleButton(btn, DarkLorTheme.BgElevated, 0, 30);
-            btn.Click += async (_, _) => await _video.SendKeyTapAsync(keyCode);
+            btn.Click += async (_, _) =>
+            {
+                await _video.SendKeyTapAsync(keyCode);
+                _video.Focus();
+            };
             return btn;
         }
 
+        var isVi = Strings.CurrentCulture.StartsWith("vi", StringComparison.OrdinalIgnoreCase);
         bar.Controls.Add(MakeNavButton("◁ Back", KeyBack), 0, 0);
         bar.Controls.Add(MakeNavButton("○ Home", KeyHome), 1, 0);
-        bar.Controls.Add(MakeNavButton("▢ Đa nhiệm", KeyAppSwitch), 2, 0);
-        bar.Controls.Add(MakeNavButton("⏻ Nguồn", KeyPower), 3, 0);
+        bar.Controls.Add(MakeNavButton(isVi ? "▢ Đa nhiệm" : "▢ Recents", KeyAppSwitch), 2, 0);
+        bar.Controls.Add(MakeNavButton(isVi ? "⏻ Nguồn" : "⏻ Power", KeyPower), 3, 0);
         return bar;
     }
 
@@ -180,21 +187,82 @@ public class RemoteScreenForm : Form
         catch { }
     }
 
-    protected override async void OnKeyDown(KeyEventArgs e)
+    private const int MetaCtrlOn = 0x1000;
+
+    protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
-        base.OnKeyDown(e);
-        if (e.Control && e.KeyCode == Keys.V)
+        var keyCode = keyData & Keys.KeyCode;
+        var ctrl = (keyData & Keys.Control) == Keys.Control;
+
+        if (ctrl)
         {
-            try
+            switch (keyCode)
             {
-                if (Clipboard.ContainsText())
-                {
-                    await _video.SendClipboardAsync(Clipboard.GetText(), paste: true);
-                    e.Handled = true;
-                }
+                case Keys.V:
+                    _ = PasteClipboardAsync();
+                    return true;
+                case Keys.C:
+                    _ = _video.SendKeyTapWithMetaAsync(31, MetaCtrlOn); // KEYCODE_C
+                    return true;
+                case Keys.X:
+                    _ = _video.SendKeyTapWithMetaAsync(52, MetaCtrlOn); // KEYCODE_X
+                    return true;
+                case Keys.A:
+                    _ = _video.SendKeyTapWithMetaAsync(29, MetaCtrlOn); // KEYCODE_A
+                    return true;
+                case Keys.Z:
+                    _ = _video.SendKeyTapWithMetaAsync(54, MetaCtrlOn); // KEYCODE_Z
+                    return true;
             }
-            catch { }
         }
+
+        int? androidKey = keyCode switch
+        {
+            Keys.Enter => 66,      // KEYCODE_ENTER
+            Keys.Back => 67,       // KEYCODE_DEL
+            Keys.Delete => 112,    // KEYCODE_FORWARD_DEL
+            Keys.Escape => 4,      // KEYCODE_BACK
+            Keys.Tab => 61,        // KEYCODE_TAB
+            Keys.Up => 19,         // KEYCODE_DPAD_UP
+            Keys.Down => 20,       // KEYCODE_DPAD_DOWN
+            Keys.Left => 21,       // KEYCODE_DPAD_LEFT
+            Keys.Right => 22,      // KEYCODE_DPAD_RIGHT
+            Keys.Home => 122,      // KEYCODE_MOVE_HOME
+            Keys.End => 123,       // KEYCODE_MOVE_END
+            Keys.PageUp => 92,     // KEYCODE_PAGE_UP
+            Keys.PageDown => 93,   // KEYCODE_PAGE_DOWN
+            _ => null,
+        };
+
+        if (androidKey.HasValue)
+        {
+            _ = _video.SendKeyTapAsync(androidKey.Value);
+            return true;
+        }
+
+        return base.ProcessCmdKey(ref msg, keyData);
+    }
+
+    protected override async void OnKeyPress(KeyPressEventArgs e)
+    {
+        base.OnKeyPress(e);
+        if (char.IsControl(e.KeyChar)) return;
+        try
+        {
+            await _video.SendTextAsync(e.KeyChar.ToString());
+            e.Handled = true;
+        }
+        catch { }
+    }
+
+    private async Task PasteClipboardAsync()
+    {
+        try
+        {
+            if (Clipboard.ContainsText())
+                await _video.SendClipboardAsync(Clipboard.GetText(), paste: true);
+        }
+        catch { }
     }
 
     protected override void OnFormClosing(FormClosingEventArgs e)

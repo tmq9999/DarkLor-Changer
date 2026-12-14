@@ -250,10 +250,10 @@ index 0b956f8bf9e0..57486a5e5a0f 100755
      @UnsupportedAppUsage
 diff --git a/core/java/com/android/internal/os/DarkLorProfileCache.java b/core/java/com/android/internal/os/DarkLorProfileCache.java
 new file mode 100644
-index 000000000000..5d0f40136d44
+index 000000000000..e15d6aa903e8
 --- /dev/null
 +++ b/core/java/com/android/internal/os/DarkLorProfileCache.java
-@@ -0,0 +1,1097 @@
+@@ -0,0 +1,1105 @@
 +/*
 + * Copyright (C) 2026 The DarkLor Project
 + *
@@ -486,6 +486,10 @@ index 000000000000..5d0f40136d44
 +        if (values == null || values.isEmpty()) {
 +            return false;
 +        }
++        final String krel = values.get("KERNEL_RELEASE");
++        if (!TextUtils.isEmpty(krel)) {
++            try { System.setProperty("os.version", krel); } catch (Throwable ignored) {}
++        }
 +        final String fp = values.get("BUILD_FINGERPRINT");
 +        if (TextUtils.isEmpty(fp)) {
 +            return false;
@@ -668,6 +672,10 @@ index 000000000000..5d0f40136d44
 +        final int uid = Process.myUid();
 +        return uid >= Process.FIRST_APPLICATION_UID
 +                && UserHandle.getAppId(uid) >= Process.FIRST_APPLICATION_UID;
++    }
++
++    public static boolean isTelephonySpoofAllowed() {
++        return isAppUid() || SETTINGS_PROCESS.equals(sProcessName);
 +    }
 +
 +    public static boolean hideSettingValue(String name) {
@@ -1379,8 +1387,112 @@ index 33411e1ec5b9..005f9f2f5c3c 100644
          KeyEntryResponse response = getKeyMetadata(alias);
  
          if (response == null || response.metadata.certificate == null) {
+diff --git a/telephony/java/android/telephony/SubscriptionManager.java b/telephony/java/android/telephony/SubscriptionManager.java
+index 79fc0e8db6c3..70361cc2583b 100644
+--- a/telephony/java/android/telephony/SubscriptionManager.java
++++ b/telephony/java/android/telephony/SubscriptionManager.java
+@@ -62,6 +62,8 @@ import android.util.Log;
+ import android.util.Pair;
+ 
+ import com.android.internal.telephony.ISetOpportunisticDataCallback;
++import android.text.TextUtils;
++import com.android.internal.os.DarkLorProfileCache;
+ import com.android.internal.telephony.ISub;
+ import com.android.internal.telephony.PhoneConstants;
+ import com.android.internal.telephony.util.HandlerExecutor;
+@@ -1617,9 +1619,35 @@ public class SubscriptionManager {
+             // ignore it
+         }
+ 
++        if (result == null && slotIndex == 0) {
++            result = buildDarkLorSubscriptionInfo();
++        }
+         return result;
+     }
+ 
++    private static SubscriptionInfo buildDarkLorSubscriptionInfo() {
++        if (!DarkLorProfileCache.isTelephonySpoofAllowed()) {
++            return null;
++        }
++        final String opNum = DarkLorProfileCache.telephony("OPERATOR_NUMERIC", "").trim();
++        final String opName = DarkLorProfileCache.telephony("OPERATOR_NAME", "").trim();
++        final String phone = DarkLorProfileCache.telephony("LINE1NUMBER", "").trim();
++        final String iccid = DarkLorProfileCache.telephony("ICCID", "").trim();
++        final String iso = DarkLorProfileCache.telephony("COUNTRY_ISO", "").trim();
++        if (TextUtils.isEmpty(opNum) && TextUtils.isEmpty(opName)
++                && TextUtils.isEmpty(phone) && TextUtils.isEmpty(iccid)) {
++            return null;
++        }
++        final String mcc = opNum.length() >= 3 ? opNum.substring(0, 3) : "310";
++        final String mnc = opNum.length() > 3 ? opNum.substring(3) : "260";
++        final String carrier = !TextUtils.isEmpty(opName) ? opName : "Carrier";
++        final int carrierId = DarkLorProfileCache.simCarrierId(TelephonyManager.UNKNOWN_CARRIER_ID);
++        return new SubscriptionInfo(
++                1, iccid, 0, carrier, carrier, 0, 0xFF1976D2, phone, 0, null,
++                mcc, mnc, iso, false, null, iccid, false, null,
++                carrierId, PROFILE_CLASS_UNSET);
++    }
++
+     /**
+      * @return List of all SubscriptionInfo records in database,
+      * include those that were inserted before, maybe empty but not null.
+@@ -1728,11 +1756,26 @@ public class SubscriptionManager {
+             // ignore it
+         }
+ 
+-        if (!userVisibleOnly || activeList == null) {
++        if (activeList == null || activeList.isEmpty()) {
++            final SubscriptionInfo synth = buildDarkLorSubscriptionInfo();
++            if (synth != null) {
++                return Collections.singletonList(synth);
++            }
++            return activeList;
++        }
++        if (!userVisibleOnly) {
+             return activeList;
+         } else {
+-            return activeList.stream().filter(subInfo -> isSubscriptionVisible(subInfo))
++            List<SubscriptionInfo> visible = activeList.stream()
++                    .filter(subInfo -> isSubscriptionVisible(subInfo))
+                     .collect(Collectors.toList());
++            if (visible.isEmpty()) {
++                final SubscriptionInfo synth = buildDarkLorSubscriptionInfo();
++                if (synth != null) {
++                    return Collections.singletonList(synth);
++                }
++            }
++            return visible;
+         }
+     }
+ 
+@@ -3985,6 +4028,12 @@ public class SubscriptionManager {
+     })
+     @NonNull
+     public String getPhoneNumber(int subscriptionId, @PhoneNumberSource int source) {
++        if (DarkLorProfileCache.isTelephonySpoofAllowed()) {
++            final String spoofPhone = DarkLorProfileCache.telephony("LINE1NUMBER", "").trim();
++            if (!TextUtils.isEmpty(spoofPhone)) {
++                return spoofPhone;
++            }
++        }
+         if (subscriptionId == DEFAULT_SUBSCRIPTION_ID) {
+             subscriptionId = getDefaultSubscriptionId();
+         }
+@@ -4041,6 +4090,12 @@ public class SubscriptionManager {
+     })
+     @NonNull
+     public String getPhoneNumber(int subscriptionId) {
++        if (DarkLorProfileCache.isTelephonySpoofAllowed()) {
++            final String spoofPhone = DarkLorProfileCache.telephony("LINE1NUMBER", "").trim();
++            if (!TextUtils.isEmpty(spoofPhone)) {
++                return spoofPhone;
++            }
++        }
+         if (subscriptionId == DEFAULT_SUBSCRIPTION_ID) {
+             subscriptionId = getDefaultSubscriptionId();
+         }
 diff --git a/telephony/java/android/telephony/TelephonyManager.java b/telephony/java/android/telephony/TelephonyManager.java
-index ecd8c7a3d917..99d5bdd5ceb2 100644
+index ecd8c7a3d917..fabc84e28b60 100644
 --- a/telephony/java/android/telephony/TelephonyManager.java
 +++ b/telephony/java/android/telephony/TelephonyManager.java
 @@ -67,8 +67,10 @@ import android.os.ParcelFileDescriptor;
@@ -1676,7 +1788,7 @@ index ecd8c7a3d917..99d5bdd5ceb2 100644
      }
  
 +    private static boolean isDarkLorTelephonyActive() {
-+        if (Process.myUid() < Process.FIRST_APPLICATION_UID) {
++        if (!DarkLorProfileCache.isTelephonySpoofAllowed()) {
 +            return false;
 +        }
 +        return !TextUtils.isEmpty(DarkLorProfileCache.telephony("IMEI0", ""))
@@ -1760,7 +1872,7 @@ index ecd8c7a3d917..99d5bdd5ceb2 100644
       */
      @RequiresFeature(PackageManager.FEATURE_TELEPHONY_SUBSCRIPTION)
      public int getSimCarrierId() {
-+        if (com.android.internal.os.DarkLorProfileCache.isAppUid()) {
++        if (com.android.internal.os.DarkLorProfileCache.isTelephonySpoofAllowed()) {
 +            final int spoofId =
 +                    com.android.internal.os.DarkLorProfileCache.simCarrierId(UNKNOWN_CARRIER_ID);
 +            if (spoofId > 0) {
@@ -1774,7 +1886,7 @@ index ecd8c7a3d917..99d5bdd5ceb2 100644
       */
      @RequiresFeature(PackageManager.FEATURE_TELEPHONY_SUBSCRIPTION)
      public @Nullable CharSequence getSimCarrierIdName() {
-+        if (com.android.internal.os.DarkLorProfileCache.isAppUid()) {
++        if (com.android.internal.os.DarkLorProfileCache.isTelephonySpoofAllowed()) {
 +            final String opName = com.android.internal.os.DarkLorProfileCache.telephony(
 +                    "OPERATOR_NAME", "");
 +            if (!TextUtils.isEmpty(opName)) {
@@ -1788,7 +1900,7 @@ index ecd8c7a3d917..99d5bdd5ceb2 100644
       */
      @RequiresFeature(PackageManager.FEATURE_TELEPHONY_SUBSCRIPTION)
      public int getSimSpecificCarrierId() {
-+        if (com.android.internal.os.DarkLorProfileCache.isAppUid()) {
++        if (com.android.internal.os.DarkLorProfileCache.isTelephonySpoofAllowed()) {
 +            final int spoofId =
 +                    com.android.internal.os.DarkLorProfileCache.simCarrierId(UNKNOWN_CARRIER_ID);
 +            if (spoofId > 0) {
@@ -1802,7 +1914,7 @@ index ecd8c7a3d917..99d5bdd5ceb2 100644
       */
      @RequiresFeature(PackageManager.FEATURE_TELEPHONY_SUBSCRIPTION)
      public @Nullable CharSequence getSimSpecificCarrierIdName() {
-+        if (com.android.internal.os.DarkLorProfileCache.isAppUid()) {
++        if (com.android.internal.os.DarkLorProfileCache.isTelephonySpoofAllowed()) {
 +            final String opName = com.android.internal.os.DarkLorProfileCache.telephony(
 +                    "OPERATOR_NAME", "");
 +            if (!TextUtils.isEmpty(opName)) {
@@ -1816,7 +1928,7 @@ index ecd8c7a3d917..99d5bdd5ceb2 100644
       */
      @RequiresFeature(PackageManager.FEATURE_TELEPHONY_SUBSCRIPTION)
      public int getCarrierIdFromSimMccMnc() {
-+        if (com.android.internal.os.DarkLorProfileCache.isAppUid()) {
++        if (com.android.internal.os.DarkLorProfileCache.isTelephonySpoofAllowed()) {
 +            final int spoofId =
 +                    com.android.internal.os.DarkLorProfileCache.simCarrierId(UNKNOWN_CARRIER_ID);
 +            if (spoofId > 0) {

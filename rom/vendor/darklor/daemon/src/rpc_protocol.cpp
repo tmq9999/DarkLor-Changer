@@ -1421,7 +1421,10 @@ RpcResponse RpcSession::Dispatch(const RpcRequest& request) {
         std::string sha_hex;
         size_t file_count = 0;
         std::string err_code;
-        if (!BackupStream::PackDirectory(options_.cache_dir, &response.stream, &sha_hex, &file_count, &err_code)) {
+        const auto pkg_it = request.payload.find("packages");
+        const std::string_view packages_csv =
+            (pkg_it != request.payload.end()) ? std::string_view(pkg_it->second) : std::string_view{};
+        if (!BackupStream::PackDirectory(options_.cache_dir, &response.stream, &sha_hex, &file_count, &err_code, packages_csv)) {
             RpcResponse err = Error(request, err_code.empty() ? "BACKUP_UNAVAILABLE" : err_code);
             err.data["status"] = "error";
             return err;

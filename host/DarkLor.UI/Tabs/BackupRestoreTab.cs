@@ -13,7 +13,10 @@ public class BackupRestoreTab : UserControl
 {
     private readonly HostServices? _services;
     private readonly bool _backupEnabledByConfig;
+    private readonly Label _lblName = new();
     private readonly TextBox _txtName = new();
+    private readonly CheckBox _chkIncludeApps = new();
+    private readonly GroupBox _grpBackups;
     private readonly DataGridView _grid = new();
     private readonly Button _backupBtn;
     private readonly Button _restoreBtn;
@@ -49,36 +52,44 @@ public class BackupRestoreTab : UserControl
         var toolbar = new FlowLayoutPanel
         {
             Dock = DockStyle.Top,
-            Height = 46,
+            AutoSize = true,
+            MinimumSize = new Size(0, 44),
             FlowDirection = FlowDirection.LeftToRight,
-            WrapContents = false,
+            WrapContents = true,
             BackColor = DarkLorTheme.BgSurface,
             Padding = new Padding(8, 7, 8, 7),
         };
 
-        var lblName = DarkLorTheme.MakeMutedLabel("Tên bản sao lưu:");
-        lblName.Margin = new Padding(0, 6, 6, 0);
+        _lblName.Text = "Tên bản sao lưu:";
+        _lblName.AutoSize = true;
+        _lblName.ForeColor = DarkLorTheme.TextMuted;
+        _lblName.Margin = new Padding(0, 6, 6, 0);
 
-        _txtName.Width = 230;
+        _txtName.Width = 210;
         _txtName.PlaceholderText = "Tự động (Serial + ngày giờ)...";
         _txtName.Margin = new Padding(0, 3, 10, 0);
         DarkLorTheme.StyleTextBox(_txtName);
 
-        _backupBtn = DarkLorTheme.CreateButton(Strings.Get("Btn_Backup"), DarkLorTheme.AccentBlue, width: 128, height: 30);
+        _chkIncludeApps.Text = "Full Backup (gồm App + Data)";
+        _chkIncludeApps.Checked = true;
+        DarkLorTheme.StyleCheckBox(_chkIncludeApps);
+        _chkIncludeApps.Margin = new Padding(0, 5, 10, 0);
+
+        _backupBtn = DarkLorTheme.CreateButton(Strings.Get("Btn_Backup"), DarkLorTheme.AccentBlue, width: 112, height: 30);
         _backupBtn.Enabled = enableVerifiedBackupRestore;
         _backupBtn.Click += async (_, _) => await BackupAsync();
 
-        _restoreBtn = DarkLorTheme.CreateButton(Strings.Get("Btn_Restore"), DarkLorTheme.BgElevated, width: 128, height: 30);
+        _restoreBtn = DarkLorTheme.CreateButton(Strings.Get("Btn_Restore"), DarkLorTheme.BgElevated, width: 112, height: 30);
         _restoreBtn.Enabled = enableVerifiedBackupRestore;
         _restoreBtn.Click += async (_, _) => await RestoreAsync();
 
-        _deleteBtn = DarkLorTheme.CreateButton("Xóa bản chọn", DarkLorTheme.BgElevated, width: 132, height: 30);
+        _deleteBtn = DarkLorTheme.CreateButton("Xóa bản chọn", DarkLorTheme.BgElevated, width: 118, height: 30);
         _deleteBtn.Click += (_, _) => DeleteSelectedArchive();
 
-        _refreshBtn = DarkLorTheme.CreateButton(Strings.Get("Btn_Refresh"), DarkLorTheme.BgElevated, width: 100, height: 30);
+        _refreshBtn = DarkLorTheme.CreateButton(Strings.Get("Btn_Refresh"), DarkLorTheme.BgElevated, width: 96, height: 30);
         _refreshBtn.Click += (_, _) => RefreshList();
 
-        _openFolderBtn = DarkLorTheme.CreateButton("Mở thư mục", DarkLorTheme.BgElevated, width: 118, height: 30);
+        _openFolderBtn = DarkLorTheme.CreateButton("Mở thư mục", DarkLorTheme.BgElevated, width: 112, height: 30);
         _openFolderBtn.Click += (_, _) =>
         {
             var dir = _services?.BackupManager.RootDir;
@@ -91,12 +102,12 @@ public class BackupRestoreTab : UserControl
 
         toolbar.Controls.AddRange(new Control[]
         {
-            lblName, _txtName, _backupBtn, _restoreBtn, _deleteBtn, _refreshBtn, _openFolderBtn,
+            _lblName, _txtName, _chkIncludeApps, _backupBtn, _restoreBtn, _deleteBtn, _refreshBtn, _openFolderBtn,
         });
 
-        var grp = DarkLorTheme.CreateGroup("Danh sách bản sao lưu danh tính và chứng chỉ (.tar.zst — định dạng darklor-v1)");
-        grp.Dock = DockStyle.Fill;
-        grp.Margin = new Padding(0, 6, 0, 6);
+        _grpBackups = DarkLorTheme.CreateGroup("Danh sách bản sao lưu thiết bị & ứng dụng (.tar.zst)");
+        _grpBackups.Dock = DockStyle.Fill;
+        _grpBackups.Margin = new Padding(0, 6, 0, 6);
 
         _grid.Dock = DockStyle.Fill;
         _grid.ReadOnly = true;
@@ -107,7 +118,7 @@ public class BackupRestoreTab : UserControl
         _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Dung lượng", FillWeight = 11 });
         _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Thời gian tạo", FillWeight = 17 });
         _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "SHA-256", FillWeight = 28 });
-        grp.Controls.Add(_grid);
+        _grpBackups.Controls.Add(_grid);
 
         var statusPanel = new Panel
         {
@@ -122,11 +133,38 @@ public class BackupRestoreTab : UserControl
         _statusLabel.ForeColor = enableVerifiedBackupRestore ? DarkLorTheme.Success : DarkLorTheme.Warning;
         statusPanel.Controls.Add(_statusLabel);
 
-        Controls.Add(grp);
+        Controls.Add(_grpBackups);
         Controls.Add(statusPanel);
         Controls.Add(toolbar);
 
         if (services != null) RefreshList();
+        ApplyLocalization();
+    }
+
+    public void ApplyLocalization()
+    {
+        var isVi = Strings.CurrentCulture.StartsWith("vi", StringComparison.OrdinalIgnoreCase);
+        _lblName.Text = isVi ? "Tên bản sao lưu:" : "Backup name:";
+        _txtName.PlaceholderText = isVi ? "Tự động (Serial + ngày giờ)..." : "Auto (Serial + timestamp)...";
+        _chkIncludeApps.Text = isVi ? "Full Backup (gồm App + Data)" : "Full Backup (Apps + Data)";
+        _backupBtn.Text = isVi ? "Sao lưu" : "Backup";
+        _restoreBtn.Text = isVi ? "Khôi phục" : "Restore";
+        _deleteBtn.Text = isVi ? "Xóa bản chọn" : "Delete";
+        _refreshBtn.Text = isVi ? "Làm mới" : "Refresh";
+        _openFolderBtn.Text = isVi ? "Mở thư mục" : "Open Folder";
+        _grpBackups.Text = isVi
+            ? "Danh sách bản sao lưu thiết bị & ứng dụng (.tar.zst)"
+            : "Device & App Backups (.tar.zst)";
+        if (_grid.Columns.Count >= 5)
+        {
+            _grid.Columns[0].HeaderText = isVi ? "Tên file" : "File Name";
+            _grid.Columns[1].HeaderText = isVi ? "Thiết bị" : "Device";
+            _grid.Columns[2].HeaderText = isVi ? "Dung lượng" : "Size";
+            _grid.Columns[3].HeaderText = isVi ? "Thời gian tạo" : "Created";
+            _grid.Columns[4].HeaderText = "SHA-256";
+        }
+        if (_statusLabel.Text is "Sẵn sàng" or "Ready")
+            _statusLabel.Text = isVi ? "Sẵn sàng" : "Ready";
     }
 
     public void RefreshList()
@@ -283,7 +321,8 @@ public class BackupRestoreTab : UserControl
             _statusLabel.Text = $"Đang sao lưu [{serial}]...";
             _statusLabel.ForeColor = DarkLorTheme.AccentBlue;
 
-            var result = await _services.BackupManager.BackupFromDeviceOutcomeAsync(serial, new DeviceBackupRequest(effectiveName), ct);
+            var packages = _chkIncludeApps.Checked ? new[] { "__all_user__" } : null;
+            var result = await _services.BackupManager.BackupFromDeviceOutcomeAsync(serial, new DeviceBackupRequest(effectiveName, packages), ct);
             ApplyOutcome(result);
             if (result.IsVerified)
             {
