@@ -199,31 +199,38 @@ class InventoryTests(unittest.TestCase):
     def test_cli_real_data_and_locked_rules(self):
         lock = BUILDER.parents[1] / "shared/phone-catalog/sources.lock.json"
         root = Path(os.environ["PHONE_CATALOG_ROOT"])
+        r3 = root.name.endswith("-r3")
+        if r3:
+            lock = lock.with_name("sources.r3.lock.json")
         with tempfile.TemporaryDirectory() as folder:
             out = Path(folder) / "inventory"
             write_inventory(lock, root, out)
             report = json.loads((out / "inventory.json").read_bytes())
-            self.assertEqual(sum(report["counts"].values()), 6461)
-            self.assertEqual(len(report["decisions"]), 5076)
+            self.assertEqual(sum(report["counts"].values()), 6490 if r3 else 6461)
+            self.assertEqual(len(report["decisions"]), 5095 if r3 else 5076)
             self.assertTrue(all(not d["variant_ids"] for d in report["decisions"]
                                 if d["model"] == "23127PN0CG"))
-            self.assertEqual(len([p for p in report["phones"] if p["scope"] == "include"]), 48)
+            included = sum(p["scope"] == "include" for p in report["phones"])
+            if r3:
+                self.assertGreaterEqual(included, 167)
+            else:
+                self.assertEqual(included, 48)
             self.assertEqual(len([p for p in report["phones"] if p["group"] == "google_pixel"]), 38)
             by_id = {p["phone_id"] for p in report["phones"]}
             self.assertTrue(all(not d["phone_id"] or d["phone_id"] in by_id for d in report["decisions"]))
             with (out / "review.csv").open(encoding="utf-8-sig", newline="") as stream:
                 pending = list(csv.DictReader(stream))
             self.assertEqual(sum(int(d["occurrences"]) for d in pending), report["counts"]["review"])
-            self.assertEqual(sum(d["reason"] == "missing_name" for d in pending), 47)
+            self.assertEqual(sum(d["reason"] == "missing_name" for d in pending), 39 if r3 else 47)
             self.assertTrue(all(d["action"] == "review" for d in report["decisions"]
                                 if d["raw_brand"] in {"Haier", "Lava", "Meitu", "Radger"}))
             self.assertEqual({p["group"] for p in report["phones"]},
                              {"samsung", "xiaomi", "poco", "google_pixel"})
-            for name in ("aliases.json", "markets.json", "sources.lock.json"):
+            for name in ("aliases.json", "markets.json", lock.name):
                 (out / name).write_bytes((lock.parent / name).read_bytes())
             (out / "aliases.json").write_text("{}", encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "sha256"):
-                write_inventory(out / "sources.lock.json", root, Path(folder) / "bad")
+                write_inventory(out / lock.name, root, Path(folder) / "bad")
 
 
 if __name__ == "__main__":

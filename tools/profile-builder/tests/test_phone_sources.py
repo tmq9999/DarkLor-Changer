@@ -162,13 +162,17 @@ class SourceTests(unittest.TestCase):
     @unittest.skipUnless(os.getenv("PHONE_CATALOG_ROOT"), "set PHONE_CATALOG_ROOT for pinned sources")
     def test_pinned_snapshot(self):
         lock = BUILDER.parents[1] / "shared/phone-catalog/sources.lock.json"
-        rows = read_sources(lock, Path(os.environ["PHONE_CATALOG_ROOT"]))
+        root = Path(os.environ["PHONE_CATALOG_ROOT"])
+        r3 = root.name.endswith("-r3")
+        if r3:
+            lock = lock.with_name("sources.r3.lock.json")
+        rows = read_sources(lock, root)
         counts = source_counts(rows)
         play = counts["google_play"]
         self.assertEqual((play["rows"], play["primary"], play["blank_samsung_names"]),
                          (55097, 4407, 47))
         self.assertEqual(play["name_review"], 13)
-        self.assertEqual((counts["legacy"]["rows"], counts["audited"]["rows"]), (4112, 41))
+        self.assertEqual((counts["legacy"]["rows"], counts["audited"]["rows"]), (4122, 60) if r3 else (4112, 41))
 
 
 if __name__ == "__main__":
