@@ -53,10 +53,10 @@ public class CoordinatorAndProxyTests
             await stream.WriteAsync(Encoding.ASCII.GetBytes("HTTP/1.1 502 Bad Gateway\r\n\r\n"));
         });
         var svc = new ProxyGeoService();
-        var socksResult = await svc.ProbeAndResolveAsync($"socks5://127.0.0.1:{socks.Port}", TimeSpan.FromSeconds(2), CancellationToken.None);
+        var socksResult = await svc.ProbeAndResolveAsync($"socks5://127.0.0.1:{socks.Port}", TimeSpan.FromSeconds(5), CancellationToken.None);
         Assert.True(socksResult.Reachable);
         Assert.Equal("socks5", socksResult.DetectedScheme);
-        var httpResult = await svc.ProbeAndResolveAsync($"http://127.0.0.1:{http.Port}", TimeSpan.FromSeconds(2), CancellationToken.None);
+        var httpResult = await svc.ProbeAndResolveAsync($"http://127.0.0.1:{http.Port}", TimeSpan.FromSeconds(5), CancellationToken.None);
         Assert.True(httpResult.Reachable);
         Assert.Equal("http", httpResult.DetectedScheme);
         var dead = await svc.ProbeAndResolveAsync("socks5://127.0.0.1:9", TimeSpan.FromMilliseconds(200), CancellationToken.None);

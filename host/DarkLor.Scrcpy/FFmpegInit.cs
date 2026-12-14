@@ -44,16 +44,39 @@ public static class FFmpegInit
 
     public static string ResolveDllDir()
     {
+        if (!string.IsNullOrWhiteSpace(DynamicallyLoadedBindings.LibrariesPath) &&
+            File.Exists(Path.Combine(DynamicallyLoadedBindings.LibrariesPath, "avcodec-62.dll")))
+        {
+            return DynamicallyLoadedBindings.LibrariesPath;
+        }
+
         string baseDir = AppContext.BaseDirectory;
         foreach (var p in new[]
         {
             Path.Combine(baseDir, "Assets", "ffmpeg-x64"),
             Path.Combine(baseDir, "ffmpeg-x64"),
+            Path.Combine(baseDir, "Assets"),
         })
         {
             if (File.Exists(Path.Combine(p, "avcodec-62.dll")))
                 return p;
         }
+
+        var dir = new DirectoryInfo(baseDir);
+        while (dir != null)
+        {
+            foreach (var p in new[]
+            {
+                Path.Combine(dir.FullName, "host", "Assets", "ffmpeg-x64"),
+                Path.Combine(dir.FullName, "Assets", "ffmpeg-x64"),
+            })
+            {
+                if (File.Exists(Path.Combine(p, "avcodec-62.dll")))
+                    return p;
+            }
+            dir = dir.Parent;
+        }
+
         return Path.Combine(baseDir, "Assets", "ffmpeg-x64");
     }
 }

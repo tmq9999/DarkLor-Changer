@@ -398,9 +398,16 @@ std::vector<std::string> BuildWipePlan(const WipeSpec& spec, const std::vector<s
     std::vector<std::string> out;
     std::set<std::string> seen;
 
-    for (const char* package : kDefaultResetPackages) {
-        if (!IsExempt(spec, package)) {
-            Add(out, seen, std::string("pm clear ") + package);
+    const bool wipe_accounts_and_gms =
+        (spec.mode == "standard" || spec.mode == "deep" || spec.mode == "factory_reset");
+    const bool wipe_telemetry =
+        (spec.mode == "lite" || wipe_accounts_and_gms);
+
+    if (wipe_accounts_and_gms) {
+        for (const char* package : kDefaultResetPackages) {
+            if (!IsExempt(spec, package)) {
+                Add(out, seen, std::string("pm clear ") + package);
+            }
         }
     }
 
@@ -408,16 +415,20 @@ std::vector<std::string> BuildWipePlan(const WipeSpec& spec, const std::vector<s
     if (deep_wipe) {
         Add(out, seen, "rm -f /data/misc/keystore/persistent.sqlite*");
     }
-    for (const char* path : {
-             "rm -rf /data/system/sync/*",
-             "rm -f /data/system/users/0/accounts_*.db*",
-             "rm -rf /data/system/dropbox/*",
-             "rm -f /data/system/batterystats*",
-             "rm -rf /data/system/procstats/*",
-             "rm -rf /data/system/netstats/*",
-             "rm -rf /data/system/usagestats/*",
-         }) {
-        Add(out, seen, path);
+    if (wipe_accounts_and_gms) {
+        Add(out, seen, "rm -rf /data/system/sync/*");
+        Add(out, seen, "rm -f /data/system/users/0/accounts_*.db*");
+    }
+    if (wipe_telemetry) {
+        for (const char* path : {
+                 "rm -rf /data/system/dropbox/*",
+                 "rm -f /data/system/batterystats*",
+                 "rm -rf /data/system/procstats/*",
+                 "rm -rf /data/system/netstats/*",
+                 "rm -rf /data/system/usagestats/*",
+             }) {
+            Add(out, seen, path);
+        }
     }
 
     for (const auto& package : spec.wipe_packages) {
@@ -464,6 +475,11 @@ WipeExecResult ExecuteWipePlan(const WipeSpec& spec,
     const auto plan = BuildWipePlan(spec, installed_3p);
     res.planned_actions = plan.size();
 
+    const bool wipe_accounts_and_gms =
+        (spec.mode == "standard" || spec.mode == "deep" || spec.mode == "factory_reset");
+    const bool wipe_telemetry =
+        (spec.mode == "lite" || wipe_accounts_and_gms);
+
     // 1. Safe package-manager resets / uninstalls (skip real /system/bin/pm inside test sandboxes).
     if (root_prefix.empty()) {
         std::set<std::string> cleared;
@@ -474,8 +490,10 @@ WipeExecResult ExecuteWipePlan(const WipeSpec& spec,
             }
             RecordOp(RunPmCommand(op, package), 0, &res);
         };
-        for (const char* package : kDefaultResetPackages) {
-            run_pm("clear", cleared, package);
+        if (wipe_accounts_and_gms) {
+            for (const char* package : kDefaultResetPackages) {
+                run_pm("clear", cleared, package);
+            }
         }
         for (const auto& package : spec.wipe_packages) {
             run_pm("clear", cleared, package);
@@ -499,17 +517,22 @@ WipeExecResult ExecuteWipePlan(const WipeSpec& spec,
 #else
     const bool run_sys_dir_wipes = true;
 #endif
-    if (run_sys_dir_wipes) {
+    if (run_sys_dir_wipes && wipe_telemetry) {
         for (const char* rel_dir : {
                  "/data/system/dropbox",
                  "/data/system/procstats",
                  "/data/system/netstats",
                  "/data/system/usagestats",
-                 "/data/system/sync",
              }) {
             if (IsForbiddenTarget(rel_dir)) continue;
             size_t removed = 0;
             const bool ok = RemoveTreeContentsOnlyCount(JoinWithRoot(root_prefix, rel_dir), &removed);
+            RecordOp(ok, removed, &res);
+        }
+
+        if (wipe_accounts_and_gms) {
+            size_t removed = 0;
+            const bool ok = RemoveTreeContentsOnlyCount(JoinWithRoot(root_prefix, "/data/system/sync"), &removed);
             RecordOp(ok, removed, &res);
         }
 
@@ -522,7 +545,7 @@ WipeExecResult ExecuteWipePlan(const WipeSpec& spec,
             RecordOp(ok, removed, &res);
         }
 
-        {
+        if (wipe_accounts_and_gms) {
             size_t removed = 0;
             const bool ok = RemoveMatchingEntries(
                 JoinWithRoot(root_prefix, "/data/system/users/0"),

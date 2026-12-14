@@ -10,18 +10,14 @@ public sealed class DeviceFleetPanel : UserControl
     private readonly UiPreferences _prefs;
 
     private readonly Button _btnRefresh = new();
-    private readonly Button _btnChangeAll = new();
-    private readonly Button _btnRandomChangeAll = new();
-    private readonly Button _btnDeepWipeAll = new();
-    private readonly Button _btnScrcpy = new();
-    private readonly Button _btnPackages = new();
+    private readonly CheckBox _chkSelectAll = new();
     private readonly Label _lblStatus = new();
     private readonly DataGridView _grid = new();
     private readonly ContextMenuStrip _rowMenu = new();
+    private bool _operationLocked;
 
     public event Action<string>? SelectedDeviceChanged;
     public event Action<int>? OnlineCountChanged;
-    public event Func<IReadOnlyList<string>, bool, bool, Task>? BatchChangeRequested;
     public event Func<string, Task>? SingleChangeRequested;
     public event Func<string, Task>? SingleRandomChangeRequested;
     public event Func<string, Task>? SingleDeepWipeChangeRequested;
@@ -106,7 +102,7 @@ public sealed class DeviceFleetPanel : UserControl
         var box = new GroupBox
         {
             Dock = DockStyle.Fill,
-            Text = "Connected Devices (Chuột phải lên thiết bị để cài APK, truyền file, Update Integrity, Audit, Package...)",
+            Text = "Danh sách thiết bị kết nối (Double-click mở Scrcpy · Chuột phải để cài APK, truyền file, Integrity, Audit...)",
             Padding = new Padding(8, 6, 8, 6),
         };
         DarkLorTheme.StyleGroupBox(box);
@@ -118,7 +114,7 @@ public sealed class DeviceFleetPanel : UserControl
             RowCount = 2,
             BackColor = DarkLorTheme.BgSurface,
         };
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
         var bar = new FlowLayoutPanel
@@ -127,58 +123,31 @@ public sealed class DeviceFleetPanel : UserControl
             FlowDirection = FlowDirection.LeftToRight,
             WrapContents = false,
             BackColor = DarkLorTheme.BgSurface,
-            Padding = new Padding(0, 4, 0, 2),
+            Padding = new Padding(0, 2, 0, 2),
         };
 
-        _btnRefresh.Text = "Quét USB / LAN";
-        DarkLorTheme.StyleButton(_btnRefresh, DarkLorTheme.AccentBlue, 118, 30);
-        _btnRefresh.Click += async (_, _) => await RefreshDevicesAsync();
-
-        _btnChangeAll.Text = "Change ALL";
-        DarkLorTheme.StyleButton(_btnChangeAll, DarkLorTheme.AccentBlue, 108, 30);
-        _btnChangeAll.Click += async (_, _) =>
+        _btnRefresh.Text = "Làm mới thiết bị";
+        DarkLorTheme.StyleButton(_btnRefresh, DarkLorTheme.BgElevated, 128, 28);
+        _btnRefresh.Click += async (_, _) =>
         {
-            if (BatchChangeRequested != null)
-                await BatchChangeRequested(CheckedSerials, false, false);
+            if (!_operationLocked) await RefreshDevicesAsync();
         };
 
-        _btnRandomChangeAll.Text = "Random + Change ALL";
-        DarkLorTheme.StyleButton(_btnRandomChangeAll, DarkLorTheme.AccentGreen, 168, 30);
-        _btnRandomChangeAll.Click += async (_, _) =>
-        {
-            if (BatchChangeRequested != null)
-                await BatchChangeRequested(CheckedSerials, true, false);
-        };
-
-        _btnDeepWipeAll.Text = "Change + Deep Wipe ALL";
-        DarkLorTheme.StyleButton(_btnDeepWipeAll, DarkLorTheme.AccentRed, 178, 30);
-        _btnDeepWipeAll.Click += async (_, _) =>
-        {
-            if (BatchChangeRequested != null)
-                await BatchChangeRequested(CheckedSerials, true, true);
-        };
-
-        _btnScrcpy.Text = "Remote Device";
-        DarkLorTheme.StyleButton(_btnScrcpy, DarkLorTheme.AccentTeal, 124, 30);
-        _btnScrcpy.Click += (_, _) =>
-        {
-            if (SelectedSerial is { Length: > 0 } s) ScrcpyRequested?.Invoke(s);
-        };
-
-        _btnPackages.Text = "Package Manager";
-        DarkLorTheme.StyleButton(_btnPackages, DarkLorTheme.BgElevated, 136, 30);
-        _btnPackages.Click += (_, _) => PackageManagerRequested?.Invoke(SelectedSerial ?? string.Empty);
+        _chkSelectAll.Text = "Chọn tất cả";
+        _chkSelectAll.Checked = true;
+        DarkLorTheme.StyleCheckBox(_chkSelectAll);
+        _chkSelectAll.Margin = new Padding(10, 5, 6, 0);
+        _chkSelectAll.CheckedChanged += (_, _) => SelectAllRows(_chkSelectAll.Checked);
 
         _lblStatus.Text = "Sẵn sàng";
         _lblStatus.AutoSize = true;
         _lblStatus.ForeColor = DarkLorTheme.TextMuted;
         _lblStatus.Font = DarkLorTheme.BoldFont;
-        _lblStatus.Margin = new Padding(12, 7, 0, 0);
+        _lblStatus.Margin = new Padding(12, 5, 0, 0);
 
         bar.Controls.AddRange(new Control[]
         {
-            _btnRefresh, _btnChangeAll, _btnRandomChangeAll, _btnDeepWipeAll,
-            _btnScrcpy, _btnPackages, _lblStatus,
+            _btnRefresh, _chkSelectAll, _lblStatus,
         });
 
         _grid.Dock = DockStyle.Fill;
@@ -280,7 +249,7 @@ public sealed class DeviceFleetPanel : UserControl
         };
         _grid.CellContentClick += async (_, e) =>
         {
-            if (e.RowIndex < 0) return;
+            if (_operationLocked || e.RowIndex < 0) return;
             var serial = _grid.Rows[e.RowIndex].Cells[2].Value?.ToString();
             if (string.IsNullOrEmpty(serial)) return;
             var proxy = _grid.Rows[e.RowIndex].Cells[5].Value?.ToString()?.Trim() ?? string.Empty;
@@ -434,6 +403,15 @@ public sealed class DeviceFleetPanel : UserControl
         }
     }
 
+    public void SetOperationLocked(bool locked)
+    {
+        _operationLocked = locked;
+        if (IsDisposed) return;
+        _btnRefresh.Enabled = !locked;
+        _chkSelectAll.Enabled = !locked;
+        _rowMenu.Enabled = !locked;
+    }
+
     public void SelectAllRows(bool check)
     {
         if (!IsHandleCreated) return;
@@ -532,7 +510,7 @@ public sealed class DeviceFleetPanel : UserControl
         }
         finally
         {
-            if (IsHandleCreated) _btnRefresh.Enabled = true;
+            if (IsHandleCreated && !_operationLocked) _btnRefresh.Enabled = true;
         }
     }
 }

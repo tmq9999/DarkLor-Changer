@@ -119,9 +119,41 @@ public sealed class DarkLorRpcClient : IAsyncDisposable
             // device may close during reboot
         }
         if (response != null && !response.Ok)
-            throw new DarkLorRpcException("APPLY_AND_REBOOT", response.ErrorCode ?? "ERR_APPLY_FAILED", $"APPLY_AND_REBOOT rejected: {response.ErrorCode}");
-        if (response != null && string.Equals(response.Data("rebooting"), "false", StringComparison.OrdinalIgnoreCase))
+        {
+            // Graceful fallback when talking to an older daemon build that predates mode="none":
+            // apply profile + optional proxy + explicit package wipe/uninstall + clean reboot without touching GMS/accounts.
+            if (string.Equals(response.ErrorCode, "ERR_BAD_PAYLOAD", StringComparison.Ordinal) &&
+                string.Equals(wipe.Mode, "none", StringComparison.OrdinalIgnoreCase))
+            {
+                await SetProfileAsync(profile, ct);
+                if (proxyAction == ProxyAction.Clear)
+                    await ClearProxyAsync(ct);
+                else if (proxyAction == ProxyAction.Replace && proxySpec != null)
+                    await SetProxyAsync(proxySpec, ct);
+
+                if (wipe.WipePackages is { Count: > 0 })
+                    await WipePackagesAsync(wipe.WipePackages, ct);
+                if (wipe.UninstallPackages is { Count: > 0 })
+                    await UninstallPackagesAsync(wipe.UninstallPackages, ct);
+
+                try
+                {
+                    await RebootAsync(null, ct);
+                }
+                catch (Exception ex) when (ex is IOException or SocketException or EndOfStreamException)
+                {
+                    // device may close socket during reboot
+                }
+            }
+            else
+            {
+                throw new DarkLorRpcException("APPLY_AND_REBOOT", response.ErrorCode ?? "ERR_APPLY_FAILED", $"APPLY_AND_REBOOT rejected: {response.ErrorCode}");
+            }
+        }
+        else if (response != null && string.Equals(response.Data("rebooting"), "false", StringComparison.OrdinalIgnoreCase))
+        {
             throw new DarkLorRpcException("APPLY_AND_REBOOT", "ERR_REBOOT_FAILED", "APPLY_AND_REBOOT reported rebooting=false");
+        }
 
         await CloseConnectionAsync(ct);
         _authenticated = false;

@@ -72,6 +72,13 @@ public sealed class CatalogRepository
         if (matches.Count == 0)
             throw new InvalidOperationException($"No catalog device matched filter (brand={brand ?? "*"}, model={model ?? "*"}, os={os ?? "*"}).");
 
+        if (modelTokens.Length > 0)
+        {
+            var exactModelMatches = matches.Where(d => MatchModelExact(d, modelTokens)).ToList();
+            if (exactModelMatches.Count > 0)
+                matches = exactModelMatches;
+        }
+
         if (osTokens.Length == 0 && sdkMode.HasValue)
         {
             var scoped = sdkMode.Value switch
@@ -103,8 +110,22 @@ public sealed class CatalogRepository
         if (tokens.Length == 0) return true;
         foreach (var tok in tokens)
         {
-            if (d.Brand.Equals(tok, StringComparison.OrdinalIgnoreCase) ||
-                d.Brand.Contains(tok, StringComparison.OrdinalIgnoreCase))
+            if (VietnameseTextMatcher.MatchesEquals(d.Brand, tok) ||
+                VietnameseTextMatcher.MatchesContains(d.Brand, tok))
+                return true;
+        }
+        return false;
+    }
+
+    private static bool MatchModelExact(DeviceCatalogEntry d, string[] tokens)
+    {
+        foreach (var tok in tokens)
+        {
+            var dashIdx = tok.IndexOf(" — ", StringComparison.Ordinal);
+            var clean = dashIdx > 0 ? tok[..dashIdx].Trim() : tok;
+            if (VietnameseTextMatcher.MatchesEquals(d.Model, clean) ||
+                VietnameseTextMatcher.MatchesEquals(d.MarketName, clean) ||
+                VietnameseTextMatcher.MatchesEquals(d.Device, clean))
                 return true;
         }
         return false;
@@ -118,11 +139,12 @@ public sealed class CatalogRepository
             // Support display format "24129PN74G — Xiaomi 15" by matching the model prefix before " — " too.
             var dashIdx = tok.IndexOf(" — ", StringComparison.Ordinal);
             var clean = dashIdx > 0 ? tok[..dashIdx].Trim() : tok;
-            if (d.Model.Equals(clean, StringComparison.OrdinalIgnoreCase) ||
-                d.MarketName.Equals(clean, StringComparison.OrdinalIgnoreCase) ||
-                d.Device.Equals(clean, StringComparison.OrdinalIgnoreCase) ||
-                d.Model.Contains(clean, StringComparison.OrdinalIgnoreCase) ||
-                d.MarketName.Contains(clean, StringComparison.OrdinalIgnoreCase))
+            if (VietnameseTextMatcher.MatchesEquals(d.Model, clean) ||
+                VietnameseTextMatcher.MatchesEquals(d.MarketName, clean) ||
+                VietnameseTextMatcher.MatchesEquals(d.Device, clean) ||
+                VietnameseTextMatcher.MatchesContains(d.Model, clean) ||
+                VietnameseTextMatcher.MatchesContains(d.MarketName, clean) ||
+                VietnameseTextMatcher.MatchesContains(d.Device, clean))
                 return true;
         }
         return false;
@@ -133,7 +155,8 @@ public sealed class CatalogRepository
         if (tokens.Length == 0) return true;
         foreach (var tok in tokens)
         {
-            var clean = tok.StartsWith("Android ", StringComparison.OrdinalIgnoreCase) ? tok[8..].Trim() : tok;
+            var folded = VietnameseTextMatcher.FoldAscii(tok).Trim();
+            var clean = folded.StartsWith("android ", StringComparison.OrdinalIgnoreCase) ? folded[8..].Trim() : folded;
             if (d.Release.Equals(clean, StringComparison.OrdinalIgnoreCase))
                 return true;
         }
@@ -154,9 +177,12 @@ public sealed class CatalogRepository
     public CarrierCatalogEntry PickCarrierByName(string name, string countryIso)
     {
         return Carriers.FirstOrDefault(c =>
-            c.CarrierName.Equals(name, StringComparison.OrdinalIgnoreCase) &&
+            VietnameseTextMatcher.MatchesEquals(c.CarrierName, name) &&
             c.CountryIso.Equals(countryIso, StringComparison.OrdinalIgnoreCase))
-            ?? Carriers.FirstOrDefault(c => c.CarrierName.Equals(name, StringComparison.OrdinalIgnoreCase))
+            ?? Carriers.FirstOrDefault(c =>
+                VietnameseTextMatcher.MatchesContains(c.CarrierName, name) &&
+                c.CountryIso.Equals(countryIso, StringComparison.OrdinalIgnoreCase))
+            ?? Carriers.FirstOrDefault(c => VietnameseTextMatcher.MatchesEquals(c.CarrierName, name))
             ?? PickCarrier(countryIso);
     }
 

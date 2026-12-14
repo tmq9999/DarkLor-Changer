@@ -152,7 +152,7 @@ public sealed class ProfileCoherenceGenerator
         var imsi = carrier.OperatorNumeric + RandomDigits(rng, 15 - carrier.OperatorNumeric.Length);
         // ICCID: 89 + country calling code + issuer digits + Luhn check digit (ITU-T E.118).
         var iccid = MakeIccid(carrier.OperatorNumeric, rng);
-        var serial = RandomHex(rng, 10);
+        var serial = MakeHardwareSerial(d.Brand, d.Model, rng);
         var geo = GeoForCountry(carrier.CountryIso);
         var lat = filter.Lat ?? geo.Lat + (rng.NextDouble() - 0.5) * 0.2;
         var lon = filter.Lon ?? geo.Lon + (rng.NextDouble() - 0.5) * 0.2;
@@ -242,6 +242,64 @@ public sealed class ProfileCoherenceGenerator
         return (10 - (sum % 10)) % 10;
     }
 
+    private const string SerialAlnum = "0123456789ABCDEFGHJKLMNPQRSTUVWXYZ";
+    private const string SerialLettersNonHex = "GHJKLMNPQRSTUVWXYZ";
+    private const string SerialMonthCodes = "123456789ABC";
+
+    public static string MakeHardwareSerial(string? brand, string? model, Random rng)
+    {
+        _ = model;
+        var b = (brand ?? string.Empty).Trim().ToLowerInvariant();
+        switch (b)
+        {
+            case "samsung":
+            {
+                // Authentic 11-char Samsung factory serial: (R58|RF8|R3C|R5C) + YearCode + MonthCode + 6 uppercase alnum.
+                string[] prefixes = ["R58", "RF8", "R3C", "R5C"];
+                const string yearCodes = "NRTWXY";
+                var pfx = prefixes[rng.Next(prefixes.Length)];
+                var yr = yearCodes[rng.Next(yearCodes.Length)];
+                var mo = SerialMonthCodes[rng.Next(SerialMonthCodes.Length)];
+                return $"{pfx}{yr}{mo}{RandomAlphabet(rng, SerialAlnum, 6)}";
+            }
+            case "google":
+            {
+                // Authentic 14-char Google Pixel factory serial: Y + M + DD + "1FD" + 2 letters + 5 digits (e.g. 49141FDJG00284).
+                var yr = (char)('2' + rng.Next(4)); // 2..5
+                var mo = SerialMonthCodes[rng.Next(SerialMonthCodes.Length)];
+                var day = (1 + rng.Next(28)).ToString("D2");
+                const string letters = "ABCDEFGHJKLMNPQRSTUVWXYZ";
+                var lineCode = $"{letters[rng.Next(letters.Length)]}{letters[rng.Next(letters.Length)]}";
+                return $"{yr}{mo}{day}1FD{lineCode}{RandomDigits(rng, 5)}";
+            }
+            case "motorola":
+            {
+                string[] prefixes = ["ZY22", "ZY32"];
+                return prefixes[rng.Next(prefixes.Length)] + RandomAlphabet(rng, SerialAlnum, 6);
+            }
+            case "sony":
+            {
+                string[] prefixes = ["QV77", "HQ62"];
+                return prefixes[rng.Next(prefixes.Length)] + RandomAlphabet(rng, SerialAlnum, 6);
+            }
+            default:
+            {
+                // Authentic 12-char uppercase OEM alphanumeric serial (Xiaomi/Redmi/POCO/OPPO/Vivo/OnePlus/Realme/etc.),
+                // guaranteed to include mixed digits and non-hex uppercase letters so it never looks like hex digest output.
+                var chars = new char[12];
+                for (int i = 0; i < chars.Length; i++)
+                    chars[i] = SerialAlnum[rng.Next(SerialAlnum.Length)];
+                chars[1] = SerialLettersNonHex[rng.Next(SerialLettersNonHex.Length)];
+                chars[6] = SerialLettersNonHex[rng.Next(SerialLettersNonHex.Length)];
+                chars[3] = (char)('0' + rng.Next(10));
+                chars[9] = (char)('0' + rng.Next(10));
+                return new string(chars);
+            }
+        }
+    }
+
+    private static string RandomAlphabet(Random rng, string alphabet, int count)
+        => string.Concat(Enumerable.Range(0, count).Select(_ => alphabet[rng.Next(alphabet.Length)]));
     private static string RandomDigits(Random rng, int count) => string.Concat(Enumerable.Range(0, count).Select(_ => rng.Next(10).ToString()));
     private static string RandomHex(Random rng, int count) => string.Concat(Enumerable.Range(0, count).Select(_ => "0123456789abcdef"[rng.Next(16)]));
     private static string RandomMac(Random rng) => string.Join(':', Enumerable.Range(0, 6).Select(i => (i == 0 ? (byte)(rng.Next(256) & 0xFE) : (byte)rng.Next(256)).ToString("x2")));

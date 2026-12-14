@@ -1,6 +1,7 @@
 using System.Drawing;
 using System.Windows.Forms;
 using DarkLor.Core;
+using DarkLor.Core.Catalog;
 
 namespace DarkLor.UI.Forms;
 
@@ -102,7 +103,7 @@ public sealed class PackageManagerForm : Form
             Margin = new Padding(0),
         };
         _btnLoad.Text = "Tải danh sách app";
-        DarkLorTheme.StyleButton(_btnLoad, DarkLorTheme.AccentBlue, 130, 28);
+        DarkLorTheme.StyleButton(_btnLoad, DarkLorTheme.BgElevated, 130, 28);
         _btnLoad.Click += async (_, _) => await LoadPackagesAsync();
 
         _chkShowSystem.Text = "Gồm app hệ thống";
@@ -137,7 +138,7 @@ public sealed class PackageManagerForm : Form
             Margin = new Padding(0, 4, 0, 0),
         };
         _btnWipeNow.Text = "Wipe dữ liệu ngay";
-        DarkLorTheme.StyleButton(_btnWipeNow, DarkLorTheme.AccentAmber, 140, 30);
+        DarkLorTheme.StyleButton(_btnWipeNow, DarkLorTheme.BgElevated, 140, 30);
         _btnWipeNow.Click += async (_, _) => await WipeSelectedImmediatelyAsync();
 
         _btnUninstallNow.Text = "Gỡ cài đặt ngay";
@@ -173,18 +174,18 @@ public sealed class PackageManagerForm : Form
         midPanel.RowStyles.Add(new RowStyle(SizeType.Percent, 50f));
 
         var midWipe = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false };
-        midWipe.Controls.Add(MakeMidBtn(">>", DarkLorTheme.AccentBlue, (_, _) => AddSelectedToWipe()));
+        midWipe.Controls.Add(MakeMidBtn(">>", DarkLorTheme.BgElevated, (_, _) => AddSelectedToWipe()));
         midWipe.Controls.Add(MakeMidBtn("<<", DarkLorTheme.BgElevated, (_, _) => RemoveSelectedFrom(_lstWipe)));
         midWipe.Controls.Add(MakeMidBtn("+ Nhập", DarkLorTheme.BgElevated, (_, _) => PromptAddCustom(_lstWipe)));
         midWipe.Controls.Add(MakeMidBtn("Copy", DarkLorTheme.BgElevated, (_, _) => CopyList(_lstWipe)));
-        midWipe.Controls.Add(MakeMidBtn("Xóa hết", DarkLorTheme.AccentRed, (_, _) => ClearList(_lstWipe)));
+        midWipe.Controls.Add(MakeMidBtn("Xóa hết", DarkLorTheme.BgElevated, (_, _) => ClearList(_lstWipe)));
 
         var midUninst = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new Padding(0, 16, 0, 0) };
-        midUninst.Controls.Add(MakeMidBtn(">>", DarkLorTheme.AccentRed, (_, _) => AddSelectedToUninstall()));
+        midUninst.Controls.Add(MakeMidBtn(">>", DarkLorTheme.BgElevated, (_, _) => AddSelectedToUninstall()));
         midUninst.Controls.Add(MakeMidBtn("<<", DarkLorTheme.BgElevated, (_, _) => RemoveSelectedFrom(_lstUninstall)));
         midUninst.Controls.Add(MakeMidBtn("+ Nhập", DarkLorTheme.BgElevated, (_, _) => PromptAddCustom(_lstUninstall)));
         midUninst.Controls.Add(MakeMidBtn("Copy", DarkLorTheme.BgElevated, (_, _) => CopyList(_lstUninstall)));
-        midUninst.Controls.Add(MakeMidBtn("Xóa hết", DarkLorTheme.AccentRed, (_, _) => ClearList(_lstUninstall)));
+        midUninst.Controls.Add(MakeMidBtn("Xóa hết", DarkLorTheme.BgElevated, (_, _) => ClearList(_lstUninstall)));
 
         midPanel.Controls.Add(midWipe, 0, 0);
         midPanel.Controls.Add(midUninst, 0, 1);
@@ -260,7 +261,7 @@ public sealed class PackageManagerForm : Form
             ? "Chưa chọn máy — vẫn có thể chỉnh sửa danh sách sẵn."
             : $"Đang gắn máy {_deviceSerial}. Mọi thay đổi tự động lưu.";
         var btnClose = new Button { Text = "Lưu & Đóng", Dock = DockStyle.Right };
-        DarkLorTheme.StyleButton(btnClose, DarkLorTheme.AccentGreen, 118, 30);
+        DarkLorTheme.StyleButton(btnClose, DarkLorTheme.AccentBlue, 118, 30);
         btnClose.Click += (_, _) => { SaveToPreferences(); DialogResult = DialogResult.OK; Close(); };
         footer.Controls.Add(_lblStatus);
         footer.Controls.Add(btnClose);
@@ -347,7 +348,7 @@ public sealed class PackageManagerForm : Form
         var term = _txtSearch.Text.Trim();
         var filtered = string.IsNullOrEmpty(term)
             ? _allLoadedPackages
-            : _allLoadedPackages.Where(p => p.Contains(term, StringComparison.OrdinalIgnoreCase)).ToList();
+            : _allLoadedPackages.Where(p => VietnameseTextMatcher.MatchesContains(p, term)).ToList();
 
         _lstInstalled.BeginUpdate();
         try

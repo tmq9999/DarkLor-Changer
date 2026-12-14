@@ -65,7 +65,6 @@ public sealed class DevicesChangeTab : UserControl
     private readonly CheckBox _chkProxyAutoGeo = new();
     private readonly Button _btnPackageManager = new();
     private readonly Label _lblPackageCount = new();
-    private readonly Button _btnWipeOnly = new();
 
     // Device Filter (Right bottom-left)
     private readonly ComboBox _cboBrand = new();
@@ -88,12 +87,16 @@ public sealed class DevicesChangeTab : UserControl
     private readonly Dictionary<string, string> _isoToCountryDisplay = new(StringComparer.OrdinalIgnoreCase);
     private string _fallbackProxyInput = string.Empty;
     private bool _suppressFilterEvents;
+    private ProfileV1? _stagedPreviewProfile;
+    private int _busyFlag;
 
     public event Action<string>? ActivityLogged;
 
     public IReadOnlyList<string> DeviceRows => _fleet.DeviceRows;
     public IReadOnlyList<string> ProgressLog => _progressLog;
     public ProfileV1? LastGeneratedProfile { get; private set; }
+    public bool IsBusy => Volatile.Read(ref _busyFlag) == 1;
+    public bool IsActionButtonEnabled => _btnChange.Enabled;
     public string LastStatusText { get; private set; } = string.Empty;
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public TimeSpan BootTimeout { get; set; } = TimeSpan.FromSeconds(120);
@@ -271,7 +274,7 @@ public sealed class DevicesChangeTab : UserControl
         tbl.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 92f));
         tbl.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
 
-        void AddFieldRow(int row, string label, TextBox tb)
+        void AddFieldRow(int row, string label, TextBox tb, bool editable = false)
         {
             tbl.RowStyles.Add(new RowStyle(SizeType.Absolute, 28f));
             var lbl = DarkLorTheme.MakeMutedLabel(label);
@@ -281,10 +284,9 @@ public sealed class DevicesChangeTab : UserControl
             lbl.Padding = new Padding(0, 0, 6, 0);
 
             tb.Dock = DockStyle.Fill;
-            tb.ReadOnly = true;
+            tb.ReadOnly = !editable;
             tb.Margin = new Padding(2, 2, 2, 2);
             DarkLorTheme.StyleTextBox(tb);
-            tb.BackColor = DarkLorTheme.BgApp;
             tb.Font = DarkLorTheme.MonoFont;
 
             tbl.Controls.Add(lbl, 0, row);
@@ -295,11 +297,11 @@ public sealed class DevicesChangeTab : UserControl
         AddFieldRow(1, "Model", _infoModel);
         AddFieldRow(2, "Name", _infoMarket);
         AddFieldRow(3, "Android", _infoOs);
-        AddFieldRow(4, "IMEI", _infoImei);
+        AddFieldRow(4, "IMEI", _infoImei, editable: true);
         AddFieldRow(5, "SIM Code", _infoSimCode);
-        AddFieldRow(6, "ICCID", _infoIccid);
-        AddFieldRow(7, "Sub ID", _infoImsi);
-        AddFieldRow(8, "Phone", _infoPhone);
+        AddFieldRow(6, "ICCID", _infoIccid, editable: true);
+        AddFieldRow(7, "Sub ID", _infoImsi, editable: true);
+        AddFieldRow(8, "Phone", _infoPhone, editable: true);
 
         // Row 9: Lat + Lon side-by-side just like MiChanger!
         tbl.RowStyles.Add(new RowStyle(SizeType.Absolute, 28f));
@@ -314,10 +316,9 @@ public sealed class DevicesChangeTab : UserControl
         foreach (var tb in new[] { _infoLat, _infoLon })
         {
             tb.Dock = DockStyle.Fill;
-            tb.ReadOnly = true;
+            tb.ReadOnly = false;
             tb.Margin = new Padding(2, 2, 2, 2);
             DarkLorTheme.StyleTextBox(tb);
-            tb.BackColor = DarkLorTheme.BgApp;
             tb.Font = DarkLorTheme.MonoFont;
         }
         geoPair.Controls.Add(_infoLat, 0, 0);
@@ -325,9 +326,9 @@ public sealed class DevicesChangeTab : UserControl
         tbl.Controls.Add(lblGeo, 0, 9);
         tbl.Controls.Add(geoPair, 1, 9);
 
-        AddFieldRow(10, "Timezone", _infoTz);
-        AddFieldRow(11, "Wi-Fi MAC", _infoWifiMac);
-        AddFieldRow(12, "Serial", _infoSerial);
+        AddFieldRow(10, "Timezone", _infoTz, editable: true);
+        AddFieldRow(11, "Wi-Fi MAC", _infoWifiMac, editable: true);
+        AddFieldRow(12, "Serial", _infoSerial, editable: true);
         tbl.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
 
         box.Controls.Add(tbl);
@@ -362,12 +363,12 @@ public sealed class DevicesChangeTab : UserControl
             Padding = new Padding(0, 4, 0, 0),
         };
         _btnOpenLink.Text = "Open Link";
-        DarkLorTheme.StyleButton(_btnOpenLink, DarkLorTheme.AccentTeal, 102, 28);
+        DarkLorTheme.StyleButton(_btnOpenLink, DarkLorTheme.BgElevated, 102, 28);
         _btnOpenLink.Margin = new Padding(6, 0, 0, 0);
         _btnOpenLink.Click += async (_, _) => await OpenQuickLinkAsync();
 
         _btnTypeText.Text = "Type Text";
-        DarkLorTheme.StyleButton(_btnTypeText, DarkLorTheme.AccentBlue, 102, 28);
+        DarkLorTheme.StyleButton(_btnTypeText, DarkLorTheme.BgElevated, 102, 28);
         _btnTypeText.Margin = new Padding(6, 0, 0, 0);
         _btnTypeText.Click += async (_, _) => await SendQuickTextAsync();
 
@@ -427,6 +428,7 @@ public sealed class DevicesChangeTab : UserControl
         DarkLorTheme.StyleCombo(_cboSdk);
         _cboSdk.Items.AddRange(new object[] { "strict_match", "upward_safe", "pin_a13" });
         _cboSdk.SelectedIndex = 0;
+        _cboSdk.SelectedIndexChanged += (_, _) => { if (!_suppressFilterEvents) _stagedPreviewProfile = null; };
         grid.Controls.Add(_cboSdk, 1, 1);
 
         grid.Controls.Add(MakeRightLabel("Wipe"), 2, 1);
@@ -434,7 +436,7 @@ public sealed class DevicesChangeTab : UserControl
         _cboWipe.DropDownStyle = ComboBoxStyle.DropDownList;
         _cboWipe.Margin = new Padding(2, 4, 8, 4);
         DarkLorTheme.StyleCombo(_cboWipe);
-        _cboWipe.Items.AddRange(new object[] { "standard", "lite", "deep" });
+        _cboWipe.Items.AddRange(new object[] { "none", "lite", "standard", "deep" });
         _cboWipe.SelectedIndex = 0;
         grid.Controls.Add(_cboWipe, 3, 1);
 
@@ -500,39 +502,32 @@ public sealed class DevicesChangeTab : UserControl
         grid.Controls.Add(chkRow, 0, 3);
         grid.SetColumnSpan(chkRow, 4);
 
-        // Right prominent Package Manager card (EXACT MiChanger ergonomics — NO manual package ID typing!)
+        // Right single clean Package Manager card (no duplicate Wipe button!)
         var pkgCard = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
             ColumnCount = 1,
-            RowCount = 3,
+            RowCount = 2,
             BackColor = DarkLorTheme.BgApp,
-            Padding = new Padding(8, 8, 8, 6),
+            Padding = new Padding(8, 14, 8, 8),
             Margin = new Padding(8, 4, 0, 4),
         };
-        pkgCard.RowStyles.Add(new RowStyle(SizeType.Absolute, 58f));
-        pkgCard.RowStyles.Add(new RowStyle(SizeType.Absolute, 24f));
-        pkgCard.RowStyles.Add(new RowStyle(SizeType.Absolute, 36f));
+        pkgCard.RowStyles.Add(new RowStyle(SizeType.Absolute, 62f));
+        pkgCard.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
 
         _btnPackageManager.Text = "Package Manager\n(Chọn app Wipe / Gỡ)";
         _btnPackageManager.Dock = DockStyle.Fill;
-        DarkLorTheme.StyleButton(_btnPackageManager, DarkLorTheme.AccentBlue, 174, 54);
+        DarkLorTheme.StyleButton(_btnPackageManager, DarkLorTheme.BgElevated, 174, 58);
         _btnPackageManager.Font = DarkLorTheme.BoldFont;
         _btnPackageManager.Click += (_, _) => OpenPackageManager();
 
         _lblPackageCount.Dock = DockStyle.Fill;
         _lblPackageCount.TextAlign = ContentAlignment.MiddleCenter;
-        _lblPackageCount.ForeColor = DarkLorTheme.AccentGreen;
+        _lblPackageCount.ForeColor = DarkLorTheme.TextMuted;
         _lblPackageCount.Font = DarkLorTheme.SmallFont;
-
-        _btnWipeOnly.Text = "Chỉ Wipe ngay";
-        _btnWipeOnly.Dock = DockStyle.Fill;
-        DarkLorTheme.StyleButton(_btnWipeOnly, DarkLorTheme.AccentRed, 174, 30);
-        _btnWipeOnly.Click += async (_, _) => await WipeOnlyAsync();
 
         pkgCard.Controls.Add(_btnPackageManager, 0, 0);
         pkgCard.Controls.Add(_lblPackageCount, 0, 1);
-        pkgCard.Controls.Add(_btnWipeOnly, 0, 2);
 
         split.Controls.Add(grid, 0, 0);
         split.Controls.Add(pkgCard, 1, 0);
@@ -565,9 +560,9 @@ public sealed class DevicesChangeTab : UserControl
         DarkLorTheme.StyleGroupBox(grpFilter);
 
         var ft = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 4, BackColor = DarkLorTheme.BgSurface };
-        ft.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 86f));
+        ft.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 76f));
         ft.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
-        ft.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 58f));
+        ft.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 92f));
         ft.RowStyles.Add(new RowStyle(SizeType.Absolute, 33f));
         ft.RowStyles.Add(new RowStyle(SizeType.Absolute, 33f));
         ft.RowStyles.Add(new RowStyle(SizeType.Absolute, 33f));
@@ -579,10 +574,10 @@ public sealed class DevicesChangeTab : UserControl
         DarkLorTheme.StyleCombo(_cboBrand);
         ft.Controls.Add(_cboBrand, 1, 0);
 
-        _btnOpenCatalog.Text = "4,091";
+        _btnOpenCatalog.Text = "Danh mục";
         _btnOpenCatalog.Dock = DockStyle.Fill;
         _btnOpenCatalog.Margin = new Padding(2, 3, 0, 3);
-        DarkLorTheme.StyleButton(_btnOpenCatalog, DarkLorTheme.BgElevated, 54, 26);
+        DarkLorTheme.StyleButton(_btnOpenCatalog, DarkLorTheme.BgElevated, 86, 26);
         _btnOpenCatalog.Click += (_, _) => OpenCatalogBrowser();
         ft.Controls.Add(_btnOpenCatalog, 2, 0);
 
@@ -642,15 +637,26 @@ public sealed class DevicesChangeTab : UserControl
         }
 
         PrepAction(_btnRandomPreview, "Random Device", DarkLorTheme.BgElevated);
-        _btnRandomPreview.Click += (_, _) => PreviewRandomProfile();
+        _btnRandomPreview.Click += (_, _) =>
+        {
+            if (IsBusy) return;
+            try
+            {
+                PreviewRandomProfile();
+            }
+            catch (InvalidOperationException)
+            {
+                // Status message is already displayed cleanly by PreviewRandomProfile().
+            }
+        };
 
         PrepAction(_btnChange, "Change Device", DarkLorTheme.AccentBlue);
         _btnChange.Click += async (_, _) => await ChangeAsync();
 
-        PrepAction(_btnChangeDeepWipe, "Change + Deep Wipe", DarkLorTheme.AccentRed);
+        PrepAction(_btnChangeDeepWipe, "Change + Wipe", DarkLorTheme.AccentRed);
         _btnChangeDeepWipe.Click += async (_, _) => await ChangeWithOverrideAsync(randomFresh: false, deepWipe: true);
 
-        PrepAction(_btnRandomChange, "Random + Change", DarkLorTheme.AccentGreen);
+        PrepAction(_btnRandomChange, "Random + Change", DarkLorTheme.BgElevated);
         _btnRandomChange.Click += async (_, _) => await ChangeWithOverrideAsync(randomFresh: true, deepWipe: false);
 
         PrepAction(_btnChangeSim, "Change SIM Only", DarkLorTheme.BgElevated);
@@ -737,9 +743,9 @@ public sealed class DevicesChangeTab : UserControl
                 .Prepend("All");
         }, multiToken: false, maxSuggestions: 120);
 
-        _cboBrand.TextChanged += (_, _) => { if (!_suppressFilterEvents) UpdateMatchCounter(); };
-        _cboModel.TextChanged += (_, _) => { if (!_suppressFilterEvents) UpdateMatchCounter(); };
-        _cboOs.TextChanged += (_, _) => { if (!_suppressFilterEvents) UpdateMatchCounter(); };
+        _cboBrand.TextChanged += (_, _) => { if (!_suppressFilterEvents) { _stagedPreviewProfile = null; UpdateMatchCounter(); } };
+        _cboModel.TextChanged += (_, _) => { if (!_suppressFilterEvents) { _stagedPreviewProfile = null; UpdateMatchCounter(); } };
+        _cboOs.TextChanged += (_, _) => { if (!_suppressFilterEvents) { _stagedPreviewProfile = null; UpdateMatchCounter(); } };
 
         // Countries (pinned top markets + all 217 countries, editable live search!)
         var priorityIsos = new[] { "us", "vn", "kr", "gb", "jp", "de", "sg", "ca", "au", "fr" };
@@ -780,7 +786,12 @@ public sealed class DevicesChangeTab : UserControl
 
         _cboCountry.TextChanged += (_, _) =>
         {
+            if (!_suppressFilterEvents) _stagedPreviewProfile = null;
             if (_chkRandomCarrier.Checked) _cboCarrier.Text = "Random";
+        };
+        _cboCarrier.TextChanged += (_, _) =>
+        {
+            if (!_suppressFilterEvents) _stagedPreviewProfile = null;
         };
     }
 
@@ -848,10 +859,19 @@ public sealed class DevicesChangeTab : UserControl
         if (string.IsNullOrEmpty(t)) return "us";
         if (_countryDisplayToIso.TryGetValue(t, out var mapped)) return mapped;
         var dash = t.IndexOf(" — ", StringComparison.Ordinal);
-        if (dash > 0) return t[..dash].Trim().ToLowerInvariant();
-        if (t.Length == 2) return t.ToLowerInvariant();
-        var byName = _catalog?.Carriers.FirstOrDefault(c => c.CountryName.Contains(t, StringComparison.OrdinalIgnoreCase));
-        return byName != null ? byName.CountryIso.ToLowerInvariant() : "us";
+        if (dash > 0)
+        {
+            var prefix = VietnameseTextMatcher.FoldAscii(t[..dash]).Trim();
+            if (prefix.Length == 2) return prefix;
+        }
+        var folded = VietnameseTextMatcher.FoldAscii(t).Trim();
+        if (folded.Length == 2 && _isoToCountryDisplay.ContainsKey(folded)) return folded;
+        if (folded is "viet nam" or "vietnam") return "vn";
+        if (folded is "han quoc" or "korea" or "south korea") return "kr";
+        if (folded is "nhat ban" or "japan") return "jp";
+        if (folded is "my" or "hoa ky" or "united states" or "usa") return "us";
+        var byName = _catalog?.Carriers.FirstOrDefault(c => VietnameseTextMatcher.MatchesContains(c.CountryName, t));
+        return byName != null ? byName.CountryIso.ToLowerInvariant() : (folded.Length == 2 ? folded : "us");
     }
 
     private ProfileFilter BuildCurrentFilter(bool ignoreModel)
@@ -897,9 +917,85 @@ public sealed class DevicesChangeTab : UserControl
             throw;
         }
         LastGeneratedProfile = profile;
+        _stagedPreviewProfile = profile;
         DisplayProfile(profile);
         Log($"Random xem trước: {profile.Build.Brand} {profile.Build.Model} (Android {profile.Build.Release}, {profile.Telephony.SimCountryIso.ToUpperInvariant()}/{profile.Telephony.SimOperatorName})");
         return profile;
+    }
+
+    private ProfileV1 ApplyUserEditsFromInfoBoxes(ProfileV1 p)
+    {
+        var imei = _infoImei.Text.Trim();
+        var iccid = _infoIccid.Text.Trim();
+        var imsi = _infoImsi.Text.Trim();
+        var phone = _infoPhone.Text.Trim();
+        var tz = _infoTz.Text.Trim();
+        var mac = _infoWifiMac.Text.Trim();
+        var serial = _infoSerial.Text.Trim();
+
+        double lat = double.TryParse(_infoLat.Text.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var lv)
+            ? lv
+            : p.Location.Latitude;
+        double lon = double.TryParse(_infoLon.Text.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var ov)
+            ? ov
+            : p.Location.Longitude;
+
+        var edited = p with
+        {
+            Hardware = p.Hardware with
+            {
+                SerialNo = !string.IsNullOrWhiteSpace(serial) ? serial : p.Hardware.SerialNo,
+            },
+            Telephony = p.Telephony with
+            {
+                Imei0 = !string.IsNullOrWhiteSpace(imei) ? imei : p.Telephony.Imei0,
+                Iccid = !string.IsNullOrWhiteSpace(iccid) ? iccid : p.Telephony.Iccid,
+                Imsi = !string.IsNullOrWhiteSpace(imsi) ? imsi : p.Telephony.Imsi,
+                PhoneNumber = !string.IsNullOrWhiteSpace(phone) ? phone : p.Telephony.PhoneNumber,
+            },
+            Location = p.Location with
+            {
+                Latitude = lat,
+                Longitude = lon,
+                Timezone = !string.IsNullOrWhiteSpace(tz) ? tz : p.Location.Timezone,
+            },
+            Network = p.Network with
+            {
+                WifiMac = !string.IsNullOrWhiteSpace(mac) ? mac : p.Network.WifiMac,
+            },
+        };
+
+        // Only apply manual field edits if the resulting profile still passes ProfileValidator; otherwise retain valid staged profile.
+        return ProfileValidator.Validate(edited).IsValid ? edited : p;
+    }
+
+    private bool TryEnterBusy()
+    {
+        if (Interlocked.CompareExchange(ref _busyFlag, 1, 0) != 0)
+            return false;
+        SetBusyState(true);
+        return true;
+    }
+
+    private void ExitBusy()
+    {
+        Interlocked.Exchange(ref _busyFlag, 0);
+        SetBusyState(false);
+    }
+
+    private void SetBusyState(bool busy)
+    {
+        if (IsDisposed) return;
+        Control[] controls =
+        [
+            _btnRandomPreview, _btnChange, _btnChangeDeepWipe, _btnRandomChange,
+            _btnChangeSim, _btnChangeLoc, _btnChangeBattery,
+            _btnPackageManager, _btnOpenCatalog, _btnTypeText, _btnOpenLink,
+            _cboBrand, _cboModel, _cboOs, _cboCountry, _cboCarrier, _cboSdk, _cboWipe,
+        ];
+        foreach (var c in controls)
+            c.Enabled = !busy;
+        _fleet.SetOperationLocked(busy);
     }
 
     private void DisplayProfile(ProfileV1 p)
@@ -939,150 +1035,176 @@ public sealed class DevicesChangeTab : UserControl
             SetOutcomeStatus("Chưa có thiết bị USB nào được chọn.", DarkLorTheme.AccentAmber);
             return null;
         }
-
-        OperationResult? lastResult = null;
-        var wipeMode = deepWipe ? "deep" : (ReadComboText(_cboWipe).Length > 0 ? ReadComboText(_cboWipe) : "standard");
-
-        foreach (var serial in serials)
+        if (!TryEnterBusy())
         {
-            var filter = BuildCurrentFilter(ignoreModel: randomFresh);
-
-            // Resolve row proxy and probe exit IP BEFORE profile generation so Carrier
-            // (MCC/MNC/IMSI/ICCID/Phone), GPS, and Timezone match the proxy's exit country.
-            var rowProxy = _fleet.GetProxyForSerial(serial);
-            var proxyAction = ProxyAction.Keep;
-            ProxySpec? proxySpec = null;
-            if (_chkProxyOnChange.Checked && !string.IsNullOrWhiteSpace(rowProxy) &&
-                TryParseProxy(rowProxy, out var pt, out var ph, out var pp, out var pu, out var pw))
-            {
-                proxyAction = ProxyAction.Replace;
-                proxySpec = new ProxySpec { Scheme = pt, Host = ph, Port = pp, User = pu, Pass = pw, FailClosed = _chkProxyFailClosed.Checked };
-                try
-                {
-                    var probeSpec = $"{pt}://{ph}:{pp}";
-                    var probeFn = ProxyProbeOverride ?? ((spec, timeout, token) => new ProxyGeoService().ProbeAndResolveAsync(spec, timeout, token));
-                    var probe = await probeFn(probeSpec, TimeSpan.FromSeconds(4), CancellationToken.None);
-                    if (probe.Reachable)
-                    {
-                        filter = ProxyGeoService.ApplyProbeToFilter(filter, probe, _catalog);
-                        if (!string.IsNullOrWhiteSpace(probe.CountryIso) || !string.IsNullOrWhiteSpace(probe.Timezone))
-                        {
-                            Log($"Proxy Geo [{serial}]: exit={probe.ExitIp ?? "ok"} country={probe.CountryIso ?? filter.CountryIso} tz={probe.Timezone ?? filter.Timezone ?? "?"}");
-                        }
-                    }
-                }
-                catch (Exception ex)
-                {
-                    Log($"Proxy Geo [{serial}] bỏ qua (dùng cấu hình hiện tại): {ex.Message}");
-                }
-            }
-
-            ProfileV1 profile;
-            try
-            {
-                profile = new ProfileCoherenceGenerator(_catalog ?? new CatalogRepository()).Generate(filter);
-            }
-            catch (InvalidOperationException ex)
-            {
-                SetOutcomeStatus($"Lỗi bộ lọc: {ex.Message}", DarkLorTheme.AccentRed);
-                return null;
-            }
-
-            var initialIntegrityMode = (_prefs.UseUnifiedIdentityWithKeybox && profile.Build.Sdk == 33)
-                ? "unified"
-                : "pif_split";
-            profile = profile with
-            {
-                Identifiers = profile.Identifiers with
-                {
-                    HideDevOptions = _chkHideDevOptions.Checked,
-                    HideAdb = _chkHideDevOptions.Checked,
-                    IntegrityIdentityMode = initialIntegrityMode,
-                },
-                Battery = profile.Battery with
-                {
-                    LevelStart = (int)_numBatteryPct.Value,
-                    TempDecidegc = (int)_numBatteryTemp.Value * 10,
-                    HideUsbCharging = _chkHideUsb.Checked,
-                },
-            };
-            LastGeneratedProfile = profile;
-            DisplayProfile(profile);
-            _progressLog.Clear();
-            _progressLog.Add($"generate_profile:{profile.Build.Brand} {profile.Build.Model}");
-
-            Log($"Bắt đầu Đổi danh tính [{serial}] -> {profile.Build.Brand} {profile.Build.Model} (Android {profile.Build.Release}, wipe={wipeMode})");
-
-            // Admin-configured auto Keybox / PIF before reboot (supports ProfileServer, local keybox, or bundled Assets/pif.json)
-            var wantKeybox = _prefs.AutoApplyKeyboxOnChange &&
-                (!string.IsNullOrWhiteSpace(_prefs.KeyboxSource) || !string.IsNullOrWhiteSpace(_prefs.ProfileServerUrl));
-            var wantPif = _prefs.AutoApplyPifOnChange &&
-                (!string.IsNullOrWhiteSpace(_prefs.ProfileServerUrl) ||
-                 IntegrityProvisioner.HasBundledPif() ||
-                 !string.IsNullOrWhiteSpace(_prefs.KeyboxSource));
-            if (wantKeybox || wantPif)
-            {
-                try
-                {
-                    var provRes = await IntegrityProvisioner.ApplyConfiguredIntegrityDetailedAsync(_services, _prefs, serial, profile);
-                    if (provRes.Applied) Log($"Auto Integrity [{serial}]: {provRes.Message}");
-                    else if (!string.IsNullOrWhiteSpace(provRes.RejectedKeyboxReason)) Log($"Auto Integrity [{serial}] cảnh báo: {provRes.Message}");
-
-                    // Synchronize INTEGRITY_IDENTITY_MODE in profile.kv with actual eligible keybox + SDK 33 state.
-                    var finalMode = (_prefs.UseUnifiedIdentityWithKeybox && profile.Build.Sdk == 33 && provRes.KeyboxActive)
-                        ? "unified"
-                        : "pif_split";
-                    if (!string.Equals(profile.Identifiers.IntegrityIdentityMode, finalMode, StringComparison.Ordinal))
-                    {
-                        profile = profile with
-                        {
-                            Identifiers = profile.Identifiers with { IntegrityIdentityMode = finalMode },
-                        };
-                        LastGeneratedProfile = profile;
-                    }
-                }
-                catch (Exception ex)
-                {
-                    Log($"Auto Integrity [{serial}] cảnh báo: {ex.Message}");
-                }
-            }
-
-            var progress = new Progress<ChangeStepProgress>(p =>
-            {
-                var line = $"{p.Step}:{p.Message}";
-                _progressLog.Add(line);
-                _fleet.SetRowMessage(serial, line);
-                _fleet.SetStatus($"[{serial}] {p.Step}...", DarkLorTheme.AccentBlue);
-            });
-
-            var wipeSpec = new WipeSpec
-            {
-                Mode = wipeMode,
-                WipePackages = _prefs.WipePackages.ToArray(),
-                UninstallPackages = _prefs.UninstallPackages.ToArray(),
-            };
-
-            var res = await _services.Backend.ChangeAndVerifyAsync(
-                serial,
-                profile,
-                wipeSpec,
-                proxyAction,
-                proxySpec,
-                BootTimeout,
-                progress,
-                CancellationToken.None);
-
-            lastResult = res;
-            var statusText = FormatOutcome(res);
-            SetOutcomeStatus(statusText, ColorForOutcome(res.Outcome));
-            _fleet.SetRowMessage(serial, statusText, res.Outcome == OperationOutcome.Verified ? "ready" : "check");
-            Log($"Hoàn tất [{serial}]: {statusText}");
-
-            if (res.Outcome == OperationOutcome.Verified && !string.IsNullOrWhiteSpace(_prefs.AutoInstallApkFolder) && Directory.Exists(_prefs.AutoInstallApkFolder))
-                await AutoInstallFolderApksAsync(serial, _prefs.AutoInstallApkFolder);
+            return OperationResult.Failed("OPERATION_BUSY", "Đang thực hiện lệnh trên thiết bị, vui lòng chờ hoàn tất.");
         }
 
-        return lastResult;
+        try
+        {
+            if (randomFresh)
+                _stagedPreviewProfile = null;
+
+            OperationResult? lastResult = null;
+            var selectedWipe = ReadComboText(_cboWipe);
+            var wipeMode = deepWipe ? "deep" : (selectedWipe.Length > 0 ? selectedWipe : "none");
+
+            foreach (var serial in serials)
+            {
+                var filter = BuildCurrentFilter(ignoreModel: randomFresh);
+                bool proxyOverrodeGeo = false;
+
+                // Resolve row proxy and probe exit IP BEFORE profile generation so Carrier
+                // (MCC/MNC/IMSI/ICCID/Phone), GPS, and Timezone match the proxy's exit country.
+                var rowProxy = _fleet.GetProxyForSerial(serial);
+                var proxyAction = ProxyAction.Keep;
+                ProxySpec? proxySpec = null;
+                if (_chkProxyOnChange.Checked && !string.IsNullOrWhiteSpace(rowProxy) &&
+                    TryParseProxy(rowProxy, out var pt, out var ph, out var pp, out var pu, out var pw))
+                {
+                    proxyAction = ProxyAction.Replace;
+                    proxySpec = new ProxySpec { Scheme = pt, Host = ph, Port = pp, User = pu, Pass = pw, FailClosed = _chkProxyFailClosed.Checked };
+                    try
+                    {
+                        var probeSpec = $"{pt}://{ph}:{pp}";
+                        var probeFn = ProxyProbeOverride ?? ((spec, timeout, token) => new ProxyGeoService().ProbeAndResolveAsync(spec, timeout, token));
+                        var probe = await probeFn(probeSpec, TimeSpan.FromSeconds(4), CancellationToken.None);
+                        if (probe.Reachable)
+                        {
+                            filter = ProxyGeoService.ApplyProbeToFilter(filter, probe, _catalog);
+                            proxyOverrodeGeo = true;
+                            if (!string.IsNullOrWhiteSpace(probe.CountryIso) || !string.IsNullOrWhiteSpace(probe.Timezone))
+                            {
+                                Log($"Proxy Geo [{serial}]: exit={probe.ExitIp ?? "ok"} country={probe.CountryIso ?? filter.CountryIso} tz={probe.Timezone ?? filter.Timezone ?? "?"}");
+                            }
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        Log($"Proxy Geo [{serial}] bỏ qua (dùng cấu hình hiện tại): {ex.Message}");
+                    }
+                }
+
+                ProfileV1 profile;
+                if (!randomFresh && !proxyOverrodeGeo && _stagedPreviewProfile != null)
+                {
+                    profile = ApplyUserEditsFromInfoBoxes(_stagedPreviewProfile);
+                    _stagedPreviewProfile = null;
+                }
+                else
+                {
+                    _stagedPreviewProfile = null;
+                    try
+                    {
+                        profile = new ProfileCoherenceGenerator(_catalog ?? new CatalogRepository()).Generate(filter);
+                    }
+                    catch (InvalidOperationException ex)
+                    {
+                        SetOutcomeStatus($"Lỗi bộ lọc: {ex.Message}", DarkLorTheme.AccentRed);
+                        return null;
+                    }
+                }
+
+                var initialIntegrityMode = (_prefs.UseUnifiedIdentityWithKeybox && profile.Build.Sdk == 33)
+                    ? "unified"
+                    : "pif_split";
+                profile = profile with
+                {
+                    Identifiers = profile.Identifiers with
+                    {
+                        HideDevOptions = _chkHideDevOptions.Checked,
+                        HideAdb = _chkHideDevOptions.Checked,
+                        IntegrityIdentityMode = initialIntegrityMode,
+                    },
+                    Battery = profile.Battery with
+                    {
+                        LevelStart = (int)_numBatteryPct.Value,
+                        TempDecidegc = (int)_numBatteryTemp.Value * 10,
+                        HideUsbCharging = _chkHideUsb.Checked,
+                    },
+                };
+                LastGeneratedProfile = profile;
+                DisplayProfile(profile);
+                _progressLog.Clear();
+                _progressLog.Add($"generate_profile:{profile.Build.Brand} {profile.Build.Model}");
+
+                Log($"Bắt đầu Đổi danh tính [{serial}] -> {profile.Build.Brand} {profile.Build.Model} (Android {profile.Build.Release}, wipe={wipeMode})");
+
+                // Admin-configured auto Keybox / PIF before reboot (supports ProfileServer, local keybox, or bundled Assets/pif.json)
+                var wantKeybox = _prefs.AutoApplyKeyboxOnChange &&
+                    (!string.IsNullOrWhiteSpace(_prefs.KeyboxSource) || !string.IsNullOrWhiteSpace(_prefs.ProfileServerUrl) || IntegrityProvisioner.HasBundledKeybox());
+                var wantPif = _prefs.AutoApplyPifOnChange &&
+                    (!string.IsNullOrWhiteSpace(_prefs.ProfileServerUrl) ||
+                     IntegrityProvisioner.HasBundledPif() ||
+                     !string.IsNullOrWhiteSpace(_prefs.KeyboxSource));
+                if (wantKeybox || wantPif)
+                {
+                    try
+                    {
+                        var provRes = await IntegrityProvisioner.ApplyConfiguredIntegrityDetailedAsync(_services, _prefs, serial, profile);
+                        if (provRes.Applied) Log($"Auto Integrity [{serial}]: {provRes.Message}");
+                        else if (!string.IsNullOrWhiteSpace(provRes.RejectedKeyboxReason)) Log($"Auto Integrity [{serial}] cảnh báo: {provRes.Message}");
+
+                        // Synchronize INTEGRITY_IDENTITY_MODE in profile.kv with actual eligible keybox + SDK 33 state.
+                        var finalMode = (_prefs.UseUnifiedIdentityWithKeybox && profile.Build.Sdk == 33 && provRes.KeyboxActive)
+                            ? "unified"
+                            : "pif_split";
+                        if (!string.Equals(profile.Identifiers.IntegrityIdentityMode, finalMode, StringComparison.Ordinal))
+                        {
+                            profile = profile with
+                            {
+                                Identifiers = profile.Identifiers with { IntegrityIdentityMode = finalMode },
+                            };
+                            LastGeneratedProfile = profile;
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        Log($"Auto Integrity [{serial}] cảnh báo: {ex.Message}");
+                    }
+                }
+
+                var progress = new Progress<ChangeStepProgress>(p =>
+                {
+                    var line = $"{p.Step}:{p.Message}";
+                    _progressLog.Add(line);
+                    _fleet.SetRowMessage(serial, line);
+                    _fleet.SetStatus($"[{serial}] {p.Step}...", DarkLorTheme.AccentBlue);
+                });
+
+                var wipeSpec = new WipeSpec
+                {
+                    Mode = wipeMode,
+                    WipePackages = _prefs.WipePackages.ToArray(),
+                    UninstallPackages = _prefs.UninstallPackages.ToArray(),
+                };
+
+                var res = await _services.Backend.ChangeAndVerifyAsync(
+                    serial,
+                    profile,
+                    wipeSpec,
+                    proxyAction,
+                    proxySpec,
+                    BootTimeout,
+                    progress,
+                    CancellationToken.None);
+
+                lastResult = res;
+                var statusText = FormatOutcome(res);
+                SetOutcomeStatus(statusText, ColorForOutcome(res.Outcome));
+                _fleet.SetRowMessage(serial, statusText, res.Outcome == OperationOutcome.Verified ? "ready" : "check");
+                Log($"Hoàn tất [{serial}]: {statusText}");
+
+                if (res.Outcome == OperationOutcome.Verified && !string.IsNullOrWhiteSpace(_prefs.AutoInstallApkFolder) && Directory.Exists(_prefs.AutoInstallApkFolder))
+                    await AutoInstallFolderApksAsync(serial, _prefs.AutoInstallApkFolder);
+            }
+
+            return lastResult;
+        }
+        finally
+        {
+            ExitBusy();
+        }
     }
 
     private async Task AutoInstallFolderApksAsync(string serial, string folder)
@@ -1220,18 +1342,27 @@ public sealed class DevicesChangeTab : UserControl
     public async Task<OperationResult?> ChangeSimForSerialAsync(string serial)
     {
         if (_services == null) return null;
-        var p = new ProfileCoherenceGenerator(_catalog ?? new CatalogRepository()).Generate(BuildCurrentFilter(ignoreModel: true));
-        DisplayProfile(p);
-        var res = await _services.Backend.ExecuteWriteAsync(
-            serial,
-            "hot_sim",
-            (client, ct2) => client.HotUpdateSimAsync(p.Telephony, ct2),
-            CancellationToken.None);
-        var text = FormatOutcome(res);
-        SetOutcomeStatus($"Đổi SIM [{serial}]: {text}", ColorForOutcome(res.Outcome));
-        _fleet.SetRowMessage(serial, $"SIM -> {p.Telephony.SimCountryIso.ToUpperInvariant()} {p.Telephony.SimOperatorName}");
-        Log($"HOT_UPDATE_SIM [{serial}] -> {text}");
-        return res;
+        if (!TryEnterBusy())
+            return OperationResult.Failed("OPERATION_BUSY", "Đang thực hiện lệnh trước đó.");
+        try
+        {
+            var p = new ProfileCoherenceGenerator(_catalog ?? new CatalogRepository()).Generate(BuildCurrentFilter(ignoreModel: true));
+            DisplayProfile(p);
+            var res = await _services.Backend.ExecuteWriteAsync(
+                serial,
+                "hot_sim",
+                (client, ct2) => client.HotUpdateSimAsync(p.Telephony, ct2),
+                CancellationToken.None);
+            var text = FormatOutcome(res);
+            SetOutcomeStatus($"Đổi SIM [{serial}]: {text}", ColorForOutcome(res.Outcome));
+            _fleet.SetRowMessage(serial, $"SIM -> {p.Telephony.SimCountryIso.ToUpperInvariant()} {p.Telephony.SimOperatorName}");
+            Log($"HOT_UPDATE_SIM [{serial}] -> {text}");
+            return res;
+        }
+        finally
+        {
+            ExitBusy();
+        }
     }
 
     public Task<OperationResult?> ChangeLocationOnlyAsync()
@@ -1240,18 +1371,27 @@ public sealed class DevicesChangeTab : UserControl
     public async Task<OperationResult?> ChangeLocationForSerialAsync(string serial)
     {
         if (_services == null) return null;
-        var p = new ProfileCoherenceGenerator(_catalog ?? new CatalogRepository()).Generate(BuildCurrentFilter(ignoreModel: true));
-        DisplayProfile(p);
-        var res = await _services.Backend.ExecuteWriteAsync(
-            serial,
-            "hot_location",
-            (client, ct2) => client.HotUpdateLocationAsync(p.Location, ct2),
-            CancellationToken.None);
-        var text = FormatOutcome(res);
-        SetOutcomeStatus($"Đổi Vị trí [{serial}]: {text}", ColorForOutcome(res.Outcome));
-        _fleet.SetRowMessage(serial, $"Geo -> {p.Location.Latitude:F3},{p.Location.Longitude:F3} ({p.Location.Timezone})");
-        Log($"HOT_UPDATE_LOCATION [{serial}] -> {text}");
-        return res;
+        if (!TryEnterBusy())
+            return OperationResult.Failed("OPERATION_BUSY", "Đang thực hiện lệnh trước đó.");
+        try
+        {
+            var p = new ProfileCoherenceGenerator(_catalog ?? new CatalogRepository()).Generate(BuildCurrentFilter(ignoreModel: true));
+            DisplayProfile(p);
+            var res = await _services.Backend.ExecuteWriteAsync(
+                serial,
+                "hot_location",
+                (client, ct2) => client.HotUpdateLocationAsync(p.Location, ct2),
+                CancellationToken.None);
+            var text = FormatOutcome(res);
+            SetOutcomeStatus($"Đổi Vị trí [{serial}]: {text}", ColorForOutcome(res.Outcome));
+            _fleet.SetRowMessage(serial, $"Geo -> {p.Location.Latitude:F3},{p.Location.Longitude:F3} ({p.Location.Timezone})");
+            Log($"HOT_UPDATE_LOCATION [{serial}] -> {text}");
+            return res;
+        }
+        finally
+        {
+            ExitBusy();
+        }
     }
 
     public Task<OperationResult?> ApplyBatteryAsync()
@@ -1260,27 +1400,36 @@ public sealed class DevicesChangeTab : UserControl
     public async Task<OperationResult?> ApplyBatteryForSerialAsync(string serial)
     {
         if (_services == null) return null;
-        var pct = (int)_numBatteryPct.Value;
-        var temp = (int)_numBatteryTemp.Value * 10;
-        var bat = new BatteryInfo
+        if (!TryEnterBusy())
+            return OperationResult.Failed("OPERATION_BUSY", "Đang thực hiện lệnh trước đó.");
+        try
         {
-            SpoofEnabled = true,
-            LevelStart = pct,
-            DrainPctPerHour = 4,
-            TempDecidegc = temp,
-            VoltageMv = 4050,
-            HideUsbCharging = _chkHideUsb.Checked,
-        };
-        var res = await _services.Backend.ExecuteWriteAsync(
-            serial,
-            "set_battery",
-            (client, ct2) => client.SetBatteryAsync(bat, ct2),
-            CancellationToken.None);
-        var text = FormatOutcome(res);
-        SetOutcomeStatus($"Pin [{serial}]: {text}", ColorForOutcome(res.Outcome));
-        _fleet.SetRowMessage(serial, $"Pin -> {pct}% · {temp / 10.0:F0}°C");
-        Log($"SET_BATTERY [{serial}] -> {text}");
-        return res;
+            var pct = (int)_numBatteryPct.Value;
+            var temp = (int)_numBatteryTemp.Value * 10;
+            var bat = new BatteryInfo
+            {
+                SpoofEnabled = true,
+                LevelStart = pct,
+                DrainPctPerHour = 4,
+                TempDecidegc = temp,
+                VoltageMv = 4050,
+                HideUsbCharging = _chkHideUsb.Checked,
+            };
+            var res = await _services.Backend.ExecuteWriteAsync(
+                serial,
+                "set_battery",
+                (client, ct2) => client.SetBatteryAsync(bat, ct2),
+                CancellationToken.None);
+            var text = FormatOutcome(res);
+            SetOutcomeStatus($"Pin [{serial}]: {text}", ColorForOutcome(res.Outcome));
+            _fleet.SetRowMessage(serial, $"Pin -> {pct}% · {temp / 10.0:F0}°C");
+            Log($"SET_BATTERY [{serial}] -> {text}");
+            return res;
+        }
+        finally
+        {
+            ExitBusy();
+        }
     }
 
     public async Task<OperationResult?> WipeOnlyAsync()
@@ -1288,23 +1437,33 @@ public sealed class DevicesChangeTab : UserControl
         if (_services == null) return null;
         var serial = SelectedSerial;
         if (string.IsNullOrEmpty(serial)) return null;
-        var wipeMode = ReadComboText(_cboWipe).Length > 0 ? ReadComboText(_cboWipe) : "standard";
-        var spec = new WipeSpec
+        if (!TryEnterBusy())
+            return OperationResult.Failed("OPERATION_BUSY", "Đang thực hiện lệnh trước đó.");
+        try
         {
-            Mode = wipeMode,
-            WipePackages = _prefs.WipePackages.ToArray(),
-            UninstallPackages = _prefs.UninstallPackages.ToArray(),
-        };
-        var res = await _services.Backend.ExecuteWriteAsync(
-            serial,
-            "wipe_clean",
-            (client, ct2) => client.WipeCleanAsync(spec, ct2),
-            CancellationToken.None);
-        var text = FormatOutcome(res);
-        SetOutcomeStatus($"Wipe [{serial}]: {text}", ColorForOutcome(res.Outcome));
-        _fleet.SetRowMessage(serial, $"Wipe ({wipeMode}): {text}");
-        Log($"WIPE_CLEAN [{serial}] ({wipeMode}) -> {text}");
-        return res;
+            var selectedWipe = ReadComboText(_cboWipe);
+            var wipeMode = selectedWipe.Length > 0 && selectedWipe != "none" ? selectedWipe : "standard";
+            var spec = new WipeSpec
+            {
+                Mode = wipeMode,
+                WipePackages = _prefs.WipePackages.ToArray(),
+                UninstallPackages = _prefs.UninstallPackages.ToArray(),
+            };
+            var res = await _services.Backend.ExecuteWriteAsync(
+                serial,
+                "wipe_clean",
+                (client, ct2) => client.WipeCleanAsync(spec, ct2),
+                CancellationToken.None);
+            var text = FormatOutcome(res);
+            SetOutcomeStatus($"Wipe [{serial}]: {text}", ColorForOutcome(res.Outcome));
+            _fleet.SetRowMessage(serial, $"Wipe ({wipeMode}): {text}");
+            Log($"WIPE_CLEAN [{serial}] ({wipeMode}) -> {text}");
+            return res;
+        }
+        finally
+        {
+            ExitBusy();
+        }
     }
 
     private async Task SendQuickTextAsync()

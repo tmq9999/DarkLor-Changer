@@ -117,7 +117,7 @@ public sealed class ApiSettingsTab : UserControl
         };
 
         var btnTestKb = new Button { Text = "Kiểm tra CRL", Dock = DockStyle.Fill, Margin = new Padding(2, 3, 0, 3) };
-        DarkLorTheme.StyleButton(btnTestKb, DarkLorTheme.AccentTeal, 120, 26);
+        DarkLorTheme.StyleButton(btnTestKb, DarkLorTheme.BgElevated, 120, 26);
         btnTestKb.Click += async (_, _) => await TestKeyboxSourceAsync();
 
         autoTbl.Controls.Add(lblKb, 0, 1);
@@ -205,11 +205,11 @@ public sealed class ApiSettingsTab : UserControl
         _numPort.Margin = new Padding(0, 3, 10, 0);
 
         _btnStart.Text = Strings.Get("Btn_StartApi");
-        DarkLorTheme.StyleButton(_btnStart, DarkLorTheme.AccentGreen, 118, 28);
+        DarkLorTheme.StyleButton(_btnStart, DarkLorTheme.AccentBlue, 118, 28);
         _btnStart.Click += async (_, _) => await StartApiAsync();
 
         _btnStop.Text = Strings.Get("Btn_StopApi");
-        DarkLorTheme.StyleButton(_btnStop, DarkLorTheme.AccentRed, 112, 28);
+        DarkLorTheme.StyleButton(_btnStop, DarkLorTheme.BgElevated, 112, 28);
         _btnStop.Click += async (_, _) => await StopApiAsync();
 
         _btnCopyBase.Text = "Copy Base URL";

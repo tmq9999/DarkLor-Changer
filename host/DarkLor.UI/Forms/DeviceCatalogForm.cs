@@ -148,15 +148,15 @@ public sealed class DeviceCatalogForm : Form
         var term = _txtSearch.Text.Trim();
 
         _visible = _all.Where(d =>
-            (brandTokens.Length == 0 || brandTokens.Any(t => d.Brand.Contains(t, StringComparison.OrdinalIgnoreCase))) &&
+            (brandTokens.Length == 0 || brandTokens.Any(t => VietnameseTextMatcher.MatchesContains(d.Brand, t))) &&
             (osFilter == null || d.Release.Equals(osFilter, StringComparison.OrdinalIgnoreCase)) &&
             (term.Length == 0 ||
-             d.Brand.Contains(term, StringComparison.OrdinalIgnoreCase) ||
-             d.Model.Contains(term, StringComparison.OrdinalIgnoreCase) ||
-             d.MarketName.Contains(term, StringComparison.OrdinalIgnoreCase) ||
-             d.Device.Contains(term, StringComparison.OrdinalIgnoreCase) ||
-             d.SocModel.Contains(term, StringComparison.OrdinalIgnoreCase) ||
-             d.GlRenderer.Contains(term, StringComparison.OrdinalIgnoreCase))).ToArray();
+             VietnameseTextMatcher.MatchesContains(d.Brand, term) ||
+             VietnameseTextMatcher.MatchesContains(d.Model, term) ||
+             VietnameseTextMatcher.MatchesContains(d.MarketName, term) ||
+             VietnameseTextMatcher.MatchesContains(d.Device, term) ||
+             VietnameseTextMatcher.MatchesContains(d.SocModel, term) ||
+             VietnameseTextMatcher.MatchesContains(d.GlRenderer, term))).ToArray();
 
         _grid.RowCount = _visible.Length;
         _grid.Invalidate();

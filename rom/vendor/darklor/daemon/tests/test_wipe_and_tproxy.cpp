@@ -525,6 +525,68 @@ void TestBackupManifestRejectsNonDarklorFormat() {
     Check(!darklor::BackupStream::ValidateManifest("{}"), "missing format rejected");
 }
 
+void TestNoneAndLiteWipeModesPreserveAccountsAndGms() {
+    darklor::WipeSpec none_spec;
+    none_spec.mode = "none";
+    none_spec.exempt_packages = {"com.android.adbkeyboard", "com.darklor.audit"};
+    none_spec.wipe_packages = {"com.target.only"};
+    none_spec.wipe_sdcard_dotfiles = false;
+    const auto none_plan = darklor::BuildWipePlan(none_spec, {"com.target.only", "com.other.app"});
+    Check(!Contains(none_plan, "com.google.android.gms"), "none mode preserves GMS");
+    Check(!Contains(none_plan, "com.google.android.gsf"), "none mode preserves GSF");
+    Check(!Contains(none_plan, "com.android.vending"), "none mode preserves Vending");
+    Check(!Contains(none_plan, "accounts_ce.db"), "none mode preserves accounts_ce.db");
+    Check(!Contains(none_plan, "accounts_de.db"), "none mode preserves accounts_de.db");
+    Check(!Contains(none_plan, "/data/system/sync"), "none mode preserves /data/system/sync");
+    Check(!Contains(none_plan, "/sdcard/.utdid"), "none mode skips dotfiles by default");
+    Check(Contains(none_plan, "pm clear com.target.only"), "none mode still honors explicit wipe_packages");
+
+    darklor::WipeSpec lite_spec;
+    lite_spec.mode = "lite";
+    lite_spec.exempt_packages = {"com.android.adbkeyboard", "com.darklor.audit"};
+    lite_spec.wipe_sdcard_dotfiles = true;
+    const auto lite_plan = darklor::BuildWipePlan(lite_spec, {});
+    Check(!Contains(lite_plan, "com.google.android.gms"), "lite mode preserves GMS");
+    Check(!Contains(lite_plan, "com.google.android.gsf"), "lite mode preserves GSF");
+    Check(!Contains(lite_plan, "com.android.vending"), "lite mode preserves Vending");
+    Check(!Contains(lite_plan, "accounts_ce.db"), "lite mode preserves accounts_ce.db");
+    Check(!Contains(lite_plan, "/data/system/sync"), "lite mode preserves /data/system/sync");
+    Check(Contains(lite_plan, "/data/system/dropbox"), "lite mode cleans non-account telemetry");
+    Check(Contains(lite_plan, "/sdcard/.utdid"), "lite mode cleans sdcard tracker dotfiles");
+
+    // Verify RPC APPLY_AND_REBOOT with mode=none unlinks stale .pending_sys_wipe and sets pending_boot_wipe=false.
+    const std::string cache_dir =
+        "/tmp/darklor_rpc_none_" + darklor::U64ToString(static_cast<unsigned long long>(::getpid()));
+    darklor::RemoveTreeContentsOnly(cache_dir);
+    ::rmdir(cache_dir.c_str());
+    Check(MakeDirs(cache_dir), "create none-mode sandbox cache_dir");
+    Check(darklor::AtomicWriteFile(cache_dir + "/.pending_sys_wipe", "standard\n", 0600),
+          "seed stale .pending_sys_wipe");
+
+    const std::string secret(64, 'e');
+    darklor::RpcSessionOptions opts;
+    opts.cache_dir = cache_dir;
+    opts.reboot_trigger = []() { return true; };
+    darklor::RpcSession session(secret, opts);
+    const std::string nonce = session.IssueChallenge();
+    Check(session.VerifyChallenge(darklor::ComputeHmacSha256Hex(secret, nonce)), "none-mode session auth");
+
+    darklor::RpcRequest req;
+    req.id = "n1";
+    req.cmd = "APPLY_AND_REBOOT";
+    req.payload["mode"] = "none";
+    req.payload["profile_kv"] = darklor::SerializeProfileKv({{"BUILD_MODEL", "Pixel 11 Pro"}});
+    const auto resp = session.Dispatch(req);
+    Check(resp.ok, "APPLY_AND_REBOOT mode=none succeeds");
+    Check(resp.data.count("pending_boot_wipe") == 1 && resp.data.at("pending_boot_wipe") == "false",
+          "mode=none reports pending_boot_wipe=false");
+    Check(!PathExists(cache_dir + "/.pending_sys_wipe"), "mode=none unlinks stale .pending_sys_wipe");
+    Check(resp.data.at("planned_actions") == "0", "mode=none without explicit packages plans 0 wipe actions");
+
+    darklor::RemoveTreeContentsOnly(cache_dir);
+    ::rmdir(cache_dir.c_str());
+}
+
 }  // namespace
 
 int main() {
@@ -539,6 +601,7 @@ int main() {
     TestRunCommandWithTimeoutKillsHungChild();
     TestTproxyRulesBlockIpv6AndSwapFailClosedAtomic();
     TestBackupManifestRejectsNonDarklorFormat();
+    TestNoneAndLiteWipeModesPreserveAccountsAndGms();
     if (g_failures == 0) {
         std::cout << "test_wipe_and_tproxy: all tests passed\n";
         return EXIT_SUCCESS;
