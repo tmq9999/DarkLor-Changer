@@ -1,0 +1,415 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "props": {
+      "type": "object",
+      "properties": {
+        "brand": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "manufacturer": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "model": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "market_name": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "device": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "product": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "release": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "sdk": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "build_id": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "incremental": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "security_patch": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "first_api_level": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "soc_model": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "\\S"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cpu_abis": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ram_mb": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "gpu_renderer": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "\\S"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "brand",
+        "manufacturer",
+        "model",
+        "market_name",
+        "device",
+        "product",
+        "release",
+        "sdk",
+        "build_id",
+        "incremental"
+      ],
+      "additionalProperties": false
+    },
+    "build": {
+      "type": "object",
+      "properties": {
+        "variant_id": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "channel": {
+          "enum": [
+            "stable",
+            "beta"
+          ]
+        },
+        "build_key": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "props": {
+          "$ref": "#/$defs/props"
+        },
+        "field_sources": {
+          "type": "object",
+          "properties": {
+            "brand": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "manufacturer": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "model": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "market_name": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "device": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "product": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "release": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "sdk": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "build_id": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "incremental": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "security_patch": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "first_api_level": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "soc_model": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "cpu_abis": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "ram_mb": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "gpu_renderer": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            }
+          },
+          "required": [
+            "brand",
+            "manufacturer",
+            "model",
+            "market_name",
+            "device",
+            "product",
+            "release",
+            "sdk",
+            "build_id",
+            "incremental"
+          ],
+          "additionalProperties": false
+        },
+        "released_on": {
+          "type": "string",
+          "format": "date"
+        },
+        "release_evidence_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "variant_id",
+        "channel",
+        "build_key",
+        "props",
+        "field_sources",
+        "released_on",
+        "release_evidence_ids"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "snapshot": {
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "inventory": {
+      "type": "object",
+      "required": [
+        "phones",
+        "variants",
+        "decisions",
+        "markets",
+        "years",
+        "families",
+        "generations",
+        "cutoff_date"
+      ]
+    },
+    "stable": {
+      "type": "array",
+      "items": {
+        "allOf": [
+          {
+            "$ref": "#/$defs/build"
+          },
+          {
+            "properties": {
+              "channel": {
+                "const": "stable"
+              }
+            }
+          }
+        ]
+      }
+    },
+    "beta": {
+      "type": "array",
+      "items": {
+        "allOf": [
+          {
+            "$ref": "#/$defs/build"
+          },
+          {
+            "properties": {
+              "channel": {
+                "const": "beta"
+              }
+            }
+          }
+        ]
+      }
+    },
+    "evidence": {
+      "type": "object"
+    }
+  },
+  "required": [
+    "schema_version",
+    "snapshot",
+    "inventory",
+    "stable",
+    "beta",
+    "evidence"
+  ],
+  "additionalProperties": false
+}
