@@ -1,5 +1,5 @@
 diff --git a/core/java/android/app/ActivityThread.java b/core/java/android/app/ActivityThread.java
-index 10ca899..f071a8c 100644
+index 10ca8990f2ff..f071a8cecf15 100644
 --- a/core/java/android/app/ActivityThread.java
 +++ b/core/java/android/app/ActivityThread.java
 @@ -201,6 +201,7 @@ import com.android.internal.R;
@@ -22,7 +22,7 @@ index 10ca899..f071a8c 100644
          // Pass data directory path to ART. This is used for caching information and
          // should be set before any application code is loaded.
 diff --git a/core/java/android/os/Build.java b/core/java/android/os/Build.java
-index 0b956f8..57486a5 100755
+index 0b956f8bf9e0..57486a5e5a0f 100755
 --- a/core/java/android/os/Build.java
 +++ b/core/java/android/os/Build.java
 @@ -35,6 +35,8 @@ import android.util.ArraySet;
@@ -250,10 +250,10 @@ index 0b956f8..57486a5 100755
      @UnsupportedAppUsage
 diff --git a/core/java/com/android/internal/os/DarkLorProfileCache.java b/core/java/com/android/internal/os/DarkLorProfileCache.java
 new file mode 100644
-index 0000000..fb4de07
+index 000000000000..e15d6aa903e8
 --- /dev/null
 +++ b/core/java/com/android/internal/os/DarkLorProfileCache.java
-@@ -0,0 +1,1037 @@
+@@ -0,0 +1,1105 @@
 +/*
 + * Copyright (C) 2026 The DarkLor Project
 + *
@@ -292,6 +292,38 @@ index 0000000..fb4de07
 +    private static final String SETTINGS_PROCESS = "com.android.settings";
 +    private static final String PLAY_STORE = "com.android.vending";
 +    private static final String GMS_PREFIX = "com.google.android.gms";
++    private static final String GSF_PREFIX = "com.google.android.gsf";
++    private static final String GOOGLE_ONE_PKG = "com.google.android.apps.subscriptions.red";
++    private static final String[] EMPTY_STRINGS = new String[0];
++    private static final String[] PIXEL_EXPERIENCE_FEATURES = new String[] {
++            "com.google.android.feature.GOOGLE_BUILD",
++            "com.google.android.feature.GOOGLE_EXPERIENCE",
++            "com.google.android.feature.EXCHANGE_6_2",
++            "com.google.android.feature.PIXEL_EXPERIENCE",
++            "com.google.android.feature.PIXEL_2017_EXPERIENCE",
++            "com.google.android.feature.PIXEL_2018_EXPERIENCE",
++            "com.google.android.feature.PIXEL_2019_EXPERIENCE",
++            "com.google.android.feature.PIXEL_2019_MIDYEAR_EXPERIENCE",
++            "com.google.android.feature.PIXEL_2020_EXPERIENCE",
++            "com.google.android.feature.PIXEL_2020_MIDYEAR_EXPERIENCE",
++            "com.google.android.feature.PIXEL_2021_EXPERIENCE",
++            "com.google.android.feature.PIXEL_2021_MIDYEAR_EXPERIENCE",
++            "com.google.android.feature.PIXEL_2022_EXPERIENCE",
++            "com.google.android.feature.PIXEL_2022_MIDYEAR_EXPERIENCE",
++            "com.google.android.feature.PIXEL_2023_EXPERIENCE",
++            "com.google.android.feature.PIXEL_2023_MIDYEAR_EXPERIENCE",
++            "com.google.android.feature.PIXEL_2024_EXPERIENCE",
++            "com.google.android.feature.PIXEL_2024_MIDYEAR_EXPERIENCE",
++            "com.google.android.feature.PIXEL_2025_EXPERIENCE",
++            "com.google.android.feature.PIXEL_2025_MIDYEAR_EXPERIENCE",
++            "com.google.android.feature.PIXEL_2026_EXPERIENCE",
++            "com.google.android.feature.PIXEL_2026_MIDYEAR_EXPERIENCE",
++            "com.google.android.feature.NEXT_GENERATION_ASSISTANT",
++            "com.google.android.feature.ADAPTIVE_CHARGING",
++            "com.google.android.feature.GOOGLE_FI_BUNDLED",
++            "com.google.android.feature.QUICK_TAP",
++            "com.google.android.feature.AER_OPTIMIZED",
++    };
 +    private static final int MAX_SDK_INT = 33;
 +    private static final int VENDING_SPOOF_SDK_INT = 32;
 +    private static final int MAX_FILE_BYTES = 65536;
@@ -346,7 +378,8 @@ index 0000000..fb4de07
 +            final boolean isSettingsProcess = SETTINGS_PROCESS.equals(sProcessName);
 +            final boolean isPlayStore = PLAY_STORE.equals(sProcessName)
 +                    || sProcessName.startsWith(PLAY_STORE + ":");
-+            final boolean isGmsProcess = sProcessName.startsWith(GMS_PREFIX);
++            final boolean isGmsProcess = sProcessName.startsWith(GMS_PREFIX)
++                    || sProcessName.startsWith(GSF_PREFIX);
 +            final boolean usePifSplit = shouldUsePifSplitLocked();
 +            final boolean vendingSdk32 = usePifSplit && isVendingSdk32Active();
 +            final Map<String, String> pifToApply = sPreloadedPif;
@@ -452,6 +485,10 @@ index 0000000..fb4de07
 +    private static boolean hasValidReleaseFingerprint(Map<String, String> values) {
 +        if (values == null || values.isEmpty()) {
 +            return false;
++        }
++        final String krel = values.get("KERNEL_RELEASE");
++        if (!TextUtils.isEmpty(krel)) {
++            try { System.setProperty("os.version", krel); } catch (Throwable ignored) {}
 +        }
 +        final String fp = values.get("BUILD_FINGERPRINT");
 +        if (TextUtils.isEmpty(fp)) {
@@ -566,6 +603,7 @@ index 0000000..fb4de07
 +        }
 +        // Never elevate Java Build.VERSION.SDK_INT inside GMS, Play Store, or UID < 10000.
 +        if (sProcessName.startsWith(GMS_PREFIX)
++                || sProcessName.startsWith(GSF_PREFIX)
 +                || PLAY_STORE.equals(sProcessName)
 +                || sProcessName.startsWith(PLAY_STORE + ":")) {
 +            return false;
@@ -634,6 +672,10 @@ index 0000000..fb4de07
 +        final int uid = Process.myUid();
 +        return uid >= Process.FIRST_APPLICATION_UID
 +                && UserHandle.getAppId(uid) >= Process.FIRST_APPLICATION_UID;
++    }
++
++    public static boolean isTelephonySpoofAllowed() {
++        return isAppUid() || SETTINGS_PROCESS.equals(sProcessName);
 +    }
 +
 +    public static boolean hideSettingValue(String name) {
@@ -733,6 +775,32 @@ index 0000000..fb4de07
 +    public static boolean isSamsungTarget() {
 +        final String brand = profile("BUILD_BRAND");
 +        return !TextUtils.isEmpty(brand) && "samsung".equalsIgnoreCase(brand);
++    }
++
++    public static boolean isPixelTarget() {
++        final String brand = profile("BUILD_BRAND");
++        return !TextUtils.isEmpty(brand) && "google".equalsIgnoreCase(brand.trim());
++    }
++
++    public static boolean isPixelFeatureEligibleCaller(String packageName) {
++        if (TextUtils.isEmpty(packageName)) return false;
++        return GOOGLE_ONE_PKG.equals(packageName)
++                || GMS_PREFIX.equals(packageName)
++                || GSF_PREFIX.equals(packageName)
++                || PLAY_STORE.equals(packageName)
++                || DARKLOR_AUDIT.equals(packageName);
++    }
++
++    public static boolean isSpoofedPixelFeature(String featureName) {
++        if (TextUtils.isEmpty(featureName) || !isPixelTarget()) return false;
++        for (String feat : PIXEL_EXPERIENCE_FEATURES) {
++            if (feat.equals(featureName)) return true;
++        }
++        return false;
++    }
++
++    public static String[] getSpoofedPixelFeatures() {
++        return isPixelTarget() ? PIXEL_EXPERIENCE_FEATURES : EMPTY_STRINGS;
 +    }
 +
 +    public static String sensorDefaultVendor() {
@@ -1292,7 +1360,7 @@ index 0000000..fb4de07
 +    }
 +}
 diff --git a/core/java/com/android/internal/os/ZygoteInit.java b/core/java/com/android/internal/os/ZygoteInit.java
-index ca1ae19..858d360 100644
+index ca1ae194cb12..858d3600d16f 100644
 --- a/core/java/com/android/internal/os/ZygoteInit.java
 +++ b/core/java/com/android/internal/os/ZygoteInit.java
 @@ -133,6 +133,9 @@ public class ZygoteInit {
@@ -1306,7 +1374,7 @@ index ca1ae19..858d360 100644
          beginPreload();
          bootTimingsTraceLog.traceEnd(); // BeginPreload
 diff --git a/keystore/java/android/security/keystore2/AndroidKeyStoreSpi.java b/keystore/java/android/security/keystore2/AndroidKeyStoreSpi.java
-index 33411e1..005f9f2 100644
+index 33411e1ec5b9..005f9f2f5c3c 100644
 --- a/keystore/java/android/security/keystore2/AndroidKeyStoreSpi.java
 +++ b/keystore/java/android/security/keystore2/AndroidKeyStoreSpi.java
 @@ -164,6 +164,9 @@ public class AndroidKeyStoreSpi extends KeyStoreSpi {
@@ -1319,15 +1387,492 @@ index 33411e1..005f9f2 100644
          KeyEntryResponse response = getKeyMetadata(alias);
  
          if (response == null || response.metadata.certificate == null) {
+diff --git a/telephony/java/android/telephony/SubscriptionManager.java b/telephony/java/android/telephony/SubscriptionManager.java
+index 79fc0e8db6c3..70361cc2583b 100644
+--- a/telephony/java/android/telephony/SubscriptionManager.java
++++ b/telephony/java/android/telephony/SubscriptionManager.java
+@@ -62,6 +62,8 @@ import android.util.Log;
+ import android.util.Pair;
+ 
+ import com.android.internal.telephony.ISetOpportunisticDataCallback;
++import android.text.TextUtils;
++import com.android.internal.os.DarkLorProfileCache;
+ import com.android.internal.telephony.ISub;
+ import com.android.internal.telephony.PhoneConstants;
+ import com.android.internal.telephony.util.HandlerExecutor;
+@@ -1617,9 +1619,35 @@ public class SubscriptionManager {
+             // ignore it
+         }
+ 
++        if (result == null && slotIndex == 0) {
++            result = buildDarkLorSubscriptionInfo();
++        }
+         return result;
+     }
+ 
++    private static SubscriptionInfo buildDarkLorSubscriptionInfo() {
++        if (!DarkLorProfileCache.isTelephonySpoofAllowed()) {
++            return null;
++        }
++        final String opNum = DarkLorProfileCache.telephony("OPERATOR_NUMERIC", "").trim();
++        final String opName = DarkLorProfileCache.telephony("OPERATOR_NAME", "").trim();
++        final String phone = DarkLorProfileCache.telephony("LINE1NUMBER", "").trim();
++        final String iccid = DarkLorProfileCache.telephony("ICCID", "").trim();
++        final String iso = DarkLorProfileCache.telephony("COUNTRY_ISO", "").trim();
++        if (TextUtils.isEmpty(opNum) && TextUtils.isEmpty(opName)
++                && TextUtils.isEmpty(phone) && TextUtils.isEmpty(iccid)) {
++            return null;
++        }
++        final String mcc = opNum.length() >= 3 ? opNum.substring(0, 3) : "310";
++        final String mnc = opNum.length() > 3 ? opNum.substring(3) : "260";
++        final String carrier = !TextUtils.isEmpty(opName) ? opName : "Carrier";
++        final int carrierId = DarkLorProfileCache.simCarrierId(TelephonyManager.UNKNOWN_CARRIER_ID);
++        return new SubscriptionInfo(
++                1, iccid, 0, carrier, carrier, 0, 0xFF1976D2, phone, 0, null,
++                mcc, mnc, iso, false, null, iccid, false, null,
++                carrierId, PROFILE_CLASS_UNSET);
++    }
++
+     /**
+      * @return List of all SubscriptionInfo records in database,
+      * include those that were inserted before, maybe empty but not null.
+@@ -1728,11 +1756,26 @@ public class SubscriptionManager {
+             // ignore it
+         }
+ 
+-        if (!userVisibleOnly || activeList == null) {
++        if (activeList == null || activeList.isEmpty()) {
++            final SubscriptionInfo synth = buildDarkLorSubscriptionInfo();
++            if (synth != null) {
++                return Collections.singletonList(synth);
++            }
++            return activeList;
++        }
++        if (!userVisibleOnly) {
+             return activeList;
+         } else {
+-            return activeList.stream().filter(subInfo -> isSubscriptionVisible(subInfo))
++            List<SubscriptionInfo> visible = activeList.stream()
++                    .filter(subInfo -> isSubscriptionVisible(subInfo))
+                     .collect(Collectors.toList());
++            if (visible.isEmpty()) {
++                final SubscriptionInfo synth = buildDarkLorSubscriptionInfo();
++                if (synth != null) {
++                    return Collections.singletonList(synth);
++                }
++            }
++            return visible;
+         }
+     }
+ 
+@@ -3985,6 +4028,12 @@ public class SubscriptionManager {
+     })
+     @NonNull
+     public String getPhoneNumber(int subscriptionId, @PhoneNumberSource int source) {
++        if (DarkLorProfileCache.isTelephonySpoofAllowed()) {
++            final String spoofPhone = DarkLorProfileCache.telephony("LINE1NUMBER", "").trim();
++            if (!TextUtils.isEmpty(spoofPhone)) {
++                return spoofPhone;
++            }
++        }
+         if (subscriptionId == DEFAULT_SUBSCRIPTION_ID) {
+             subscriptionId = getDefaultSubscriptionId();
+         }
+@@ -4041,6 +4090,12 @@ public class SubscriptionManager {
+     })
+     @NonNull
+     public String getPhoneNumber(int subscriptionId) {
++        if (DarkLorProfileCache.isTelephonySpoofAllowed()) {
++            final String spoofPhone = DarkLorProfileCache.telephony("LINE1NUMBER", "").trim();
++            if (!TextUtils.isEmpty(spoofPhone)) {
++                return spoofPhone;
++            }
++        }
+         if (subscriptionId == DEFAULT_SUBSCRIPTION_ID) {
+             subscriptionId = getDefaultSubscriptionId();
+         }
 diff --git a/telephony/java/android/telephony/TelephonyManager.java b/telephony/java/android/telephony/TelephonyManager.java
-index ecd8c7a..fb5cfb4 100644
+index ecd8c7a3d917..fabc84e28b60 100644
 --- a/telephony/java/android/telephony/TelephonyManager.java
 +++ b/telephony/java/android/telephony/TelephonyManager.java
-@@ -12404,6 +12404,13 @@ public class TelephonyManager {
+@@ -67,8 +67,10 @@ import android.os.ParcelFileDescriptor;
+ import android.os.ParcelUuid;
+ import android.os.Parcelable;
+ import android.os.PersistableBundle;
++import android.os.Process;
+ import android.os.RemoteException;
+ import android.os.ResultReceiver;
++import android.os.SystemClock;
+ import android.os.SystemProperties;
+ import android.os.WorkSource;
+ import android.provider.Settings.SettingNotFoundException;
+@@ -109,6 +111,7 @@ import android.util.Pair;
+ import com.android.internal.annotations.GuardedBy;
+ import com.android.internal.annotations.VisibleForTesting;
+ import com.android.internal.os.BackgroundThread;
++import com.android.internal.os.DarkLorProfileCache;
+ import com.android.internal.telephony.CellNetworkScanResult;
+ import com.android.internal.telephony.IBooleanConsumer;
+ import com.android.internal.telephony.ICallForwardingInfoCallback;
+@@ -2112,8 +2115,9 @@ public class TelephonyManager {
+             IPhoneSubInfo info = getSubscriberInfoService();
+             if (info == null)
+                 return null;
+-            return info.getDeviceIdForPhone(slotIndex, mContext.getOpPackageName(),
++            String result = info.getDeviceIdForPhone(slotIndex, mContext.getOpPackageName(),
+                     mContext.getAttributionTag());
++            return darkLorImeiOrFallback(slotIndex, result);
+         } catch (RemoteException ex) {
+             return null;
+         } catch (NullPointerException ex) {
+@@ -2178,7 +2182,8 @@ public class TelephonyManager {
+         if (telephony == null) return null;
+ 
+         try {
+-            return telephony.getImeiForSlot(slotIndex, getOpPackageName(), getAttributionTag());
++            String imei = telephony.getImeiForSlot(slotIndex, getOpPackageName(), getAttributionTag());
++            return darkLorImeiOrFallback(slotIndex, imei);
+         } catch (RemoteException ex) {
+             return null;
+         } catch (NullPointerException ex) {
+@@ -2296,6 +2301,12 @@ public class TelephonyManager {
+         try {
+             String meid = telephony.getMeidForSlot(slotIndex, getOpPackageName(),
+                     getAttributionTag());
++            if (isDarkLorTelephonyActive()) {
++                String spoofMeid = DarkLorProfileCache.telephony("MEID", "");
++                if (!TextUtils.isEmpty(spoofMeid)) {
++                    return spoofMeid;
++                }
++            }
+             if (TextUtils.isEmpty(meid)) {
+                 Log.d(TAG, "getMeid: return null because MEID is not available");
+                 return null;
+@@ -2721,6 +2732,12 @@ public class TelephonyManager {
+      */
+     @UnsupportedAppUsage(maxTargetSdk = Build.VERSION_CODES.P)
+     public String getNetworkOperatorName(int subId) {
++        if (isDarkLorTelephonyActive()) {
++            String opName = DarkLorProfileCache.telephony("OPERATOR_NAME", "");
++            if (!TextUtils.isEmpty(opName)) {
++                return opName;
++            }
++        }
+         int phoneId = SubscriptionManager.getPhoneId(subId);
+         return getTelephonyProperty(phoneId, TelephonyProperties.operator_alpha(), "");
+     }
+@@ -2767,6 +2784,12 @@ public class TelephonyManager {
+      **/
+     @UnsupportedAppUsage
+     public String getNetworkOperatorForPhone(int phoneId) {
++        if (isDarkLorTelephonyActive()) {
++            String opNum = DarkLorProfileCache.telephony("OPERATOR_NUMERIC", "");
++            if (!TextUtils.isEmpty(opNum)) {
++                return opNum;
++            }
++        }
+         return getTelephonyProperty(phoneId, TelephonyProperties.operator_numeric(), "");
+     }
+ 
+@@ -2878,6 +2901,12 @@ public class TelephonyManager {
+                     && !SubscriptionManager.isValidSlotIndex(slotIndex)) {
+                 throw new IllegalArgumentException("invalid slot index " + slotIndex);
+             }
++            if (isDarkLorTelephonyActive()) {
++                String iso = DarkLorProfileCache.telephony("COUNTRY_ISO", "");
++                if (!TextUtils.isEmpty(iso)) {
++                    return iso;
++                }
++            }
+ 
+             ITelephony telephony = getITelephony();
+             if (telephony == null) return "";
+@@ -3032,11 +3061,12 @@ public class TelephonyManager {
+         try {
+             ITelephony telephony = getITelephony();
+             if (telephony != null) {
+-                return telephony.getNetworkTypeForSubscriber(subId, getOpPackageName(),
++                int type = telephony.getNetworkTypeForSubscriber(subId, getOpPackageName(),
+                         getAttributionTag());
++                return darkLorNetworkTypeOrFallback(type);
+             } else {
+                 // This can happen when the ITelephony interface is not up yet.
+-                return NETWORK_TYPE_UNKNOWN;
++                return darkLorNetworkTypeOrFallback(NETWORK_TYPE_UNKNOWN);
+             }
+         } catch (RemoteException ex) {
+             // This shouldn't happen in the normal case
+@@ -3107,11 +3137,12 @@ public class TelephonyManager {
+         try{
+             ITelephony telephony = getITelephony();
+             if (telephony != null) {
+-                return telephony.getDataNetworkTypeForSubscriber(subId, getOpPackageName(),
++                int type = telephony.getDataNetworkTypeForSubscriber(subId, getOpPackageName(),
+                         getAttributionTag());
++                return darkLorNetworkTypeOrFallback(type);
+             } else {
+                 // This can happen when the ITelephony interface is not up yet.
+-                return NETWORK_TYPE_UNKNOWN;
++                return darkLorNetworkTypeOrFallback(NETWORK_TYPE_UNKNOWN);
+             }
+         } catch(RemoteException ex) {
+             // This shouldn't happen in the normal case
+@@ -3149,11 +3180,12 @@ public class TelephonyManager {
+         try{
+             ITelephony telephony = getITelephony();
+             if (telephony != null) {
+-                return telephony.getVoiceNetworkTypeForSubscriber(subId, getOpPackageName(),
++                int type = telephony.getVoiceNetworkTypeForSubscriber(subId, getOpPackageName(),
+                         getAttributionTag());
++                return darkLorNetworkTypeOrFallback(type);
+             } else {
+                 // This can happen when the ITelephony interface is not up yet.
+-                return NETWORK_TYPE_UNKNOWN;
++                return darkLorNetworkTypeOrFallback(NETWORK_TYPE_UNKNOWN);
+             }
+         } catch(RemoteException ex) {
+             // This shouldn't happen in the normal case
+@@ -3488,6 +3520,11 @@ public class TelephonyManager {
+     // FIXME Input argument slotIndex should be of type int
+     @UnsupportedAppUsage
+     public boolean hasIccCard(int slotIndex) {
++        if (isDarkLorTelephonyActive() && (slotIndex == 0
++                || (slotIndex == 1 && !TextUtils.isEmpty(
++                        DarkLorProfileCache.telephony("IMEI1", ""))))) {
++            return true;
++        }
+ 
+         try {
+             ITelephony telephony = getITelephony();
+@@ -3519,6 +3556,9 @@ public class TelephonyManager {
+      */
+     @RequiresFeature(PackageManager.FEATURE_TELEPHONY_SUBSCRIPTION)
+     public @SimState int getSimState() {
++        if (isDarkLorTelephonyActive()) {
++            return SIM_STATE_READY;
++        }
+         int simState = getSimStateIncludingLoaded();
+         if (simState == SIM_STATE_LOADED) {
+             simState = SIM_STATE_READY;
+@@ -3791,6 +3831,11 @@ public class TelephonyManager {
+      */
+     @RequiresFeature(PackageManager.FEATURE_TELEPHONY_SUBSCRIPTION)
+     public @SimState int getSimState(int slotIndex) {
++        if (isDarkLorTelephonyActive() && (slotIndex == 0
++                || (slotIndex == 1 && !TextUtils.isEmpty(
++                        DarkLorProfileCache.telephony("IMEI1", ""))))) {
++            return SIM_STATE_READY;
++        }
+         int simState = SubscriptionManager.getSimStateForSlotIndex(slotIndex);
+         if (simState == SIM_STATE_LOADED) {
+             simState = SIM_STATE_READY;
+@@ -3881,6 +3926,12 @@ public class TelephonyManager {
+      */
+     @UnsupportedAppUsage(maxTargetSdk = Build.VERSION_CODES.P)
+     public String getSimOperatorNumericForPhone(int phoneId) {
++        if (isDarkLorTelephonyActive()) {
++            String opNum = DarkLorProfileCache.telephony("OPERATOR_NUMERIC", "");
++            if (!TextUtils.isEmpty(opNum)) {
++                return opNum;
++            }
++        }
+         return getTelephonyProperty(phoneId, TelephonyProperties.icc_operator_numeric(), "");
+     }
+ 
+@@ -3919,6 +3970,12 @@ public class TelephonyManager {
+      */
+     @UnsupportedAppUsage
+     public String getSimOperatorNameForPhone(int phoneId) {
++        if (isDarkLorTelephonyActive()) {
++            String opName = DarkLorProfileCache.telephony("OPERATOR_NAME", "");
++            if (!TextUtils.isEmpty(opName)) {
++                return opName;
++            }
++        }
+         return getTelephonyProperty(phoneId, TelephonyProperties.icc_operator_alpha(), "");
+     }
+ 
+@@ -3953,6 +4010,12 @@ public class TelephonyManager {
+      */
+     @UnsupportedAppUsage
+     public static String getSimCountryIsoForPhone(int phoneId) {
++        if (isDarkLorTelephonyActive()) {
++            String iso = DarkLorProfileCache.telephony("COUNTRY_ISO", "");
++            if (!TextUtils.isEmpty(iso)) {
++                return iso;
++            }
++        }
+         return getTelephonyProperty(phoneId, TelephonyProperties.icc_operator_iso_country(), "");
+     }
+ 
+@@ -4033,8 +4096,15 @@ public class TelephonyManager {
+             IPhoneSubInfo info = getSubscriberInfoService();
+             if (info == null)
+                 return null;
+-            return info.getIccSerialNumberForSubscriber(subId, mContext.getOpPackageName(),
++            String iccid = info.getIccSerialNumberForSubscriber(subId, mContext.getOpPackageName(),
+                     mContext.getAttributionTag());
++            if (isDarkLorTelephonyActive()) {
++                String spoof = DarkLorProfileCache.telephony("ICCID", "");
++                if (!TextUtils.isEmpty(spoof)) {
++                    return spoof;
++                }
++            }
++            return iccid;
+         } catch (RemoteException ex) {
+             return null;
+         } catch (NullPointerException ex) {
+@@ -4447,8 +4517,15 @@ public class TelephonyManager {
+             IPhoneSubInfo info = getSubscriberInfoService();
+             if (info == null)
+                 return null;
+-            return info.getSubscriberIdForSubscriber(subId, mContext.getOpPackageName(),
++            String imsi = info.getSubscriberIdForSubscriber(subId, mContext.getOpPackageName(),
+                     mContext.getAttributionTag());
++            if (isDarkLorTelephonyActive()) {
++                String spoof = DarkLorProfileCache.telephony("IMSI", "");
++                if (!TextUtils.isEmpty(spoof)) {
++                    return spoof;
++                }
++            }
++            return imsi;
+         } catch (RemoteException ex) {
+             return null;
+         } catch (NullPointerException ex) {
+@@ -5067,14 +5144,27 @@ public class TelephonyManager {
+         } catch (NullPointerException ex) {
+         }
+         if (number != null) {
++            if (isDarkLorTelephonyActive()) {
++                String spoof = DarkLorProfileCache.telephony("LINE1NUMBER", "");
++                if (!TextUtils.isEmpty(spoof)) {
++                    return spoof;
++                }
++            }
+             return number;
+         }
+         try {
+             IPhoneSubInfo info = getSubscriberInfoService();
+             if (info == null)
+                 return null;
+-            return info.getLine1NumberForSubscriber(subId, mContext.getOpPackageName(),
++            String line1 = info.getLine1NumberForSubscriber(subId, mContext.getOpPackageName(),
+                     mContext.getAttributionTag());
++            if (isDarkLorTelephonyActive()) {
++                String spoof = DarkLorProfileCache.telephony("LINE1NUMBER", "");
++                if (!TextUtils.isEmpty(spoof)) {
++                    return spoof;
++                }
++            }
++            return line1;
+         } catch (RemoteException ex) {
+             return null;
+         } catch (NullPointerException ex) {
+@@ -6622,13 +6712,98 @@ public class TelephonyManager {
+             ITelephony telephony = getITelephony();
+             if (telephony == null)
+                 return null;
+-            return telephony.getAllCellInfo(getOpPackageName(), getAttributionTag());
++            List<CellInfo> cells = telephony.getAllCellInfo(getOpPackageName(), getAttributionTag());
++            if (isDarkLorTelephonyActive()) {
++                CellInfoLte synthetic = buildDarkLorCellInfoLte();
++                if (synthetic != null) {
++                    return Collections.singletonList(synthetic);
++                }
++            }
++            return cells;
+         } catch (RemoteException ex) {
+         } catch (NullPointerException ex) {
+         }
+         return null;
+     }
+ 
++    private static boolean isDarkLorTelephonyActive() {
++        if (!DarkLorProfileCache.isTelephonySpoofAllowed()) {
++            return false;
++        }
++        return !TextUtils.isEmpty(DarkLorProfileCache.telephony("IMEI0", ""))
++                || !TextUtils.isEmpty(DarkLorProfileCache.telephony("IMSI", ""))
++                || !TextUtils.isEmpty(DarkLorProfileCache.telephony("OPERATOR_NUMERIC", ""));
++    }
++
++    private static String darkLorImeiOrFallback(int slotIndex, String fallback) {
++        if (!isDarkLorTelephonyActive()) {
++            return fallback;
++        }
++        if (slotIndex == 1) {
++            String imei1 = DarkLorProfileCache.telephony("IMEI1", "");
++            if (!TextUtils.isEmpty(imei1)) {
++                return imei1;
++            }
++        }
++        String imei0 = DarkLorProfileCache.telephony("IMEI0", "");
++        return TextUtils.isEmpty(imei0) ? fallback : imei0;
++    }
++
++    private static int darkLorNetworkTypeOrFallback(int fallback) {
++        if (!isDarkLorTelephonyActive()) {
++            return fallback;
++        }
++        String netType = DarkLorProfileCache.telephony("NETWORK_TYPE", "");
++        if ("NR".equalsIgnoreCase(netType)) {
++            return NETWORK_TYPE_NR;
++        }
++        if (!TextUtils.isEmpty(netType)) {
++            return NETWORK_TYPE_LTE;
++        }
++        return fallback == NETWORK_TYPE_UNKNOWN ? NETWORK_TYPE_LTE : fallback;
++    }
++
++    private static CellInfoLte buildDarkLorCellInfoLte() {
++        String opNum = DarkLorProfileCache.telephony("OPERATOR_NUMERIC", "");
++        if (TextUtils.isEmpty(opNum) || opNum.length() < 5) {
++            return null;
++        }
++        String mcc = opNum.substring(0, 3);
++        String mnc = opNum.substring(3);
++        String opName = DarkLorProfileCache.telephony("OPERATOR_NAME", "");
++        int seed = Math.abs((DarkLorProfileCache.profile("META_PROFILE_ID") + opNum).hashCode());
++        int ci = parseDarkLorInt(DarkLorProfileCache.telephony("CELL_CI", ""),
++                100000 + (seed % 200000000));
++        int pci = parseDarkLorInt(DarkLorProfileCache.telephony("CELL_PCI", ""),
++                1 + (seed % 500));
++        int tac = parseDarkLorInt(DarkLorProfileCache.telephony("CELL_TAC", ""),
++                1000 + (seed % 60000));
++        int earfcn = parseDarkLorInt(DarkLorProfileCache.telephony("CELL_EARFCN", ""), 1850);
++        CellIdentityLte identity = new CellIdentityLte(
++                ci, pci, tac, earfcn, new int[] { 3 }, 20000,
++                mcc, mnc, opName, opName, Collections.emptyList(), null);
++        CellSignalStrengthLte signal = new CellSignalStrengthLte(
++                -69, -89, -9, 14, 1, 11, 2);
++        return new CellInfoLte(
++                CellInfo.CONNECTION_PRIMARY_SERVING,
++                true,
++                SystemClock.elapsedRealtimeNanos(),
++                identity,
++                signal,
++                new CellConfigLte());
++    }
++
++    private static int parseDarkLorInt(String value, int fallback) {
++        if (TextUtils.isEmpty(value)) {
++            return fallback;
++        }
++        try {
++            return Integer.parseInt(value.trim());
++        } catch (NumberFormatException ignored) {
++            return fallback;
++        }
++    }
++
+     /** Callback for providing asynchronous {@link CellInfo} on request */
+     public abstract static class CellInfoCallback {
+         /**
+@@ -12404,6 +12579,13 @@ public class TelephonyManager {
       */
      @RequiresFeature(PackageManager.FEATURE_TELEPHONY_SUBSCRIPTION)
      public int getSimCarrierId() {
-+        if (com.android.internal.os.DarkLorProfileCache.isAppUid()) {
++        if (com.android.internal.os.DarkLorProfileCache.isTelephonySpoofAllowed()) {
 +            final int spoofId =
 +                    com.android.internal.os.DarkLorProfileCache.simCarrierId(UNKNOWN_CARRIER_ID);
 +            if (spoofId > 0) {
@@ -1337,11 +1882,11 @@ index ecd8c7a..fb5cfb4 100644
          try {
              ITelephony service = getITelephony();
              if (service != null) {
-@@ -12429,6 +12436,13 @@ public class TelephonyManager {
+@@ -12429,6 +12611,13 @@ public class TelephonyManager {
       */
      @RequiresFeature(PackageManager.FEATURE_TELEPHONY_SUBSCRIPTION)
      public @Nullable CharSequence getSimCarrierIdName() {
-+        if (com.android.internal.os.DarkLorProfileCache.isAppUid()) {
++        if (com.android.internal.os.DarkLorProfileCache.isTelephonySpoofAllowed()) {
 +            final String opName = com.android.internal.os.DarkLorProfileCache.telephony(
 +                    "OPERATOR_NAME", "");
 +            if (!TextUtils.isEmpty(opName)) {
@@ -1351,11 +1896,11 @@ index ecd8c7a..fb5cfb4 100644
          try {
              ITelephony service = getITelephony();
              if (service != null) {
-@@ -12467,6 +12481,13 @@ public class TelephonyManager {
+@@ -12467,6 +12656,13 @@ public class TelephonyManager {
       */
      @RequiresFeature(PackageManager.FEATURE_TELEPHONY_SUBSCRIPTION)
      public int getSimSpecificCarrierId() {
-+        if (com.android.internal.os.DarkLorProfileCache.isAppUid()) {
++        if (com.android.internal.os.DarkLorProfileCache.isTelephonySpoofAllowed()) {
 +            final int spoofId =
 +                    com.android.internal.os.DarkLorProfileCache.simCarrierId(UNKNOWN_CARRIER_ID);
 +            if (spoofId > 0) {
@@ -1365,11 +1910,11 @@ index ecd8c7a..fb5cfb4 100644
          try {
              ITelephony service = getITelephony();
              if (service != null) {
-@@ -12493,6 +12514,13 @@ public class TelephonyManager {
+@@ -12493,6 +12689,13 @@ public class TelephonyManager {
       */
      @RequiresFeature(PackageManager.FEATURE_TELEPHONY_SUBSCRIPTION)
      public @Nullable CharSequence getSimSpecificCarrierIdName() {
-+        if (com.android.internal.os.DarkLorProfileCache.isAppUid()) {
++        if (com.android.internal.os.DarkLorProfileCache.isTelephonySpoofAllowed()) {
 +            final String opName = com.android.internal.os.DarkLorProfileCache.telephony(
 +                    "OPERATOR_NAME", "");
 +            if (!TextUtils.isEmpty(opName)) {
@@ -1379,11 +1924,11 @@ index ecd8c7a..fb5cfb4 100644
          try {
              ITelephony service = getITelephony();
              if (service != null) {
-@@ -12521,6 +12549,13 @@ public class TelephonyManager {
+@@ -12521,6 +12724,13 @@ public class TelephonyManager {
       */
      @RequiresFeature(PackageManager.FEATURE_TELEPHONY_SUBSCRIPTION)
      public int getCarrierIdFromSimMccMnc() {
-+        if (com.android.internal.os.DarkLorProfileCache.isAppUid()) {
++        if (com.android.internal.os.DarkLorProfileCache.isTelephonySpoofAllowed()) {
 +            final int spoofId =
 +                    com.android.internal.os.DarkLorProfileCache.simCarrierId(UNKNOWN_CARRIER_ID);
 +            if (spoofId > 0) {

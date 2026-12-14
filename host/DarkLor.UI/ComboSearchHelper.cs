@@ -1,4 +1,5 @@
 using System.Windows.Forms;
+using DarkLor.Core.Catalog;
 
 namespace DarkLor.UI;
 
@@ -45,8 +46,8 @@ public static class ComboSearchHelper
             var all = getAllItems();
             IEnumerable<string> filtered = string.IsNullOrEmpty(term)
                 ? all
-                : all.Where(item => item.Contains(term, StringComparison.OrdinalIgnoreCase))
-                     .OrderBy(item => item.StartsWith(term, StringComparison.OrdinalIgnoreCase) ? 0 : 1)
+                : all.Where(item => VietnameseTextMatcher.MatchesContains(item, term))
+                     .OrderBy(item => VietnameseTextMatcher.MatchesStartsWith(item, term) ? 0 : 1)
                      .ThenBy(item => item, Comparer);
 
             var choices = filtered

@@ -1,5 +1,5 @@
 diff --git a/arch/arm64/kernel/cpuinfo.c b/arch/arm64/kernel/cpuinfo.c
-index b3d5b3e..364916c 100644
+index b3d5b3e8fbcb..3e1a5edf2ee8 100644
 --- a/arch/arm64/kernel/cpuinfo.c
 +++ b/arch/arm64/kernel/cpuinfo.c
 @@ -26,6 +26,7 @@
@@ -10,7 +10,7 @@ index b3d5b3e..364916c 100644
  #include <linux/personality.h>
  #include <linux/preempt.h>
  #include <linux/printk.h>
-@@ -108,6 +109,17 @@ static int c_show(struct seq_file *m, void *v)
+@@ -108,6 +109,35 @@ static int c_show(struct seq_file *m, void *v)
  	int i, j;
  	bool compat = personality(current->personality) == PER_LINUX32;
  
@@ -46,7 +46,7 @@ index b3d5b3e..364916c 100644
  	for_each_online_cpu(i) {
  		struct cpuinfo_arm64 *cpuinfo = &per_cpu(cpu_data, i);
  		u32 midr = cpuinfo->reg_midr;
-@@ -118,7 +145,9 @@ static int c_show(struct seq_file *m, void *v)
+@@ -118,7 +148,9 @@ static int c_show(struct seq_file *m, void *v)
  		 * "processor".  Give glibc what it expects.
  		 */
  		seq_printf(m, "processor\t: %d\n", i);
@@ -57,7 +57,7 @@ index b3d5b3e..364916c 100644
  			seq_printf(m, "model name\t: ARMv8 Processor rev %d (%s)\n",
  				   MIDR_REVISION(midr), COMPAT_ELF_PLATFORM);
  
-@@ -134,7 +163,9 @@ static int c_show(struct seq_file *m, void *v)
+@@ -133,7 +165,9 @@ static int c_show(struct seq_file *m, void *v)
  		 * software which does already (at least for 32-bit).
  		 */
  		seq_puts(m, "Features\t:");
@@ -68,7 +68,7 @@ index b3d5b3e..364916c 100644
  #ifdef CONFIG_COMPAT
  			for (j = 0; compat_hwcap_str[j]; j++)
  				if (compat_elf_hwcap & (1 << j))
-@@ -151,14 +182,38 @@ static int c_show(struct seq_file *m, void *v)
+@@ -150,14 +184,33 @@ static int c_show(struct seq_file *m, void *v)
  		}
  		seq_puts(m, "\n");
  
@@ -106,6 +106,7 @@ index b3d5b3e..364916c 100644
 +
  	return 0;
  }
+ 
 diff --git a/drivers/base/soc.c b/drivers/base/soc.c
 index b63f23e6ad61..d53671fdc8a8 100644
 --- a/drivers/base/soc.c
@@ -141,7 +142,7 @@ index b63f23e6ad61..d53671fdc8a8 100644
  		return sprintf(buf, "%s\n", soc_dev->attr->machine);
  	if (attr == &dev_attr_family)
 diff --git a/drivers/char/random.c b/drivers/char/random.c
-index 993235b..eff28eb 100644
+index 993235b7e3f9..eff28eb2954c 100644
 --- a/drivers/char/random.c
 +++ b/drivers/char/random.c
 @@ -2027,6 +2027,7 @@ SYSCALL_DEFINE3(getrandom, char __user *, buf, size_t, count,
@@ -164,7 +165,7 @@ index 993235b..eff28eb 100644
  
  	sprintf(buf, "%pU", uuid);
 diff --git a/drivers/power/supply/power_supply_sysfs.c b/drivers/power/supply/power_supply_sysfs.c
-index fdb824f..d2f48e8 100644
+index fdb824fdf6c1..d2f48e86093c 100644
 --- a/drivers/power/supply/power_supply_sysfs.c
 +++ b/drivers/power/supply/power_supply_sysfs.c
 @@ -14,6 +14,7 @@
@@ -205,7 +206,7 @@ index fdb824f..d2f48e8 100644
  		return sprintf(buf, "%s\n", status_text[value.intval]);
  	else if (off == POWER_SUPPLY_PROP_CHARGE_TYPE)
 diff --git a/drivers/soc/samsung/exynos-chipid.c b/drivers/soc/samsung/exynos-chipid.c
-index 4bb4de8..8959f86 100755
+index 4bb4de812102..8959f8694d82 100755
 --- a/drivers/soc/samsung/exynos-chipid.c
 +++ b/drivers/soc/samsung/exynos-chipid.c
 @@ -18,6 +18,7 @@
@@ -232,7 +233,7 @@ index 4bb4de8..8959f86 100755
  }
  
 diff --git a/fs/proc/cmdline.c b/fs/proc/cmdline.c
-index cbd82df..6828e1b 100644
+index cbd82dff7e81..6828e1bc2bd2 100644
 --- a/fs/proc/cmdline.c
 +++ b/fs/proc/cmdline.c
 @@ -2,9 +2,21 @@
@@ -258,7 +259,7 @@ index cbd82df..6828e1b 100644
  	return 0;
  }
 diff --git a/fs/proc/meminfo.c b/fs/proc/meminfo.c
-index daae702..6ff6026 100644
+index daae70249171..6ff602676330 100644
 --- a/fs/proc/meminfo.c
 +++ b/fs/proc/meminfo.c
 @@ -2,6 +2,7 @@
@@ -297,7 +298,7 @@ index daae702..6ff6026 100644
  	show_val_kb(m, "MemTotal:       ", i.totalram);
  	show_val_kb(m, "MemFree:        ", i.freeram);
 diff --git a/fs/proc/version.c b/fs/proc/version.c
-index d2154eb..e46b6cb 100644
+index d2154eb6d78f..e46b6cba0cc2 100644
 --- a/fs/proc/version.c
 +++ b/fs/proc/version.c
 @@ -4,13 +4,27 @@
@@ -331,7 +332,7 @@ index d2154eb..e46b6cb 100644
  }
  
 diff --git a/kernel/sys.c b/kernel/sys.c
-index deac368..c2524ff 100644
+index deac3689b8ce..7e06629868a6 100644
 --- a/kernel/sys.c
 +++ b/kernel/sys.c
 @@ -7,6 +7,7 @@
@@ -403,8 +404,26 @@ index deac368..c2524ff 100644
  	return error ? -EFAULT : 0;
  }
  #endif
+@@ -2683,6 +2717,17 @@ static int do_sysinfo(struct sysinfo *info)
+ 	info->procs = nr_threads;
+ 
+ 	si_meminfo(info);
++	if (darklor_should_spoof_current()) {
++		u32 spoof_mb = darklor_get_mem_total_mb();
++		if (spoof_mb >= 1024) {
++			unsigned long spoof_pages =
++				((unsigned long)spoof_mb * 1024UL) >> (PAGE_SHIFT - 10);
++			if (spoof_pages > info->totalram && info->totalram > 0) {
++				info->freeram = (info->freeram * spoof_pages) / info->totalram;
++				info->totalram = spoof_pages;
++			}
++		}
++	}
+ 	si_swapinfo(info);
+ 
+ 	/*
 diff --git a/net/core/dev.c b/net/core/dev.c
-index 1fb0204..b5ac852 100644
+index 1fb0204c6d10..b5ac852f11ce 100644
 --- a/net/core/dev.c
 +++ b/net/core/dev.c
 @@ -91,6 +91,7 @@
@@ -437,7 +456,7 @@ index 1fb0204..b5ac852 100644
  		return -EOPNOTSUPP;
  	if (sa->sa_family != dev->type)
 diff --git a/net/core/net-sysfs.c b/net/core/net-sysfs.c
-index 6e4f347..02ce7c9 100644
+index 6e4f34721080..02ce7c9e3609 100644
 --- a/net/core/net-sysfs.c
 +++ b/net/core/net-sysfs.c
 @@ -12,6 +12,7 @@

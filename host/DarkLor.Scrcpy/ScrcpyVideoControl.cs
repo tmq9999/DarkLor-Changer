@@ -164,13 +164,16 @@ public class ScrcpyVideoControl : PictureBox
         await CancelInFlightTouchAsync();
     }
 
-    public Task SendKeyTapAsync(int androidKeyCode) => SendKeyTapAsync(_session, androidKeyCode);
+    public Task SendKeyTapAsync(int androidKeyCode) => SendKeyTapWithMetaAsync(androidKeyCode, 0);
 
-    private static async Task SendKeyTapAsync(ScrcpyDeviceSession? session, int androidKeyCode)
+    public Task SendKeyTapWithMetaAsync(int androidKeyCode, int metaState) =>
+        SendKeyTapAsync(_session, androidKeyCode, metaState);
+
+    private static async Task SendKeyTapAsync(ScrcpyDeviceSession? session, int androidKeyCode, int metaState)
     {
         if (session == null) return;
-        await session.SendControlAsync(ControlMessageSerializer.InjectKeycode(0, androidKeyCode, 0, 0), CancellationToken.None);
-        await session.SendControlAsync(ControlMessageSerializer.InjectKeycode(1, androidKeyCode, 0, 0), CancellationToken.None);
+        await session.SendControlAsync(ControlMessageSerializer.InjectKeycode(0, androidKeyCode, 0, metaState), CancellationToken.None);
+        await session.SendControlAsync(ControlMessageSerializer.InjectKeycode(1, androidKeyCode, 0, metaState), CancellationToken.None);
     }
 
     public Task SendTextAsync(string text)

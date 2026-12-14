@@ -11,9 +11,11 @@
 namespace darklor {
 namespace {
 
-constexpr const char* kIptablesBin = "/system/bin/iptables";
-constexpr const char* kIp6tablesBin = "/system/bin/ip6tables";
-constexpr const char* kIpBin = "/system/bin/ip";
+// AOSP /system/bin/ip{,6}tables-wrapper-1.0 transitions darklord -> u:r:netutils_wrapper:s0,
+// which is the CTS-blessed domain permitted by bpfloader.te/network_stack.te to reload tables
+// containing netd's xt_bpf programs when managing oem_* vendor chains with -w.
+constexpr const char* kIptablesBin = "/system/bin/iptables-wrapper-1.0";
+constexpr const char* kIp6tablesBin = "/system/bin/ip6tables-wrapper-1.0";
 
 bool IsSafeHost(std::string_view host) {
     if (host.empty() || host.size() > 253 || host.front() == '-') {
@@ -76,6 +78,12 @@ std::string JoinArgvSummary(const std::vector<std::string>& argv) {
     return out;
 }
 
+std::string_view TrimAsciiWs(std::string_view sv) {
+    while (!sv.empty() && IsSpaceAscii(sv.front())) sv.remove_prefix(1);
+    while (!sv.empty() && IsSpaceAscii(sv.back())) sv.remove_suffix(1);
+    return sv;
+}
+
 }  // namespace
 
 bool ValidateProxySpec(const ProxySpec& spec) {
@@ -95,44 +103,23 @@ std::vector<std::string> BuildTproxyRules(const ProxySpec& spec, uint16_t local_
     if (!ValidateProxySpec(spec) || local_port == 0) {
         throw std::invalid_argument("invalid proxy spec");
     }
-    const std::string port = U64ToString(local_port);
-    return {
-        "iptables -t mangle -N DARKLOR_TPROXY",
-        "iptables -t mangle -F DARKLOR_TPROXY",
-        "iptables -t mangle -A DARKLOR_TPROXY -d 127.0.0.0/8 -j RETURN",
-        "iptables -t mangle -A DARKLOR_TPROXY -d 10.0.0.0/8 -j RETURN",
-        "iptables -t mangle -A DARKLOR_TPROXY -d 172.16.0.0/12 -j RETURN",
-        "iptables -t mangle -A DARKLOR_TPROXY -d 192.168.0.0/16 -j RETURN",
-        "iptables -t mangle -A DARKLOR_TPROXY -d 169.254.0.0/16 -j RETURN",
-        "iptables -t mangle -A DARKLOR_TPROXY -p tcp -m mark --mark 0x1/0x1 -j TPROXY --on-ip 127.0.0.1 --on-port " + port + " --tproxy-mark 0x1/0x1",
-        "iptables -t mangle -A DARKLOR_TPROXY -p udp --dport 53 -m mark --mark 0x1/0x1 -j TPROXY --on-ip 127.0.0.1 --on-port " + port + " --tproxy-mark 0x1/0x1",
-        "iptables -t mangle -A PREROUTING -j DARKLOR_TPROXY",
-        "iptables -t mangle -N DARKLOR_TPROXY_OUT",
-        "iptables -t mangle -F DARKLOR_TPROXY_OUT",
-        "iptables -t mangle -A DARKLOR_TPROXY_OUT -d 127.0.0.0/8 -j RETURN",
-        "iptables -t mangle -A DARKLOR_TPROXY_OUT -d 10.0.0.0/8 -j RETURN",
-        "iptables -t mangle -A DARKLOR_TPROXY_OUT -d 172.16.0.0/12 -j RETURN",
-        "iptables -t mangle -A DARKLOR_TPROXY_OUT -d 192.168.0.0/16 -j RETURN",
-        "iptables -t mangle -A DARKLOR_TPROXY_OUT -d 169.254.0.0/16 -j RETURN",
-        "iptables -t mangle -A DARKLOR_TPROXY_OUT -p tcp -m owner --uid-owner 10000-99999 -j MARK --set-mark 0x1/0x1",
-        "iptables -t mangle -A DARKLOR_TPROXY_OUT -p udp --dport 53 -m owner --uid-owner 10000-99999 -j MARK --set-mark 0x1/0x1",
-        "iptables -t mangle -A OUTPUT -j DARKLOR_TPROXY_OUT",
-        "ip rule add fwmark 1 lookup 100",
-        "ip route replace local 0.0.0.0/0 dev lo table 100",
-        "ip6tables -N DARKLOR_V6_DROP",
-        "ip6tables -F DARKLOR_V6_DROP",
-        "ip6tables -A DARKLOR_V6_DROP -d ::1/128 -j RETURN",
-        "ip6tables -A DARKLOR_V6_DROP -d fc00::/7 -j RETURN",
-        "ip6tables -A DARKLOR_V6_DROP -j DROP",
-        "ip6tables -A OUTPUT -m owner --uid-owner 10000-99999 -j DARKLOR_V6_DROP",
-        "start hev-socks5-tproxy " + SerializeProxyConfig(spec),
-        "iptables -D OUTPUT -m owner --uid-owner 10000-99999 -j DARKLOR_FAILCLOSED",
-        "iptables -F DARKLOR_FAILCLOSED",
-        "iptables -X DARKLOR_FAILCLOSED",
-        "ip6tables -D OUTPUT -m owner --uid-owner 10000-99999 -j DARKLOR_FAILCLOSED",
-        "ip6tables -F DARKLOR_FAILCLOSED",
-        "ip6tables -X DARKLOR_FAILCLOSED",
+    auto format_rule = [](const RuleStep& step) {
+        std::string s = JoinArgvSummary(step.argv);
+        constexpr std::string_view kSysBin = "/system/bin/";
+        if (s.rfind(kSysBin, 0) == 0) {
+            s.erase(0, kSysBin.size());
+        }
+        return s;
     };
+    std::vector<std::string> out;
+    for (const auto& step : BuildTproxyApplySteps(local_port)) {
+        out.push_back(format_rule(step));
+    }
+    out.push_back("start hev-socks5-tproxy " + SerializeProxyConfig(spec));
+    for (const auto& step : BuildFailClosedDisarmSteps()) {
+        out.push_back(format_rule(step));
+    }
+    return out;
 }
 
 std::string SerializeProxyConfig(const ProxySpec& spec) {
@@ -145,6 +132,49 @@ std::string SerializeProxyConfig(const ProxySpec& spec) {
          + "user=" + spec.user + "\n"
          + "pass=" + spec.pass + "\n"
          + "fail_closed=" + (spec.fail_closed ? "1" : "0") + "\n";
+}
+
+std::optional<ProxySpec> ParseProxyConfig(std::string_view raw) {
+    ProxySpec spec;
+    spec.scheme = "socks5";
+    spec.fail_closed = false;
+    bool saw_port = false;
+
+    size_t pos = 0;
+    while (pos < raw.size()) {
+        const size_t nl = raw.find('\n', pos);
+        std::string_view line = (nl == std::string_view::npos) ? raw.substr(pos) : raw.substr(pos, nl - pos);
+        pos = (nl == std::string_view::npos) ? raw.size() : nl + 1;
+        if (!line.empty() && line.back() == '\r') line.remove_suffix(1);
+        const size_t eq = line.find('=');
+        if (eq == std::string_view::npos) continue;
+        const std::string_view key = TrimAsciiWs(line.substr(0, eq));
+        const std::string_view val = TrimAsciiWs(line.substr(eq + 1));
+
+        if (key == "scheme") {
+            spec.scheme = std::string(val);
+        } else if (key == "host") {
+            spec.host = std::string(val);
+        } else if (key == "port") {
+            long long parsed = 0;
+            if (!ParseStrictLong(val, &parsed) || parsed <= 0 || parsed > 65535) {
+                return std::nullopt;
+            }
+            spec.port = static_cast<uint16_t>(parsed);
+            saw_port = true;
+        } else if (key == "user") {
+            spec.user = std::string(val);
+        } else if (key == "pass") {
+            spec.pass = std::string(val);
+        } else if (key == "fail_closed") {
+            spec.fail_closed = (val == "1" || val == "true" || val == "yes" || val == "TRUE" || val == "YES");
+        }
+    }
+
+    if (!saw_port || !ValidateProxySpec(spec)) {
+        return std::nullopt;
+    }
+    return spec;
 }
 
 std::string GenerateHevSocks5Yaml(const ProxySpec& spec, uint16_t local_port) {
@@ -184,95 +214,105 @@ std::string GenerateHevSocks5Yaml(const ProxySpec& spec, uint16_t local_port) {
 std::vector<RuleStep> BuildTproxyApplySteps(uint16_t local_port) {
     const std::string port = U64ToString(local_port);
     return {
-        {{kIptablesBin, "-t", "mangle", "-N", "DARKLOR_TPROXY"}, true},
-        {{kIptablesBin, "-t", "mangle", "-F", "DARKLOR_TPROXY"}, false},
-        {{kIptablesBin, "-t", "mangle", "-A", "DARKLOR_TPROXY", "-d", "127.0.0.0/8", "-j", "RETURN"}, false},
-        {{kIptablesBin, "-t", "mangle", "-A", "DARKLOR_TPROXY", "-d", "10.0.0.0/8", "-j", "RETURN"}, false},
-        {{kIptablesBin, "-t", "mangle", "-A", "DARKLOR_TPROXY", "-d", "172.16.0.0/12", "-j", "RETURN"}, false},
-        {{kIptablesBin, "-t", "mangle", "-A", "DARKLOR_TPROXY", "-d", "192.168.0.0/16", "-j", "RETURN"}, false},
-        {{kIptablesBin, "-t", "mangle", "-A", "DARKLOR_TPROXY", "-d", "169.254.0.0/16", "-j", "RETURN"}, false},
-        {{kIptablesBin, "-t", "mangle", "-A", "DARKLOR_TPROXY", "-p", "tcp", "-m", "mark", "--mark", "0x1/0x1",
-          "-j", "TPROXY", "--on-ip", "127.0.0.1", "--on-port", port, "--tproxy-mark", "0x1/0x1"}, false},
-        {{kIptablesBin, "-t", "mangle", "-A", "DARKLOR_TPROXY", "-p", "udp", "--dport", "53", "-m", "mark", "--mark", "0x1/0x1",
-          "-j", "TPROXY", "--on-ip", "127.0.0.1", "--on-port", port, "--tproxy-mark", "0x1/0x1"}, false},
-        {{kIptablesBin, "-t", "mangle", "-D", "PREROUTING", "-j", "DARKLOR_TPROXY"}, true},
-        {{kIptablesBin, "-t", "mangle", "-A", "PREROUTING", "-j", "DARKLOR_TPROXY"}, false},
+        // 1. IPv4 NAT REDIRECT for app UIDs (10000-99999): tunnels DNS (UDP 53, even if sent to LAN
+        //    router DNS) and all public TCP to 127.0.0.1:local_port without touching netd Fwmark.netId.
+        {{kIptablesBin, "-w", "-t", "nat", "-N", "oem_darklor_nat"}, true},
+        {{kIptablesBin, "-w", "-t", "nat", "-F", "oem_darklor_nat"}, false},
+        {{kIptablesBin, "-w", "-t", "nat", "-A", "oem_darklor_nat", "-d", "127.0.0.0/8", "-j", "RETURN"}, false},
+        {{kIptablesBin, "-w", "-t", "nat", "-A", "oem_darklor_nat", "-p", "udp", "--dport", "53",
+          "-j", "REDIRECT", "--to-ports", port}, false},
+        {{kIptablesBin, "-w", "-t", "nat", "-A", "oem_darklor_nat", "-d", "10.0.0.0/8", "-j", "RETURN"}, false},
+        {{kIptablesBin, "-w", "-t", "nat", "-A", "oem_darklor_nat", "-d", "172.16.0.0/12", "-j", "RETURN"}, false},
+        {{kIptablesBin, "-w", "-t", "nat", "-A", "oem_darklor_nat", "-d", "192.168.0.0/16", "-j", "RETURN"}, false},
+        {{kIptablesBin, "-w", "-t", "nat", "-A", "oem_darklor_nat", "-d", "169.254.0.0/16", "-j", "RETURN"}, false},
+        {{kIptablesBin, "-w", "-t", "nat", "-A", "oem_darklor_nat", "-d", "224.0.0.0/4", "-j", "RETURN"}, false},
+        {{kIptablesBin, "-w", "-t", "nat", "-A", "oem_darklor_nat", "-p", "tcp",
+          "-j", "REDIRECT", "--to-ports", port}, false},
+        {{kIptablesBin, "-w", "-t", "nat", "-D", "OUTPUT", "-m", "owner", "--uid-owner", "10000-99999",
+          "-j", "oem_darklor_nat"}, true},
+        {{kIptablesBin, "-w", "-t", "nat", "-I", "OUTPUT", "1", "-m", "owner", "--uid-owner", "10000-99999",
+          "-j", "oem_darklor_nat"}, false},
 
-        {{kIptablesBin, "-t", "mangle", "-N", "DARKLOR_TPROXY_OUT"}, true},
-        {{kIptablesBin, "-t", "mangle", "-F", "DARKLOR_TPROXY_OUT"}, false},
-        {{kIptablesBin, "-t", "mangle", "-A", "DARKLOR_TPROXY_OUT", "-d", "127.0.0.0/8", "-j", "RETURN"}, false},
-        {{kIptablesBin, "-t", "mangle", "-A", "DARKLOR_TPROXY_OUT", "-d", "10.0.0.0/8", "-j", "RETURN"}, false},
-        {{kIptablesBin, "-t", "mangle", "-A", "DARKLOR_TPROXY_OUT", "-d", "172.16.0.0/12", "-j", "RETURN"}, false},
-        {{kIptablesBin, "-t", "mangle", "-A", "DARKLOR_TPROXY_OUT", "-d", "192.168.0.0/16", "-j", "RETURN"}, false},
-        {{kIptablesBin, "-t", "mangle", "-A", "DARKLOR_TPROXY_OUT", "-d", "169.254.0.0/16", "-j", "RETURN"}, false},
-        {{kIptablesBin, "-t", "mangle", "-A", "DARKLOR_TPROXY_OUT", "-p", "tcp", "-m", "owner", "--uid-owner", "10000-99999",
-          "-j", "MARK", "--set-mark", "0x1/0x1"}, false},
-        {{kIptablesBin, "-t", "mangle", "-A", "DARKLOR_TPROXY_OUT", "-p", "udp", "--dport", "53", "-m", "owner", "--uid-owner", "10000-99999",
-          "-j", "MARK", "--set-mark", "0x1/0x1"}, false},
-        {{kIptablesBin, "-t", "mangle", "-D", "OUTPUT", "-j", "DARKLOR_TPROXY_OUT"}, true},
-        {{kIptablesBin, "-t", "mangle", "-A", "OUTPUT", "-j", "DARKLOR_TPROXY_OUT"}, false},
+        // 2. IPv4 UDP leak & QUIC (UDP 443) fast-reject so Cronet/Play Store/GMS/Google One
+        //    immediately fall back to TCP 443 through the proxy and WebRTC STUN never leaks direct IP.
+        {{kIptablesBin, "-w", "-N", "oem_darklor_udp"}, true},
+        {{kIptablesBin, "-w", "-F", "oem_darklor_udp"}, false},
+        {{kIptablesBin, "-w", "-A", "oem_darklor_udp", "-d", "127.0.0.0/8", "-j", "RETURN"}, false},
+        {{kIptablesBin, "-w", "-A", "oem_darklor_udp", "-p", "udp", "--dport", "53", "-j", "RETURN"}, false},
+        {{kIptablesBin, "-w", "-A", "oem_darklor_udp", "-d", "10.0.0.0/8", "-j", "RETURN"}, false},
+        {{kIptablesBin, "-w", "-A", "oem_darklor_udp", "-d", "172.16.0.0/12", "-j", "RETURN"}, false},
+        {{kIptablesBin, "-w", "-A", "oem_darklor_udp", "-d", "192.168.0.0/16", "-j", "RETURN"}, false},
+        {{kIptablesBin, "-w", "-A", "oem_darklor_udp", "-d", "169.254.0.0/16", "-j", "RETURN"}, false},
+        {{kIptablesBin, "-w", "-A", "oem_darklor_udp", "-d", "224.0.0.0/4", "-j", "RETURN"}, false},
+        {{kIptablesBin, "-w", "-A", "oem_darklor_udp", "-p", "udp",
+          "-j", "REJECT", "--reject-with", "icmp-port-unreachable"}, false},
+        {{kIptablesBin, "-w", "-D", "OUTPUT", "-p", "udp", "-m", "owner", "--uid-owner", "10000-99999",
+          "-j", "oem_darklor_udp"}, true},
+        {{kIptablesBin, "-w", "-I", "OUTPUT", "1", "-p", "udp", "-m", "owner", "--uid-owner", "10000-99999",
+          "-j", "oem_darklor_udp"}, false},
 
-        {{kIpBin, "rule", "del", "fwmark", "1", "lookup", "100"}, true},
-        {{kIpBin, "rule", "add", "fwmark", "1", "lookup", "100"}, false},
-        {{kIpBin, "route", "replace", "local", "0.0.0.0/0", "dev", "lo", "table", "100"}, false},
-
-        {{kIp6tablesBin, "-N", "DARKLOR_V6_DROP"}, true},
-        {{kIp6tablesBin, "-F", "DARKLOR_V6_DROP"}, false},
-        {{kIp6tablesBin, "-A", "DARKLOR_V6_DROP", "-d", "::1/128", "-j", "RETURN"}, false},
-        {{kIp6tablesBin, "-A", "DARKLOR_V6_DROP", "-d", "fc00::/7", "-j", "RETURN"}, false},
-        {{kIp6tablesBin, "-A", "DARKLOR_V6_DROP", "-j", "DROP"}, false},
-        {{kIp6tablesBin, "-D", "OUTPUT", "-m", "owner", "--uid-owner", "10000-99999", "-j", "DARKLOR_V6_DROP"}, true},
-        {{kIp6tablesBin, "-A", "OUTPUT", "-m", "owner", "--uid-owner", "10000-99999", "-j", "DARKLOR_V6_DROP"}, false},
+        // 3. IPv6 app traffic block (Happy Eyeballs TCP reset + UDP drop so IPv6 never leaks).
+        {{kIp6tablesBin, "-w", "-N", "oem_darklor_v6"}, true},
+        {{kIp6tablesBin, "-w", "-F", "oem_darklor_v6"}, false},
+        {{kIp6tablesBin, "-w", "-A", "oem_darklor_v6", "-d", "::1/128", "-j", "RETURN"}, false},
+        {{kIp6tablesBin, "-w", "-A", "oem_darklor_v6", "-d", "fc00::/7", "-j", "RETURN"}, false},
+        {{kIp6tablesBin, "-w", "-A", "oem_darklor_v6", "-d", "fe80::/10", "-j", "RETURN"}, false},
+        {{kIp6tablesBin, "-w", "-A", "oem_darklor_v6", "-p", "tcp",
+          "-j", "REJECT", "--reject-with", "tcp-reset"}, false},
+        {{kIp6tablesBin, "-w", "-A", "oem_darklor_v6", "-j", "DROP"}, false},
+        {{kIp6tablesBin, "-w", "-D", "OUTPUT", "-m", "owner", "--uid-owner", "10000-99999",
+          "-j", "oem_darklor_v6"}, true},
+        {{kIp6tablesBin, "-w", "-I", "OUTPUT", "1", "-m", "owner", "--uid-owner", "10000-99999",
+          "-j", "oem_darklor_v6"}, false},
     };
 }
 
 std::vector<RuleStep> BuildFailClosedArmSteps() {
     return {
-        {{kIptablesBin, "-N", "DARKLOR_FAILCLOSED"}, true},
-        {{kIptablesBin, "-F", "DARKLOR_FAILCLOSED"}, false},
-        {{kIptablesBin, "-A", "DARKLOR_FAILCLOSED", "-d", "127.0.0.0/8", "-j", "RETURN"}, false},
-        {{kIptablesBin, "-A", "DARKLOR_FAILCLOSED", "-d", "10.0.0.0/8", "-j", "RETURN"}, false},
-        {{kIptablesBin, "-A", "DARKLOR_FAILCLOSED", "-d", "172.16.0.0/12", "-j", "RETURN"}, false},
-        {{kIptablesBin, "-A", "DARKLOR_FAILCLOSED", "-d", "192.168.0.0/16", "-j", "RETURN"}, false},
-        {{kIptablesBin, "-A", "DARKLOR_FAILCLOSED", "-p", "tcp", "-j", "REJECT", "--reject-with", "tcp-reset"}, false},
-        {{kIptablesBin, "-A", "DARKLOR_FAILCLOSED", "-j", "DROP"}, false},
-        {{kIptablesBin, "-D", "OUTPUT", "-m", "owner", "--uid-owner", "10000-99999", "-j", "DARKLOR_FAILCLOSED"}, true},
-        {{kIptablesBin, "-A", "OUTPUT", "-m", "owner", "--uid-owner", "10000-99999", "-j", "DARKLOR_FAILCLOSED"}, false},
+        {{kIptablesBin, "-w", "-N", "oem_darklor_fc"}, true},
+        {{kIptablesBin, "-w", "-F", "oem_darklor_fc"}, false},
+        {{kIptablesBin, "-w", "-A", "oem_darklor_fc", "-d", "127.0.0.0/8", "-j", "RETURN"}, false},
+        {{kIptablesBin, "-w", "-A", "oem_darklor_fc", "-d", "10.0.0.0/8", "-j", "RETURN"}, false},
+        {{kIptablesBin, "-w", "-A", "oem_darklor_fc", "-d", "172.16.0.0/12", "-j", "RETURN"}, false},
+        {{kIptablesBin, "-w", "-A", "oem_darklor_fc", "-d", "192.168.0.0/16", "-j", "RETURN"}, false},
+        {{kIptablesBin, "-w", "-A", "oem_darklor_fc", "-p", "tcp", "-j", "REJECT", "--reject-with", "tcp-reset"}, false},
+        {{kIptablesBin, "-w", "-A", "oem_darklor_fc", "-j", "DROP"}, false},
+        {{kIptablesBin, "-w", "-D", "OUTPUT", "-m", "owner", "--uid-owner", "10000-99999", "-j", "oem_darklor_fc"}, true},
+        {{kIptablesBin, "-w", "-I", "OUTPUT", "1", "-m", "owner", "--uid-owner", "10000-99999", "-j", "oem_darklor_fc"}, false},
 
-        {{kIp6tablesBin, "-N", "DARKLOR_FAILCLOSED"}, true},
-        {{kIp6tablesBin, "-F", "DARKLOR_FAILCLOSED"}, false},
-        {{kIp6tablesBin, "-A", "DARKLOR_FAILCLOSED", "-d", "::1/128", "-j", "RETURN"}, false},
-        {{kIp6tablesBin, "-A", "DARKLOR_FAILCLOSED", "-d", "fc00::/7", "-j", "RETURN"}, false},
-        {{kIp6tablesBin, "-A", "DARKLOR_FAILCLOSED", "-j", "DROP"}, false},
-        {{kIp6tablesBin, "-D", "OUTPUT", "-m", "owner", "--uid-owner", "10000-99999", "-j", "DARKLOR_FAILCLOSED"}, true},
-        {{kIp6tablesBin, "-A", "OUTPUT", "-m", "owner", "--uid-owner", "10000-99999", "-j", "DARKLOR_FAILCLOSED"}, false},
+        {{kIp6tablesBin, "-w", "-N", "oem_darklor_fc"}, true},
+        {{kIp6tablesBin, "-w", "-F", "oem_darklor_fc"}, false},
+        {{kIp6tablesBin, "-w", "-A", "oem_darklor_fc", "-d", "::1/128", "-j", "RETURN"}, false},
+        {{kIp6tablesBin, "-w", "-A", "oem_darklor_fc", "-d", "fc00::/7", "-j", "RETURN"}, false},
+        {{kIp6tablesBin, "-w", "-A", "oem_darklor_fc", "-d", "fe80::/10", "-j", "RETURN"}, false},
+        {{kIp6tablesBin, "-w", "-A", "oem_darklor_fc", "-j", "DROP"}, false},
+        {{kIp6tablesBin, "-w", "-D", "OUTPUT", "-m", "owner", "--uid-owner", "10000-99999", "-j", "oem_darklor_fc"}, true},
+        {{kIp6tablesBin, "-w", "-I", "OUTPUT", "1", "-m", "owner", "--uid-owner", "10000-99999", "-j", "oem_darklor_fc"}, false},
     };
 }
 
 std::vector<RuleStep> BuildFailClosedDisarmSteps() {
     return {
-        {{kIptablesBin, "-D", "OUTPUT", "-m", "owner", "--uid-owner", "10000-99999", "-j", "DARKLOR_FAILCLOSED"}, true},
-        {{kIptablesBin, "-F", "DARKLOR_FAILCLOSED"}, true},
-        {{kIptablesBin, "-X", "DARKLOR_FAILCLOSED"}, true},
-        {{kIp6tablesBin, "-D", "OUTPUT", "-m", "owner", "--uid-owner", "10000-99999", "-j", "DARKLOR_FAILCLOSED"}, true},
-        {{kIp6tablesBin, "-F", "DARKLOR_FAILCLOSED"}, true},
-        {{kIp6tablesBin, "-X", "DARKLOR_FAILCLOSED"}, true},
+        {{kIptablesBin, "-w", "-D", "OUTPUT", "-m", "owner", "--uid-owner", "10000-99999", "-j", "oem_darklor_fc"}, true},
+        {{kIptablesBin, "-w", "-F", "oem_darklor_fc"}, true},
+        {{kIptablesBin, "-w", "-X", "oem_darklor_fc"}, true},
+        {{kIp6tablesBin, "-w", "-D", "OUTPUT", "-m", "owner", "--uid-owner", "10000-99999", "-j", "oem_darklor_fc"}, true},
+        {{kIp6tablesBin, "-w", "-F", "oem_darklor_fc"}, true},
+        {{kIp6tablesBin, "-w", "-X", "oem_darklor_fc"}, true},
     };
 }
 
 std::vector<RuleStep> BuildTproxyTeardownSteps() {
     return {
-        {{kIptablesBin, "-t", "mangle", "-D", "PREROUTING", "-j", "DARKLOR_TPROXY"}, true},
-        {{kIptablesBin, "-t", "mangle", "-F", "DARKLOR_TPROXY"}, true},
-        {{kIptablesBin, "-t", "mangle", "-X", "DARKLOR_TPROXY"}, true},
-        {{kIptablesBin, "-t", "mangle", "-D", "OUTPUT", "-j", "DARKLOR_TPROXY_OUT"}, true},
-        {{kIptablesBin, "-t", "mangle", "-F", "DARKLOR_TPROXY_OUT"}, true},
-        {{kIptablesBin, "-t", "mangle", "-X", "DARKLOR_TPROXY_OUT"}, true},
-        {{kIpBin, "route", "del", "local", "0.0.0.0/0", "dev", "lo", "table", "100"}, true},
-        {{kIpBin, "rule", "del", "fwmark", "1", "lookup", "100"}, true},
-        {{kIp6tablesBin, "-D", "OUTPUT", "-m", "owner", "--uid-owner", "10000-99999", "-j", "DARKLOR_V6_DROP"}, true},
-        {{kIp6tablesBin, "-F", "DARKLOR_V6_DROP"}, true},
-        {{kIp6tablesBin, "-X", "DARKLOR_V6_DROP"}, true},
+        {{kIptablesBin, "-w", "-t", "nat", "-D", "OUTPUT", "-m", "owner", "--uid-owner", "10000-99999", "-j", "oem_darklor_nat"}, true},
+        {{kIptablesBin, "-w", "-t", "nat", "-F", "oem_darklor_nat"}, true},
+        {{kIptablesBin, "-w", "-t", "nat", "-X", "oem_darklor_nat"}, true},
+        {{kIptablesBin, "-w", "-D", "OUTPUT", "-p", "udp", "-m", "owner", "--uid-owner", "10000-99999", "-j", "oem_darklor_udp"}, true},
+        {{kIptablesBin, "-w", "-F", "oem_darklor_udp"}, true},
+        {{kIptablesBin, "-w", "-X", "oem_darklor_udp"}, true},
+        {{kIp6tablesBin, "-w", "-D", "OUTPUT", "-m", "owner", "--uid-owner", "10000-99999", "-j", "oem_darklor_v6"}, true},
+        {{kIp6tablesBin, "-w", "-F", "oem_darklor_v6"}, true},
+        {{kIp6tablesBin, "-w", "-X", "oem_darklor_v6"}, true},
     };
 }
 
@@ -292,7 +332,7 @@ TproxyManager::TproxyManager(std::string config_dir,
     if (config_dir_.empty()) {
         config_dir_ = "/cache/darklor";
     }
-    ProcessRunner defaults = DefaultProcessRunner();
+    ProcessRunner defaults = DefaultProcessRunner("hev-socks5-tproxy");
     if (!runner_.run) runner_.run = std::move(defaults.run);
     if (!runner_.spawn) runner_.spawn = std::move(defaults.spawn);
     if (!runner_.stop) runner_.stop = std::move(defaults.stop);
@@ -448,7 +488,7 @@ TproxyResult TproxyManager::Apply(const ProxySpec& spec) {
         return res;
     }
 
-    // Disarm fail-closed ONLY after TPROXY rules and hev-socks5-tproxy are both confirmed live.
+    // Disarm fail-closed ONLY after transparent proxy rules and hev-socks5-tproxy are both confirmed live.
     (void)RunSteps(BuildFailClosedDisarmSteps(), &applied_rules, nullptr);
 
     res.ok = true;
@@ -464,14 +504,14 @@ TproxyResult TproxyManager::Clear(bool keep_fail_closed) {
     bool fail_closed_armed = false;
     std::string failed_step;
 
-    // 1. Arm fail-closed BEFORE removing TPROXY rules or killing the proxy process.
+    // 1. Arm fail-closed BEFORE removing proxy rules or killing the proxy process.
     if (keep_fail_closed) {
         fail_closed_armed = RunSteps(BuildFailClosedArmSteps(), nullptr, &failed_step);
     } else {
         (void)RunSteps(BuildFailClosedDisarmSteps(), nullptr, nullptr);
     }
 
-    // 2. Remove TPROXY mangle/route/v6 rules cleanly (best-effort for partial states).
+    // 2. Remove NAT/UDP/IPv6 proxy chains cleanly (best-effort for partial states).
     (void)RunSteps(BuildTproxyTeardownSteps(), nullptr, nullptr);
 
     // 3. Stop running hev-socks5-tproxy process and clean PID file.

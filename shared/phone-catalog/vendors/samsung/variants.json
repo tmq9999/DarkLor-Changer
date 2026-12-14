@@ -1,0 +1,82 @@
+[
+  {
+    "model": "SHW-M100S",
+    "phone_id": "samsung.galaxy-a",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "sam_galaxy_a"
+        ],
+        "first": "2010-04-01",
+        "last": "2010-04-30",
+        "market": "KR",
+        "precision": "month"
+      }
+    ],
+    "variant_id": "samsung.shw-m100s.kr"
+  },
+  {
+    "model": "SHW-M460D",
+    "phone_id": "samsung.galaxy-ace-plus",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "sam_ace_plus"
+        ],
+        "first": "2012-11-19",
+        "last": "2012-11-19",
+        "market": "KR",
+        "precision": "day"
+      }
+    ],
+    "variant_id": "samsung.shw-m460d.kr"
+  },
+  {
+    "model": "SHW-M130K",
+    "phone_id": "samsung.galaxy-k",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "sam_galaxy_k"
+        ],
+        "first": "2010-10-01",
+        "last": "2010-10-31",
+        "market": "KR",
+        "precision": "month"
+      }
+    ],
+    "variant_id": "samsung.shw-m130k.kr"
+  },
+  {
+    "model": "SHW-M340D",
+    "phone_id": "samsung.galaxy-m-style",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "sam_mstyle"
+        ],
+        "first": "2012-07-26",
+        "last": "2012-07-26",
+        "market": "KR",
+        "precision": "day"
+      }
+    ],
+    "variant_id": "samsung.shw-m340d.kr"
+  },
+  {
+    "model": "SHW-M130L",
+    "phone_id": "samsung.galaxy-u",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "sam_galaxy_u"
+        ],
+        "first": "2010-08-01",
+        "last": "2010-08-31",
+        "market": "KR",
+        "precision": "month"
+      }
+    ],
+    "variant_id": "samsung.shw-m130l.kr"
+  }
+]

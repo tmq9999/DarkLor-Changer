@@ -283,7 +283,17 @@ diff --git a/packages/SettingsProvider/src/com/android/providers/settings/Databa
 index 62fff96..2f083cf 100644
 --- a/packages/SettingsProvider/src/com/android/providers/settings/DatabaseHelper.java
 +++ b/packages/SettingsProvider/src/com/android/providers/settings/DatabaseHelper.java
-@@ -2446,7 +2446,7 @@ class DatabaseHelper extends SQLiteOpenHelper {
+@@ -2263,8 +2263,7 @@ class DatabaseHelper extends SQLiteOpenHelper {
+             loadBooleanSetting(stmt, Settings.System.SCREEN_BRIGHTNESS_MODE,
+                     R.bool.def_screen_brightness_automatic_mode);
+ 
+-            loadBooleanSetting(stmt, Settings.System.ACCELEROMETER_ROTATION,
+-                    R.bool.def_accelerometer_rotation);
++            loadSetting(stmt, Settings.System.ACCELEROMETER_ROTATION, 0);
+ 
+             loadIntegerSetting(stmt, Settings.System.USER_ROTATION, R.integer.def_user_rotation);
+ 
+@@ -2446,7 +2445,7 @@ class DatabaseHelper extends SQLiteOpenHelper {
              loadSetting(stmt, Settings.Global.STAY_ON_WHILE_PLUGGED_IN,
                      ("1".equals(SystemProperties.get("ro.boot.qemu"))
                          || res.getBoolean(R.bool.def_stay_on_while_plugged_in))

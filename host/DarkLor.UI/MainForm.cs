@@ -23,14 +23,15 @@ public sealed class MainForm : Form
     private readonly DevicesChangeTab _devicesTab;
     private readonly BackupRestoreTab _backupTab;
     private readonly ApiSettingsTab _apiTab;
+    private readonly Dictionary<string, Dialogs.RemoteScreenForm> _openViewers = new(StringComparer.OrdinalIgnoreCase);
 
     public int TabCount => _tabs.TabCount;
 
     public MainForm(HostServices? services = null, string? configPath = null)
     {
         Text = "DarkLor Changer — Rootless Android Fleet Controller";
-        Size = new Size(1380, 880);
-        MinimumSize = new Size(1160, 740);
+        Size = new Size(1340, 840);
+        MinimumSize = new Size(1000, 660);
         StartPosition = FormStartPosition.CenterScreen;
         BackColor = DarkLorTheme.BgApp;
         ForeColor = DarkLorTheme.TextPrimary;
@@ -55,7 +56,7 @@ public sealed class MainForm : Form
 
         // Only 3 clean, purposeful tabs — all small device utilities live in right-click Context Menu!
         _devicesTab = new DevicesChangeTab(_services, _fleet, _prefs);
-        _backupTab = new BackupRestoreTab(_services);
+        _backupTab = new BackupRestoreTab(_services, enableVerifiedBackupRestore: true);
         _apiTab = new ApiSettingsTab(_services, _prefs);
 
         _tabs.Dock = DockStyle.Fill;
@@ -108,15 +109,20 @@ public sealed class MainForm : Form
         var header = new Panel
         {
             Dock = DockStyle.Top,
-            Height = 42,
+            Height = 40,
             BackColor = DarkLorTheme.BgHeader,
-            Padding = new Padding(12, 0, 12, 0),
+            Padding = new Padding(14, 0, 14, 1),
+        };
+        header.Paint += (_, e) =>
+        {
+            using var pen = new Pen(DarkLorTheme.Border, 1f);
+            e.Graphics.DrawLine(pen, 0, header.Height - 1, header.Width, header.Height - 1);
         };
 
         var leftFlow = new FlowLayoutPanel
         {
             Dock = DockStyle.Left,
-            Width = 920,
+            Width = 760,
             FlowDirection = FlowDirection.LeftToRight,
             WrapContents = false,
             BackColor = Color.Transparent,
@@ -129,27 +135,18 @@ public sealed class MainForm : Form
             AutoSize = true,
             Font = DarkLorTheme.TitleFont,
             ForeColor = DarkLorTheme.AccentBlue,
-            Margin = new Padding(0, 4, 14, 0),
+            Margin = new Padding(0, 3, 12, 0),
         };
-
-        var btnAllMenu = new Button { Text = "Tác vụ hàng loạt ▾", Margin = new Padding(2, 0, 6, 0) };
-        DarkLorTheme.StyleButton(btnAllMenu, DarkLorTheme.BgElevated, 138, 28);
-        var batchMenu = BuildBatchContextMenu();
-        btnAllMenu.Click += (_, _) => batchMenu.Show(btnAllMenu, new Point(0, btnAllMenu.Height));
-
-        var btnCatalog = new Button { Text = "Danh mục 4,091", Margin = new Padding(2, 0, 6, 0) };
-        DarkLorTheme.StyleButton(btnCatalog, DarkLorTheme.BgElevated, 122, 28);
-        btnCatalog.Click += (_, _) => _devicesTab.OpenCatalogBrowser();
 
         var sub = new Label
         {
-            Text = "Rootless LineageOS 20.0 · 5-Layer Spoofing · Kernel TPROXY",
+            Text = "Samsung S9+ Rootless Fleet Controller · 5-Layer Spoofing · Zero-ADB",
             AutoSize = true,
             ForeColor = DarkLorTheme.TextMuted,
             Font = DarkLorTheme.SmallFont,
-            Margin = new Padding(10, 7, 0, 0),
+            Margin = new Padding(4, 7, 0, 0),
         };
-        leftFlow.Controls.AddRange(new Control[] { brand, btnAllMenu, btnCatalog, sub });
+        leftFlow.Controls.AddRange(new Control[] { brand, sub });
 
         var rightFlow = new FlowLayoutPanel
         {
@@ -197,47 +194,6 @@ public sealed class MainForm : Form
         return header;
     }
 
-    private ContextMenuStrip BuildBatchContextMenu()
-    {
-        var menu = new ContextMenuStrip
-        {
-            BackColor = DarkLorTheme.BgElevated,
-            ForeColor = DarkLorTheme.TextPrimary,
-            ShowImageMargin = false,
-        };
-        void Add(string text, Func<Task> action)
-        {
-            var item = new ToolStripMenuItem(text) { ForeColor = DarkLorTheme.TextPrimary };
-            item.Click += async (_, _) => await action();
-            menu.Items.Add(item);
-        }
-
-        Add("Chọn tất cả thiết bị", () => { _fleet.SelectAllRows(true); return Task.CompletedTask; });
-        Add("Bỏ chọn tất cả", () => { _fleet.SelectAllRows(false); return Task.CompletedTask; });
-        menu.Items.Add(new ToolStripSeparator());
-        Add("Remote Scrcpy TẤT CẢ máy đã chọn", () =>
-        {
-            foreach (var s in _fleet.CheckedSerials) LaunchScrcpy(s);
-            return Task.CompletedTask;
-        });
-        Add("Cài APK/XAPK lên TẤT CẢ máy đã chọn...", async () => await InstallApkOnDevicesAsync(_fleet.CheckedSerials));
-        Add("Update Integrity (Auto Keybox/PIF) TẤT CẢ máy đã chọn", async () =>
-        {
-            foreach (var s in _fleet.CheckedSerials) await UpdateIntegrityForDeviceAsync(s);
-        });
-        Add("Xóa Proxy TẤT CẢ máy đã chọn", async () =>
-        {
-            foreach (var s in _fleet.CheckedSerials) await _devicesTab.ClearProxyForSerialAsync(s);
-        });
-        Add("Copy tất cả Serial", () =>
-        {
-            if (_fleet.DeviceRows.Count > 0)
-                Clipboard.SetText(string.Join(Environment.NewLine, _fleet.DeviceRows));
-            return Task.CompletedTask;
-        });
-        return menu;
-    }
-
     private void WireEvents()
     {
         _fleet.OnlineCountChanged += count =>
@@ -249,8 +205,6 @@ public sealed class MainForm : Form
 
         _fleet.SelectedDeviceChanged += serial => _backupTab.SetTargetDevice(serial);
         _apiTab.CatalogSynced += profiles => _devicesTab.ReplaceCatalog(profiles);
-        _fleet.BatchChangeRequested += async (serials, randomFresh, deepWipe) =>
-            await _devicesTab.ChangeBatchAsync(serials, randomFresh, deepWipe);
         _fleet.SingleChangeRequested += async s => await _devicesTab.ChangeSingleAsync(s, false, false);
         _fleet.SingleRandomChangeRequested += async s => await _devicesTab.ChangeSingleAsync(s, true, false);
         _fleet.SingleDeepWipeChangeRequested += async s => await _devicesTab.ChangeSingleAsync(s, false, true);
@@ -275,12 +229,21 @@ public sealed class MainForm : Form
         _apiTab.ApiStateChanged += (running, port) =>
         {
             _btnQuickApi.Text = running ? $"API: {port}" : "API: OFF";
-            _btnQuickApi.BackColor = running ? DarkLorTheme.AccentGreen : DarkLorTheme.BgElevated;
+            DarkLorTheme.StyleButton(_btnQuickApi, running ? DarkLorTheme.AccentBlue : DarkLorTheme.BgElevated, 108, 28);
         };
     }
 
     private async void LaunchScrcpy(string serial)
     {
+        if (_openViewers.TryGetValue(serial, out var existing) && !existing.IsDisposed)
+        {
+            if (existing.WindowState == FormWindowState.Minimized)
+                existing.WindowState = FormWindowState.Normal;
+            existing.BringToFront();
+            existing.Activate();
+            return;
+        }
+
         // Zero-ADB Direct TCP Scrcpy when device is on USB-Direct or LAN.
         var ep = _services?.Backend.GetEndpoint(serial);
         if (_services != null && ep is { IsDirectTcp: true })
@@ -289,15 +252,35 @@ public sealed class MainForm : Form
             {
                 _fleet.SetRowMessage(serial, $"Đang kết nối Scrcpy ({ep.TransportLabel})...");
                 var jarPath = DarkLorTheme.ResolveAssetPath("scrcpy-server.jar");
-                var session = new DarkLor.Scrcpy.ScrcpyDeviceSession(
-                    ct => _services.Backend.ConnectAsync(serial, ct),
-                    serial,
-                    new DarkLor.Scrcpy.ScrcpyServerOptions { TunnelForward = true, MaxSize = 720, MaxFps = 30 },
-                    jarPath);
-                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-                await session.ConnectAsync(cts.Token);
-                var form = new DarkLor.UI.Dialogs.RemoteScreenForm(session);
-                form.FormClosed += async (_, _) => await session.DisposeAsync();
+                async Task<DarkLor.Scrcpy.ScrcpyDeviceSession> ConnectScrcpySessionAsync(CancellationToken token)
+                {
+                    // Re-discover USB-Direct / LAN endpoints on reconnect so IP changes after reboot are picked up seamlessly.
+                    try { await _services.DeviceManager.ScanDevicesAsync(token); } catch { }
+                    var s = new DarkLor.Scrcpy.ScrcpyDeviceSession(
+                        ct => _services.Backend.ConnectAsync(serial, ct),
+                        serial,
+                        new DarkLor.Scrcpy.ScrcpyServerOptions
+                        {
+                            TunnelForward = true,
+                            MaxSize = 960,
+                            MaxFps = 60,
+                            VideoBitRate = 6_000_000,
+                        },
+                        jarPath);
+                    using var attemptCts = CancellationTokenSource.CreateLinkedTokenSource(token);
+                    attemptCts.CancelAfter(TimeSpan.FromSeconds(15));
+                    await s.ConnectAsync(attemptCts.Token);
+                    return s;
+                }
+
+                var session = await ConnectScrcpySessionAsync(CancellationToken.None);
+                var form = new DarkLor.UI.Dialogs.RemoteScreenForm(session, sessionFactory: ConnectScrcpySessionAsync);
+                _openViewers[serial] = form;
+                form.FormClosed += (_, _) =>
+                {
+                    _openViewers.Remove(serial);
+                    if (!IsDisposed) _fleet.SetRowMessage(serial, $"Scrcpy ({ep.TransportLabel}) đã đóng");
+                };
                 form.Show(this);
                 _fleet.SetRowMessage(serial, $"Scrcpy ({ep.TransportLabel}) đang chạy");
                 _apiTab.AppendLog($"Mở Scrcpy Zero-ADB [{serial}] qua {ep.TransportLabel} ({ep.Host})");
@@ -502,6 +485,7 @@ public sealed class MainForm : Form
 
     private static TabPage MakeTabPage(string title, Control child)
     {
+        child.Dock = DockStyle.Fill;
         var page = new TabPage(title) { BackColor = DarkLorTheme.BgApp, ForeColor = DarkLorTheme.TextPrimary, Padding = new Padding(0) };
         page.Controls.Add(child);
         return page;
@@ -521,6 +505,10 @@ public sealed class MainForm : Form
             _tabs.TabPages[1].Text = "Backup & Restore";
             _tabs.TabPages[2].Text = "Settings & API";
         }
+        _fleet.ApplyLocalization();
+        _devicesTab.ApplyLocalization();
+        _backupTab.ApplyLocalization();
+        _apiTab.ApplyLocalization();
     }
 
     protected override void OnFormClosing(FormClosingEventArgs e)

@@ -1,0 +1,158 @@
+[
+  {
+    "channel": "stable",
+    "field_sources": {
+      "brand": [
+        "demo.one-stable-demo.1-sample"
+      ],
+      "build_id": [
+        "demo.one-stable-demo.1-sample"
+      ],
+      "device": [
+        "demo.one-stable-demo.1-sample"
+      ],
+      "incremental": [
+        "demo.one-stable-demo.1-sample"
+      ],
+      "manufacturer": [
+        "demo.one-stable-demo.1-sample"
+      ],
+      "market_name": [
+        "demo.one-stable-demo.1-sample"
+      ],
+      "model": [
+        "demo.one-stable-demo.1-sample"
+      ],
+      "product": [
+        "demo.one-stable-demo.1-sample"
+      ],
+      "release": [
+        "demo.one-stable-demo.1-sample"
+      ],
+      "sdk": [
+        "demo.one-stable-demo.1-sample"
+      ]
+    },
+    "props": {
+      "brand": "Fixture",
+      "build_id": "demo.1",
+      "device": "test",
+      "incremental": "sample",
+      "manufacturer": "Fixture",
+      "market_name": "Demo",
+      "model": "Test",
+      "product": "sample",
+      "release": "12",
+      "sdk": 32
+    },
+    "release_evidence_ids": [
+      "demo.one-stable-demo.1-sample"
+    ],
+    "released_on": "2026-12-14",
+    "variant_id": "demo.one"
+  },
+  {
+    "channel": "stable",
+    "field_sources": {
+      "brand": [
+        "demo.one-stable-demo.2-sample"
+      ],
+      "build_id": [
+        "demo.one-stable-demo.2-sample"
+      ],
+      "device": [
+        "demo.one-stable-demo.2-sample"
+      ],
+      "incremental": [
+        "demo.one-stable-demo.2-sample"
+      ],
+      "manufacturer": [
+        "demo.one-stable-demo.2-sample"
+      ],
+      "market_name": [
+        "demo.one-stable-demo.2-sample"
+      ],
+      "model": [
+        "demo.one-stable-demo.2-sample"
+      ],
+      "product": [
+        "demo.one-stable-demo.2-sample"
+      ],
+      "release": [
+        "demo.one-stable-demo.2-sample"
+      ],
+      "sdk": [
+        "demo.one-stable-demo.2-sample"
+      ]
+    },
+    "props": {
+      "brand": "Fixture",
+      "build_id": "demo.2",
+      "device": "test",
+      "incremental": "sample",
+      "manufacturer": "Fixture",
+      "market_name": "Demo",
+      "model": "Test",
+      "product": "sample",
+      "release": "12",
+      "sdk": 32
+    },
+    "release_evidence_ids": [
+      "demo.one-stable-demo.2-sample"
+    ],
+    "released_on": "2026-12-14",
+    "variant_id": "demo.one"
+  },
+  {
+    "channel": "beta",
+    "field_sources": {
+      "brand": [
+        "demo.two-beta-demo.1-sample"
+      ],
+      "build_id": [
+        "demo.two-beta-demo.1-sample"
+      ],
+      "device": [
+        "demo.two-beta-demo.1-sample"
+      ],
+      "incremental": [
+        "demo.two-beta-demo.1-sample"
+      ],
+      "manufacturer": [
+        "demo.two-beta-demo.1-sample"
+      ],
+      "market_name": [
+        "demo.two-beta-demo.1-sample"
+      ],
+      "model": [
+        "demo.two-beta-demo.1-sample"
+      ],
+      "product": [
+        "demo.two-beta-demo.1-sample"
+      ],
+      "release": [
+        "demo.two-beta-demo.1-sample"
+      ],
+      "sdk": [
+        "demo.two-beta-demo.1-sample"
+      ]
+    },
+    "props": {
+      "brand": "Fixture",
+      "build_id": "demo.1",
+      "device": "test",
+      "incremental": "sample",
+      "manufacturer": "Fixture",
+      "market_name": "Demo",
+      "model": "Test",
+      "product": "sample",
+      "release": "12",
+      "sdk": 32
+    },
+    "release_evidence_ids": [
+      "demo.two-beta-demo.1-sample"
+    ],
+    "released_on": "2026-12-14",
+    "variant_id": "demo.two"
+  }
+]

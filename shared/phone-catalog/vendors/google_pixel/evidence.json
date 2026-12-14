@@ -1,0 +1,68 @@
+{
+  "pixel_compatibility": {
+    "captured_on": "2026-12-14",
+    "path": "evidence/pixel_compatibility.html",
+    "sha256": "7ae4de989f8993ee8bafaa498b23b4db51e9f9d2a3771df7ac8be46c403c58ea",
+    "url": "https://support.google.com/pixelphone/answer/10082009?hl=en"
+  },
+  "pixel_earlier": {
+    "captured_on": "2026-12-14",
+    "path": "evidence/pixel_earlier.html",
+    "sha256": "0d7d73266c8aad707086b30b28b4c7a76fd8df17b8fbc6ff9d18598851e6ea6c",
+    "url": "https://support.google.com/pixelphone/answer/16043605?hl=en"
+  },
+  "pixel_fi": {
+    "captured_on": "2026-12-14",
+    "path": "evidence/pixel_fi.html",
+    "sha256": "baec7c2ebd45c3c9cc2b61a676995689c125293dc30c77fba02bd071418539ec",
+    "url": "https://support.google.com/fi/answer/6224695?hl=en"
+  },
+  "pixel_hac": {
+    "captured_on": "2026-12-14",
+    "path": "evidence/pixel_hac.html",
+    "sha256": "93e0a9ac6bcaaaf0f68b7ad7be89c7ca0ef6e307465beecf9a329efd9b1f7092",
+    "url": "https://support.google.com/pixelphone/answer/9393002?hl=en"
+  },
+  "pixel_reg_10": {
+    "captured_on": "2026-12-14",
+    "path": "evidence/pixel_reg_10.html",
+    "sha256": "8bd8d918029a739fd658d9a244ee6562e41f89744c95d24e412a4fbc7f762d03",
+    "url": "https://support.google.com/pixelphone/answer/16275254?hl=en"
+  },
+  "pixel_reg_6": {
+    "captured_on": "2026-12-14",
+    "path": "evidence/pixel_reg_6.html",
+    "sha256": "87d415e5a83e0046fa9659ca409b703f2c18b92b7da9554e79568060c58cbb25",
+    "url": "https://support.google.com/pixelphone/answer/10937646?hl=en"
+  },
+  "pixel_reg_7": {
+    "captured_on": "2026-12-14",
+    "path": "evidence/pixel_reg_7.html",
+    "sha256": "ebf01e1d368cb149859a6b23d1f93b0095231dcfe220c409ffa5148a3c8e95be",
+    "url": "https://support.google.com/pixelphone/answer/12164747?hl=en"
+  },
+  "pixel_reg_7a": {
+    "captured_on": "2026-12-14",
+    "path": "evidence/pixel_reg_7a.html",
+    "sha256": "d171d3862fce506803b71da3579aa3069574f0eecb40f13c01eab79b2731e059",
+    "url": "https://support.google.com/pixelphone/answer/13014099?hl=en"
+  },
+  "pixel_reg_8": {
+    "captured_on": "2026-12-14",
+    "path": "evidence/pixel_reg_8.html",
+    "sha256": "c5a964e5e3dc3f1246675c6c0ec802674a9a8c172299ba012d0b97f4148b0663",
+    "url": "https://support.google.com/pixelphone/answer/13662136?hl=en"
+  },
+  "pixel_reg_8a": {
+    "captured_on": "2026-12-14",
+    "path": "evidence/pixel_reg_8a.html",
+    "sha256": "aa762253771d7806f53a46cb14d192513e3c5fab05171a4f61ed86b8b8d5d3c5",
+    "url": "https://support.google.com/pixelphone/answer/14164796?hl=en"
+  },
+  "pixel_reg_fold": {
+    "captured_on": "2026-12-14",
+    "path": "evidence/pixel_reg_fold.html",
+    "sha256": "8719d1fb26dbd6abcada46540a3b0a6c6c0cdab8592c998acb1d8d0dbfb1f6c9",
+    "url": "https://support.google.com/pixelphone/answer/13380503?hl=en"
+  }
+}

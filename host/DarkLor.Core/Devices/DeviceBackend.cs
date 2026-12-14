@@ -223,7 +223,14 @@ public sealed class DeviceBackend
                 progress?.Report(new ChangeStepProgress("apply_reboot", "Applying profile and rebooting..."));
                 try
                 {
-                    await client.ApplyAndRebootAsync(profile, wipe, proxyAction, proxySpec, bootTimeout, ct2);
+                    await client.ApplyAndRebootAsync(
+                        profile,
+                        wipe,
+                        proxyAction,
+                        proxySpec,
+                        bootTimeout,
+                        ct2,
+                        (stage, detail) => progress?.Report(new ChangeStepProgress(stage, detail)));
                 }
                 catch (DarkLorRpcException ex)
                 {

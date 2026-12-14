@@ -178,6 +178,7 @@ CommandResult RunArgvWithTimeout(const std::vector<std::string>& argv,
         (void)::fcntl(STDOUT_FILENO, F_SETFD, 0);
         (void)::fcntl(STDERR_FILENO, F_SETFD, 0);
         CloseInheritedFds(-1);
+        (void)::chdir("/");
         ::execv(argv[0].c_str(), c_argv.data());
         _exit(127);
     }
@@ -271,6 +272,7 @@ pid_t SpawnDetachedArgv(const std::vector<std::string>& argv, int startup_check_
         (void)::fcntl(STDOUT_FILENO, F_SETFD, 0);
         (void)::fcntl(STDERR_FILENO, F_SETFD, 0);
         CloseInheritedFds(-1);
+        (void)::chdir("/");
         ::execv(argv[0].c_str(), c_argv.data());
         _exit(127);
     }

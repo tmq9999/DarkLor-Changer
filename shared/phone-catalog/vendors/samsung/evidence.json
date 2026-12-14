@@ -1,0 +1,302 @@
+{
+  "a54in": {
+    "captured_on": "2026-12-14",
+    "path": "evidence/a54in.html",
+    "sha256": "9ea0fdbf8cc1ad9ae7871593fbc65079e59eb54b6a92536da5982e240d853b75",
+    "url": "https://news.samsung.com/in/samsung-launches-all-new-galaxy-a54-5g-and-a34-5g-with-stunning-design-and-trendy-colours"
+  },
+  "a55in": {
+    "captured_on": "2026-12-14",
+    "path": "evidence/a55in.html",
+    "sha256": "1be8a233718165a6f2dcd1ad79cc81ddabc9290279db29104f95f9a574f62228",
+    "url": "https://news.samsung.com/in/samsung-launches-galaxy-a55-5g-and-galaxy-a35-5g-with-flagship-like-camera-innovations-and-samsung-knox-vault-protection"
+  },
+  "a56vn": {
+    "captured_on": "2026-12-14",
+    "path": "evidence/a56vn.html",
+    "sha256": "941c25f82da84807692af85bc7da6ec28d206e8f18fa0c2849332733cd1111e0",
+    "url": "https://news.samsung.com/vn/galaxy-a-series-bat-tay-hieuthuhai-mang-den-trai-nghiem-ai-hang-a-cho-gioi-tre-voi-awesome-intelligence"
+  },
+  "a57nl": {
+    "captured_on": "2026-12-14",
+    "path": "evidence/a57nl.html",
+    "sha256": "f7e57a97cca9c6b771331c03c9b222e9ed49fc652922f63b1f8e7b4ff7a148af",
+    "url": "https://news.samsung.com/nl/samsung-galaxy-a57-5g-en-galaxy-a37-5g-nu-verkrijgbaar-in-nederland"
+  },
+  "foldus": {
+    "captured_on": "2026-12-14",
+    "path": "evidence/foldus.html",
+    "sha256": "390d93a92dc572899a6425bb12b9b128eaef1a2a484db7acc444685c442992f7",
+    "url": "https://news.samsung.com/us/galaxy-fold-sale-us-starting-september-27-new-era-mobile-technology/"
+  },
+  "n10us": {
+    "captured_on": "2026-12-14",
+    "path": "evidence/n10us.html",
+    "sha256": "767a78c3e51feb970adffb414fa25d70fa774cece2e0354fb5059067bb2ccc48",
+    "url": "https://news.samsung.com/us/samsung-galaxy-note10-available-stores-today/"
+  },
+  "n20us": {
+    "captured_on": "2026-12-14",
+    "path": "evidence/n20us.html",
+    "sha256": "b950cdb4b3d02389ba34408584c7aa0da04b4fa01078589d88667d592b88c32f",
+    "url": "https://news.samsung.com/us/galaxy-note20-series-is-available-today-power-your-work-and-play/"
+  },
+  "n8us": {
+    "captured_on": "2026-12-14",
+    "path": "evidence/n8us.html",
+    "sha256": "13f178fa32819ed92ae1734b33ceca7f11e6a0a8e383cac70370e8d6c84cb023",
+    "url": "https://news.samsung.com/us/samsung-galaxy-note8-available-stores-online/"
+  },
+  "n9us": {
+    "captured_on": "2026-12-14",
+    "path": "evidence/n9us.html",
+    "sha256": "c4c2e3d6a08a8b8fbdf9307cc94787735711bf6a02c8c1130e0307916bb0a562",
+    "url": "https://news.samsung.com/us/samsung-galaxy-note9-arrives-in-stores-in-us/"
+  },
+  "s10us": {
+    "captured_on": "2026-12-14",
+    "path": "evidence/s10us.html",
+    "sha256": "611a17bf5c29ab8e3332ed3c6cfbea15dee80f02a06209bc4a98e840a52e32b0",
+    "url": "https://news.samsung.com/us/galaxy-s10-available-award-winning-smartphone/"
+  },
+  "s20feus": {
+    "captured_on": "2026-12-14",
+    "path": "evidence/s20feus.html",
+    "sha256": "31b9e1934fd3bea8a17610cf6c70deeaf22edb390efbbc09e8433ff1273f0ab9",
+    "url": "https://news.samsung.com/us/galaxy-s20-fan-edition-fe-available-today-for-every-fan/"
+  },
+  "s20us": {
+    "captured_on": "2026-12-14",
+    "path": "evidence/s20us.html",
+    "sha256": "ba02f8022ef08307ca59386c31fdd42748bfb6739c61caf041a1deb39122ed26",
+    "url": "https://news.samsung.com/us/samsung-galaxy-s20-5g-series-available-today-capture-your-world/"
+  },
+  "s21feus": {
+    "captured_on": "2026-12-14",
+    "path": "evidence/s21feus.html",
+    "sha256": "af23801449c6be9eb878bb7e43c20fd74795dd66c0869fd5202c6b8cf6117b45",
+    "url": "https://news.samsung.com/us/meet-s21-fe-5g-flagship-smartphone-ces-2022/"
+  },
+  "s21sg": {
+    "captured_on": "2026-12-14",
+    "path": "evidence/s21sg.html",
+    "sha256": "343833a67f2c3c03bedeb0bb6c326093777a7839689943cec0f60858f1945d19",
+    "url": "https://news.samsung.com/sg/get-ready-for-the-samsung-galaxy-s21-series-5g-available-in-singapore-tomorrow-29-january"
+  },
+  "s22plus": {
+    "captured_on": "2026-12-14",
+    "path": "evidence/s22plus.html",
+    "sha256": "20c2a751ba03162ebccb46da9856d28a582d39572c5c25de06efa1a5525b4453",
+    "url": "https://news.samsung.com/us/new-samsung-galaxy-s22-s22-deliver-revolutionary-camera-experiences-day-night/"
+  },
+  "s22ultra": {
+    "captured_on": "2026-12-14",
+    "path": "evidence/s22ultra.html",
+    "sha256": "160dd6f0e01be880f78d5068bdfbbdb8de17b55a6ace3267c3cae37763285814",
+    "url": "https://news.samsung.com/us/samsung-galaxy-s22-ultra-offers-ultimate-most-premium-s-series-experience-yet/"
+  },
+  "s23feus": {
+    "captured_on": "2026-12-14",
+    "path": "evidence/s23feus.html",
+    "sha256": "afdbdccfdad302429139913fa3d21c56a4c51f142e2a0c50fdcbd40ae2294538",
+    "url": "https://news.samsung.com/us/samsung-galaxy-s23-fe-galaxy-tab-s9-fe-galaxy-buds-fe-bring-standout-features-to-even-more-users/"
+  },
+  "s23us": {
+    "captured_on": "2026-12-14",
+    "path": "evidence/s23us.html",
+    "sha256": "bf122c7a000b3afe61de2e4e7116a00df465fa8b9e305d1c5bbdea409bd0f64e",
+    "url": "https://news.samsung.com/us/samsung-announces-global-launch-galaxy-s23-series/"
+  },
+  "s24us": {
+    "captured_on": "2026-12-14",
+    "path": "evidence/s24us.html",
+    "sha256": "958a04d54599daefe89cbb6ce02635ddb2ca1fdfa3b9ab043b323f28d7645225",
+    "url": "https://news.samsung.com/us/samsung-galaxy-s24-series-now-available-in-us/"
+  },
+  "s25us": {
+    "captured_on": "2026-12-14",
+    "path": "evidence/s25us.html",
+    "sha256": "9962348dcea7ca963a5ef7bed89f317a07d53a192e354ab7cc329f09d60c127a",
+    "url": "https://news.samsung.com/us/samsung-galaxy-s25-series-available-starting-today/"
+  },
+  "s26us": {
+    "captured_on": "2026-12-14",
+    "path": "evidence/s26us.html",
+    "sha256": "dea0f21750d00df9e1ae77c4efdb61de3e325140ad4aecf82a37eb3d28db45f5",
+    "url": "https://news.samsung.com/us/samsung-unveils-galaxy-s26-series-most-intuitive-galaxy-ai-phone-yet/"
+  },
+  "s5us": {
+    "captured_on": "2026-12-14",
+    "path": "evidence/s5us.html",
+    "sha256": "4de9c77cf4771a42b00cbf49abb9c9197b4d57645761404553773cbf7252164f",
+    "url": "https://news.samsung.com/global/samsung-brings-galaxy-s5-and-new-gear-devices-to-global-market"
+  },
+  "s6us": {
+    "captured_on": "2026-12-14",
+    "path": "evidence/s6us.html",
+    "sha256": "ec45d73523946f0810aa7ad74d996b09b375d0393dc3f86679da3e75f526ccd9",
+    "url": "https://news.samsung.com/us/samsung-galaxy-s-6-and-galaxy-s-6-edge-u-s-pre-orders-begin-march-27-available-nationwide-april-10/"
+  },
+  "s7us": {
+    "captured_on": "2026-12-14",
+    "path": "evidence/s7us.html",
+    "sha256": "d68e7e4503fefcd44fb05df156bdb896c5944bad3ba701ec6502454304ed5ec7",
+    "url": "https://news.samsung.com/us/samsung-introduces-galaxy-s7-galaxy-s7-edge-center-new-mobile-world/"
+  },
+  "s8us": {
+    "captured_on": "2026-12-14",
+    "path": "evidence/s8us.html",
+    "sha256": "d7972999603f618a0b2e1ff11cbc9f762af93f58cb6a67d01269546b734297e2",
+    "url": "https://news.samsung.com/us/samsung-galaxy-s8-s8plus-gear-vr-with-controller-now-available/"
+  },
+  "s9us": {
+    "captured_on": "2026-12-14",
+    "path": "evidence/s9us.html",
+    "sha256": "5ec02aedc6d62a460b2f8ca933183cce561638b0fd85ea8169405fd1f642ddfc",
+    "url": "https://news.samsung.com/us/samsung-galaxy-s9-s9plus-available-now/"
+  },
+  "sam_ace_plus": {
+    "captured_on": "2026-12-14",
+    "path": "evidence/sam_ace_plus.html",
+    "sha256": "7ae1e32176540c6c8f6adc0f82d25163fe596f7b667744557c23b8909374ecd1",
+    "url": "https://news.samsung.com/kr/3632"
+  },
+  "sam_e150s": {
+    "captured_on": "2026-12-14",
+    "path": "evidence/sam_e150s.html",
+    "sha256": "b8b048e530db6cc1886f6b7a14d321c4def48af3931507cc65524d47956767ac",
+    "url": "https://www.samsung.com/sec/support/model/SHV-E150SLS1SC/"
+  },
+  "sam_galaxy_a": {
+    "captured_on": "2026-12-14",
+    "path": "evidence/sam_galaxy_a.html",
+    "sha256": "e12bd0586355d731dc1eb7d725b817e79609c4530e588fd987bafe4df0552e4a",
+    "url": "https://news.samsung.com/kr/%EC%82%BC%EC%84%B1%EC%A0%84%EC%9E%90-%EC%95%88%EB%93%9C%EB%A1%9C%EC%9D%B4%EB%93%9C-%ED%83%91%EC%9E%AC%ED%8F%B0-%EA%B0%A4%EB%9F%AD%EC%8B%9C-a-%EC%B6%9C%EC%8B%9C"
+  },
+  "sam_galaxy_alpha": {
+    "captured_on": "2026-12-14",
+    "path": "evidence/sam_galaxy_alpha.html",
+    "sha256": "d4dd113e02ddd3425853f4f30ef69f4f1a29ba361e426d1f5b52d303d38869d3",
+    "url": "https://news.samsung.com/kr/%EC%82%BC%EC%84%B1%EC%A0%84%EC%9E%90-%EA%B0%A4%EB%9F%AD%EC%8B%9C-%EC%95%8C%ED%8C%8C-%EC%B6%9C%EC%8B%9C"
+  },
+  "sam_galaxy_k": {
+    "captured_on": "2026-12-14",
+    "path": "evidence/sam_galaxy_k.html",
+    "sha256": "0050b6272d5faa3805c70afe3569980411ae80e304b0939ef37c52f219666c86",
+    "url": "https://news.samsung.com/kr/514"
+  },
+  "sam_galaxy_u": {
+    "captured_on": "2026-12-14",
+    "path": "evidence/sam_galaxy_u.html",
+    "sha256": "e5c0f33401729c239688f0b72464e6cefe0d817abbfaba506d38389271c9e1af",
+    "url": "https://news.samsung.com/kr/%EC%82%BC%EC%84%B1%EC%A0%84%EC%9E%90-%EA%B0%A4%EB%9F%AD%EC%8B%9C-u-%EC%B6%9C%EC%8B%9C"
+  },
+  "sam_kc120k": {
+    "captured_on": "2026-12-14",
+    "path": "evidence/sam_kc120k.html",
+    "sha256": "25811b81da11c7206c628c1a6d2b59f072e80fbdb75aed871ba0734f40451ffd",
+    "url": "https://www.samsung.com/sec/support/model/EK-KC120KZWKC/"
+  },
+  "sam_mstyle": {
+    "captured_on": "2026-12-14",
+    "path": "evidence/sam_mstyle.html",
+    "sha256": "e7604dd2e80a1f6516b47e987a2674be9ca29d9e3a11c5e618e9821f2b02e650",
+    "url": "https://news.samsung.com/kr/2982"
+  },
+  "sam_p3108": {
+    "captured_on": "2026-12-14",
+    "path": "evidence/sam_p3108.html",
+    "sha256": "763f079f7a287a7649a606d6397cd53e582791612426bef8e7a912cc11aed795",
+    "url": "https://www.samsung.com.cn/support/model/GT-P3108TSCCHN/"
+  },
+  "sam_p7300b": {
+    "captured_on": "2026-12-14",
+    "path": "evidence/sam_p7300b.html",
+    "sha256": "5698f5f08f502e388552c9f4dce305516a1134076118e4c703be8db3bf4ca2cb",
+    "url": "https://www.samsung.com/th/support/model/GT-P7300FKBTHL/"
+  },
+  "sam_p7320t": {
+    "captured_on": "2026-12-14",
+    "path": "evidence/sam_p7320t.html",
+    "sha256": "57fccc5d23e3459772c23243ed54660ccd51269f95db52b027ac12463fd2a206",
+    "url": "https://www.samsung.com/au/support/model/GT-P7320FKETEL/"
+  },
+  "sam_p7500m": {
+    "captured_on": "2026-12-14",
+    "path": "evidence/sam_p7500m.html",
+    "sha256": "9c523a8d812b2212865d5aca3fecbc5920a8dc841993b99c10c2cbfe3f585652",
+    "url": "https://www.samsung.com/ca/support/model/GT-P7500MAMBMC/"
+  },
+  "sam_p7500r": {
+    "captured_on": "2026-12-14",
+    "path": "evidence/sam_p7500r.html",
+    "sha256": "377a1b348c949e21966a20fc627e44feaa6660f3f22b1eec8242743d60cf244b",
+    "url": "https://www.samsung.com/ca/support/model/GT-P7500MARRWC/"
+  },
+  "sam_p7500v": {
+    "captured_on": "2026-12-14",
+    "path": "evidence/sam_p7500v.html",
+    "sha256": "58c58589f245cb46caa39d1d75235b372ff40fc963f041b46a1a77061e53f86c",
+    "url": "https://www.samsung.com/ca/support/model/GT-P7500UWVVTR/"
+  },
+  "sam_round": {
+    "captured_on": "2026-12-14",
+    "path": "evidence/sam_round.html",
+    "sha256": "263aeec6d5d6ca5241b53516a799985f5267c9df40bd929ef7e16f754b097300",
+    "url": "https://news.samsung.com/global/introducing-galaxy-round-in-korea"
+  },
+  "sam_t230nz": {
+    "captured_on": "2026-12-14",
+    "path": "evidence/sam_t230nz.html",
+    "sha256": "55640a2e9c589278e7466eb6cb709d08df8b0ab371c38b5e844e0053dc219193",
+    "url": "https://www.samsung.com/ie/support/model.SM-T230NZSJBNZ/"
+  },
+  "z3de": {
+    "captured_on": "2026-12-14",
+    "path": "evidence/z3de.html",
+    "sha256": "c0dc4d0069631cd5b5caffc65f990b70dd57fc1790f7b9fbc86dca8779f2327f",
+    "url": "https://news.samsung.com/de/ab-heute-deutschlandweit-erhaltlich-das-galaxy-z-fold3-5g-und-das-galaxy-z-flip3-5g"
+  },
+  "z4us": {
+    "captured_on": "2026-12-14",
+    "path": "evidence/z4us.html",
+    "sha256": "78b988270223ba5eaa56f59f31309d98b6359271d1aaa365048bfe39881bdc64",
+    "url": "https://news.samsung.com/us/samsung-galaxy-z-flip4-galaxy-z-fold4-unpacked-2022-most-versatile-smartphones/"
+  },
+  "z5uk": {
+    "captured_on": "2026-12-14",
+    "path": "evidence/z5uk.html",
+    "sha256": "c74a4b88a9f807458708222b0453cad973f00615bb3e90bfc1648f0304a846fe",
+    "url": "https://news.samsung.com/uk/samsung-announces-launch-of-galaxy-z-flip5-galaxy-z-fold5-galaxy-watch6-series-and-galaxy-tab-s9-series"
+  },
+  "z6us": {
+    "captured_on": "2026-12-14",
+    "path": "evidence/z6us.html",
+    "sha256": "2bc0183e290b33bb6ae19448b0d10f53e60e802a9acf3ae8550c44229f7ab0f3",
+    "url": "https://news.samsung.com/us/newest-samsung-galaxy-devices-unveiled-unpacked-2024-paris-now-available-in-us/"
+  },
+  "z7us": {
+    "captured_on": "2026-12-14",
+    "path": "evidence/z7us.html",
+    "sha256": "f24baef84fa817575a70c556ad93d92d45c6110340f7fcae703535b512cbddb8",
+    "url": "https://news.samsung.com/us/samsung-elevates-foldable-era-everyday-well-being-global-launch-galaxy-z-fold7-galaxy-z-flip7-galaxy-watch8-series/"
+  },
+  "z8us": {
+    "captured_on": "2026-12-14",
+    "path": "evidence/z8us.html",
+    "sha256": "368bad767d059bce226e298f4183adaca7fc348dc86364ab3aa0c0db30b31210",
+    "url": "https://news.samsung.com/us/samsung-galaxy-z-fold8-ultra-fold8-flip8-foldables-perfected-every-way-of-living/"
+  },
+  "zflip5gus": {
+    "captured_on": "2026-12-14",
+    "path": "evidence/zflip5gus.html",
+    "sha256": "b79e956cdd5ee26eb51b71f351e3c58c2250346bb4d68094137f4127075999f2",
+    "url": "https://news.samsung.com/us/galaxy-z-flip-5g-enabled-foldable-smartphone-unpacked/"
+  },
+  "zflipus": {
+    "captured_on": "2026-12-14",
+    "path": "evidence/zflipus.html",
+    "sha256": "cfd1d5451a7e6cce51069d0717d5fb52e1f6b6b3c1490243c7f874a4c1e2fa32",
+    "url": "https://news.samsung.com/us/galaxy-z-flip-unpacked2020-future-changes-shape/"
+  }
+}

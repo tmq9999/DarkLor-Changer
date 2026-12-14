@@ -455,7 +455,7 @@ uint16_t ParseStrictPort(std::string_view sv) {
 }
 
 bool IsValidWipeMode(std::string_view mode) {
-    return mode == "lite" || mode == "standard" || mode == "deep" || mode == "factory_reset";
+    return mode == "none" || mode == "lite" || mode == "standard" || mode == "deep" || mode == "factory_reset";
 }
 
 enum class ProfileLoadStatus {
@@ -1026,13 +1026,15 @@ RpcResponse RpcSession::Dispatch(const RpcRequest& request) {
             return Error(request, "ERR_BAD_PAYLOAD");
         }
         spec.wipe_packages = SplitList(PayloadValue(request, "wipe_packages"));
-        static constexpr const char* kStandardExtraResetPackages[] = {
-            "com.google.android.apps.subscriptions.red",
-        };
-        for (const char* pkg : kStandardExtraResetPackages) {
-            if (std::find(spec.wipe_packages.begin(), spec.wipe_packages.end(), pkg) ==
-                spec.wipe_packages.end()) {
-                spec.wipe_packages.emplace_back(pkg);
+        if (spec.mode != "none" && spec.mode != "lite") {
+            static constexpr const char* kStandardExtraResetPackages[] = {
+                "com.google.android.apps.subscriptions.red",
+            };
+            for (const char* pkg : kStandardExtraResetPackages) {
+                if (std::find(spec.wipe_packages.begin(), spec.wipe_packages.end(), pkg) ==
+                    spec.wipe_packages.end()) {
+                    spec.wipe_packages.emplace_back(pkg);
+                }
             }
         }
         spec.uninstall_packages = SplitList(PayloadValue(request, "uninstall_packages"));
@@ -1044,7 +1046,7 @@ RpcResponse RpcSession::Dispatch(const RpcRequest& request) {
                 spec.exempt_packages.push_back(extra_exempt);
             }
         }
-        const std::string wipe_dots = PayloadValue(request, "wipe_sdcard_dotfiles", "1");
+        const std::string wipe_dots = PayloadValue(request, "wipe_sdcard_dotfiles", spec.mode == "none" ? "0" : "1");
         spec.wipe_sdcard_dotfiles = (wipe_dots != "0" && wipe_dots != "false");
         const std::string wipe_all = PayloadValue(request, "wipe_sdcard_all", "0");
         spec.wipe_sdcard_all = (wipe_all == "1" || wipe_all == "true");
@@ -1105,10 +1107,17 @@ RpcResponse RpcSession::Dispatch(const RpcRequest& request) {
                 }
             }
 
-            if (!AtomicWriteFile(CachePath(".pending_sys_wipe"), spec.mode + "\n", 0600)) {
+            const bool pending_boot_wipe =
+                (spec.mode == "standard" || spec.mode == "deep" || spec.mode == "factory_reset");
+            const std::string pending_sys_marker = CachePath(".pending_sys_wipe");
+            if (pending_boot_wipe) {
+                if (!AtomicWriteFile(pending_sys_marker, spec.mode + "\n", 0600)) {
+                    return Error(request, "ERR_IO");
+                }
+            } else if (::unlink(pending_sys_marker.c_str()) != 0 && errno != ENOENT) {
                 return Error(request, "ERR_IO");
             }
-            response.data["pending_boot_wipe"] = "true";
+            response.data["pending_boot_wipe"] = pending_boot_wipe ? "true" : "false";
 
             const bool pending_keystore_wipe = (spec.mode == "deep" || spec.mode == "factory_reset");
             const std::string ks_dir = CachePath("ks");
@@ -1409,17 +1418,45 @@ RpcResponse RpcSession::Dispatch(const RpcRequest& request) {
         response.data["kernel_pushed"] = kres.ok ? "true" : "false";
         response.data["kernel_stage"] = kres.ok ? "ok" : "unsupported";
     } else if (request.cmd == "BACKUP_STREAM") {
-        // Stabilization T1 fail-closed contract: never return fake OK or empty archive stream.
-        RpcResponse err = Error(request, "BACKUP_UNAVAILABLE");
-        err.data["status"] = "unavailable";
-        err.data["reason"] = "backup_stream_not_implemented";
-        return err;
+        std::string sha_hex;
+        size_t file_count = 0;
+        std::string err_code;
+        const auto pkg_it = request.payload.find("packages");
+        const std::string_view packages_csv =
+            (pkg_it != request.payload.end()) ? std::string_view(pkg_it->second) : std::string_view{};
+        if (!BackupStream::PackDirectory(options_.cache_dir, &response.stream, &sha_hex, &file_count, &err_code, packages_csv)) {
+            RpcResponse err = Error(request, err_code.empty() ? "BACKUP_UNAVAILABLE" : err_code);
+            err.data["status"] = "error";
+            return err;
+        }
+        response.data["status"] = "ok";
+        response.data["format"] = "darklor-v1";
+        response.data["sha256"] = sha_hex;
+        response.data["bytes"] = U64ToString(response.stream.size());
+        response.data["files"] = U64ToString(file_count);
     } else if (request.cmd == "RESTORE_STREAM") {
-        // Stabilization T1 fail-closed contract: reject all restore streams cleanly without mutation.
-        RpcResponse err = Error(request, "RESTORE_UNAVAILABLE");
-        err.data["status"] = "unavailable";
-        err.data["reason"] = "restore_stream_not_implemented";
-        return err;
+        std::string sha_hex;
+        std::string err_code;
+        if (!BackupStream::RestoreDirectory(options_.cache_dir, request.stream, &sha_hex, &err_code)) {
+            RpcResponse err = Error(request, err_code.empty() ? "ERR_BAD_ARCHIVE" : err_code);
+            err.data["status"] = "error";
+            return err;
+        }
+        const std::string kv_path = CachePath("profile.kv");
+        if (options_.kernel_pusher) {
+            const KernelPushResult kres = options_.kernel_pusher(kv_path, options_.ctl_device);
+            response.data["kernel_pushed"] = kres.ok ? "true" : "false";
+        }
+        const auto restored_kv = ReadProfileKvFile(kv_path.c_str());
+        if (restored_kv.has_value()) {
+            ApplyRuntimeProfileSettings(*restored_kv, options_.process_runner, options_.settings_bin,
+                                        options_.cmd_timeout_ms, &response.data);
+        }
+        response.data["status"] = "ok";
+        response.data["format"] = "darklor-v1";
+        response.data["restored"] = "true";
+        response.data["verified"] = "true";
+        response.data["sha256"] = sha_hex;
     } else if (request.cmd == "RUN_SELF_AUDIT") {
         const std::vector<std::string> audit_argv = {
             options_.audit_cmd_bin,

@@ -272,15 +272,19 @@ void TestSetProxyAndClearProxyLifecycleAndRollback() {
                                                              "--port", "12345"}),
           "exact hev-socks5-tproxy argv passed without shell");
 
-    const int tproxy_idx = mock.FindCallIndex("-j TPROXY --on-ip 127.0.0.1 --on-port 12345 --tproxy-mark 0x1/0x1");
-    const int mark_idx = mock.FindCallIndex("-m owner --uid-owner 10000-99999 -j MARK --set-mark 0x1/0x1");
-    const int route_idx = mock.FindCallIndex("/system/bin/ip route replace local 0.0.0.0/0 dev lo table 100");
-    const int v6_idx = mock.FindCallIndex("/system/bin/ip6tables -A DARKLOR_V6_DROP -j DROP");
-    const int disarm_idx = mock.FindCallIndex("/system/bin/iptables -X DARKLOR_FAILCLOSED");
-    Check(tproxy_idx >= 0 && mark_idx > tproxy_idx && route_idx > mark_idx && v6_idx > route_idx && disarm_idx > v6_idx,
-          "TPROXY/MARK/route/IPv6 applied in order before disarming fail-closed");
+    const int nat_idx = mock.FindCallIndex("-t nat -A oem_darklor_nat -p tcp -j REDIRECT --to-ports 12345");
+    const int nat_out_idx = mock.FindCallIndex("-t nat -I OUTPUT 1 -m owner --uid-owner 10000-99999 -j oem_darklor_nat");
+    const int udp_idx = mock.FindCallIndex("-I OUTPUT 1 -p udp -m owner --uid-owner 10000-99999 -j oem_darklor_udp");
+    const int v6_idx = mock.FindCallIndex("/system/bin/ip6tables-wrapper-1.0 -w -A oem_darklor_v6 -j DROP");
+    const int disarm_idx = mock.FindCallIndex("/system/bin/iptables-wrapper-1.0 -w -X oem_darklor_fc");
+    Check(nat_idx >= 0 && nat_out_idx > nat_idx && udp_idx > nat_out_idx && v6_idx > udp_idx && disarm_idx > v6_idx,
+          "NAT/UDP/IPv6 chains applied via netutils-wrapper in order before disarming fail-closed");
 
-    // STATUS reflects live proxy_active=true.
+    // STATUS reflects live proxy_active=true, and ParseProxyConfig round-trips proxy.conf.
+    const auto parsed_conf = darklor::ParseProxyConfig(ReadTextFile(dir + "/proxy.conf"));
+    Check(parsed_conf.has_value() && parsed_conf->host == "198.51.100.7" && parsed_conf->port == 1080 &&
+              parsed_conf->user == "usr1" && parsed_conf->pass == "pwd1" && parsed_conf->fail_closed,
+          "ParseProxyConfig round-trips persisted proxy.conf for boot restore");
     darklor::RpcRequest st_req{"s1", "STATUS", {}, {}};
     const auto st1 = session.Dispatch(st_req);
     Check(st1.ok && st1.data.at("proxy_active") == "true", "STATUS reports proxy_active=true");
@@ -296,7 +300,7 @@ void TestSetProxyAndClearProxyLifecycleAndRollback() {
     // 3. Error rollback when iptables rule fails: kills newly spawned PID, tears down TPROXY, keeps fail-closed armed.
     mock.ran_argvs.clear();
     mock.stopped_pids.clear();
-    mock.fail_on_substring = "route replace";
+    mock.fail_on_substring = "oem_darklor_v6 -j DROP";
     set_req.id = "p3";
     set_req.payload["host"] = "198.51.100.9";
     const auto r3 = session.Dispatch(set_req);
@@ -305,7 +309,7 @@ void TestSetProxyAndClearProxyLifecycleAndRollback() {
     Check(r3.data.at("fail_closed_armed") == "true", "failed SET_PROXY keeps fail_closed armed");
     Check(std::find(mock.stopped_pids.begin(), mock.stopped_pids.end(), 41002) != mock.stopped_pids.end(),
           "rollback stops newly spawned PID");
-    Check(mock.FindCallIndex("-t mangle -X DARKLOR_TPROXY") >= 0, "rollback tears down DARKLOR_TPROXY");
+    Check(mock.FindCallIndex("-t nat -X oem_darklor_nat") >= 0, "rollback tears down oem_darklor_nat");
     Check(!PathExists(dir + "/hev-socks5-tproxy.pid"), "rollback removes pidfile");
     Check(!PathExists(dir + "/hev-socks5-tproxy.yml"), "rollback removes yaml");
     Check(!PathExists(dir + "/proxy.conf"), "rollback removes proxy.conf");
@@ -318,7 +322,7 @@ void TestSetProxyAndClearProxyLifecycleAndRollback() {
     const auto r3b = session.Dispatch(set_req);
     Check(!r3b.ok && r3b.error_code == "ERR_PROXY_FAILED" && r3b.data.at("failed_step") == "tproxy_exited",
           "early tproxy exit triggers rollback");
-    Check(mock.FindCallIndex("/system/bin/iptables -X DARKLOR_FAILCLOSED") < 0,
+    Check(mock.FindCallIndex("/system/bin/iptables-wrapper-1.0 -w -X oem_darklor_fc") < 0,
           "fail-closed never disarmed when tproxy exits early");
     mock.kill_on_alive_check = false;
 
@@ -338,8 +342,8 @@ void TestSetProxyAndClearProxyLifecycleAndRollback() {
     Check(rc1.data.at("stopped_pid") == darklor::LongToString(static_cast<long>(active_pid)), "CLEAR_PROXY reports stopped PID");
     Check(std::find(mock.stopped_pids.begin(), mock.stopped_pids.end(), active_pid) != mock.stopped_pids.end(),
           "CLEAR_PROXY stops tracked PID");
-    Check(mock.FindCallIndex("/system/bin/iptables -X DARKLOR_FAILCLOSED") >= 0, "CLEAR_PROXY default disarms DARKLOR_FAILCLOSED");
-    Check(mock.FindCallIndex("/system/bin/iptables -t mangle -X DARKLOR_TPROXY") >= 0, "CLEAR_PROXY tears down DARKLOR_TPROXY");
+    Check(mock.FindCallIndex("/system/bin/iptables-wrapper-1.0 -w -X oem_darklor_fc") >= 0, "CLEAR_PROXY default disarms oem_darklor_fc");
+    Check(mock.FindCallIndex("/system/bin/iptables-wrapper-1.0 -w -t nat -X oem_darklor_nat") >= 0, "CLEAR_PROXY tears down oem_darklor_nat");
     Check(!PathExists(dir + "/hev-socks5-tproxy.pid"), "CLEAR_PROXY removes pidfile");
     Check(!PathExists(dir + "/proxy.conf"), "CLEAR_PROXY removes proxy.conf");
 
@@ -351,8 +355,8 @@ void TestSetProxyAndClearProxyLifecycleAndRollback() {
     clear_req.payload["fail_closed"] = "1";
     const auto rc2 = session.Dispatch(clear_req);
     Check(rc2.ok && rc2.data.at("fail_closed_armed") == "true", "CLEAR_PROXY fail_closed=1 keeps fail-closed armed");
-    const int arm_idx = mock.FindCallIndex("/system/bin/iptables -A DARKLOR_FAILCLOSED -j DROP");
-    const int tear_idx = mock.FindCallIndex("/system/bin/iptables -t mangle -X DARKLOR_TPROXY");
+    const int arm_idx = mock.FindCallIndex("/system/bin/iptables-wrapper-1.0 -w -A oem_darklor_fc -j DROP");
+    const int tear_idx = mock.FindCallIndex("/system/bin/iptables-wrapper-1.0 -w -t nat -X oem_darklor_nat");
     Check(arm_idx >= 0 && tear_idx > arm_idx, "CLEAR_PROXY fail_closed=1 arms fail-closed before tearing down TPROXY");
     Check(!PathExists(dir + "/proxy.conf"), "CLEAR_PROXY fail_closed=1 removes proxy.conf");
 
@@ -622,31 +626,86 @@ void TestBackupAndRestoreFailClosed() {
     const std::string dir = MakeSandboxDir("backup");
     const std::string secret(64, 'd');
     const std::string kv_path = dir + "/profile.kv";
-    const std::string orig_kv = darklor::SerializeProfileKv({{"BUILD_MODEL", "KeepMe"}});
-    Check(darklor::AtomicWriteFile(kv_path, orig_kv, 0644), "seed profile before restore test");
 
-    darklor::RpcSession session(secret, dir);
+    darklor::RpcSessionOptions opts;
+    opts.cache_dir = dir;
+    bool kernel_pushed_on_restore = false;
+    opts.kernel_pusher = [&](const std::string&, const std::string&) {
+        kernel_pushed_on_restore = true;
+        return darklor::KernelPushResult{true, false, "ok", 0};
+    };
+    darklor::RpcSession session(secret, opts);
     Authenticate(session, secret);
 
-    darklor::RpcRequest backup_req{"b1", "BACKUP_STREAM", {{"packages", "com.example.app"}}, {}};
+    // 1. BACKUP_STREAM without active profile.kv fails closed with 0 stream bytes.
+    darklor::RpcRequest backup_req{"b0", "BACKUP_STREAM", {{"packages", "com.example.app"}}, {}};
+    const auto rb_empty = session.Dispatch(backup_req);
+    Check(!rb_empty.ok && rb_empty.error_code == "ERR_NO_ACTIVE_PROFILE",
+          "BACKUP_STREAM without profile.kv fails closed with ERR_NO_ACTIVE_PROFILE");
+    Check(rb_empty.stream.empty(), "failed BACKUP_STREAM emits 0 stream bytes");
+
+    // 2. Seed valid profile.kv + pif.json + keybox.xml and verify BACKUP_STREAM produces darklor-v1 archive.
+    const std::string orig_kv = darklor::SerializeProfileKv({
+        {"BUILD_BRAND", "Xiaomi"},
+        {"BUILD_MODEL", "2602DPT53G"},
+        {"META_PROFILE_ID", "prof-backup-1"},
+    });
+    const std::string orig_pif = "{\"MODEL\":\"Pixel 11 Pro\",\"DEVICE_INITIAL_SDK_INT\":\"37\"}\n";
+    const std::string orig_kb = "<?xml version=\"1.0\"?><AndroidAttestation><NumberOfKeyboxes>1</NumberOfKeyboxes><Keybox><Key algorithm=\"ecdsa\"><PrivateKey format=\"pem\">-----BEGIN EC PRIVATE KEY-----\nMHcCAQEEIA==\n-----END EC PRIVATE KEY-----</PrivateKey><CertificateChain><NumberOfCertificates>1</NumberOfCertificates><Certificate format=\"pem\">-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----</Certificate></CertificateChain></Key></Keybox></AndroidAttestation>";
+    Check(darklor::AtomicWriteFile(kv_path, orig_kv, 0644), "seed profile.kv for backup");
+    Check(darklor::AtomicWriteFile(dir + "/pif.json", orig_pif, 0644), "seed pif.json for backup");
+    Check(darklor::AtomicWriteFile(dir + "/keybox.xml", orig_kb, 0644), "seed keybox.xml for backup");
+
+    backup_req.id = "b1";
     const auto rb = session.Dispatch(backup_req);
-    Check(!rb.ok && rb.error_code == "BACKUP_UNAVAILABLE", "BACKUP_STREAM fails closed with BACKUP_UNAVAILABLE");
-    Check(rb.stream.empty(), "BACKUP_STREAM emits 0 stream bytes");
-    Check(rb.data.at("status") == "unavailable", "BACKUP_STREAM reports status=unavailable");
+    Check(rb.ok, "BACKUP_STREAM succeeds when valid profile.kv exists");
+    Check(!rb.stream.empty(), "BACKUP_STREAM emits non-empty archive bytes");
+    Check(rb.data.at("format") == "darklor-v1", "BACKUP_STREAM reports format=darklor-v1");
+    Check(rb.data.at("files") == "3", "BACKUP_STREAM packs 3 cache files");
+    Check(rb.data.at("sha256").size() == 64, "BACKUP_STREAM returns 64-hex sha256");
 
     const auto rb_round = darklor::DecodeResponse(darklor::EncodeResponse(rb));
-    Check(rb_round.has_value() && !rb_round->ok && rb_round->error_code == "BACKUP_UNAVAILABLE" && rb_round->stream.empty(),
-          "BACKUP_UNAVAILABLE wire frame round-trips cleanly");
+    Check(rb_round.has_value() && rb_round->ok && rb_round->stream == rb.stream &&
+              rb_round->data.at("sha256") == rb.data.at("sha256"),
+          "BACKUP_STREAM wire frame round-trips archive bytes intact");
+
+    // 3. Empty, foreign, and tampered RESTORE_STREAM archives fail closed without mutating existing profile.kv.
+    const std::string modified_kv = darklor::SerializeProfileKv({{"BUILD_MODEL", "KeepOnBadRestore"}});
+    Check(darklor::AtomicWriteFile(kv_path, modified_kv, 0644), "overwrite profile.kv before bad restore tests");
+    ::unlink((dir + "/pif.json").c_str());
+    ::unlink((dir + "/keybox.xml").c_str());
 
     darklor::RpcRequest restore_empty{"r1", "RESTORE_STREAM", {}, {}};
     const auto rr1 = session.Dispatch(restore_empty);
-    Check(!rr1.ok && rr1.error_code == "RESTORE_UNAVAILABLE", "empty RESTORE_STREAM fails closed");
+    Check(!rr1.ok && rr1.error_code == "ERR_BAD_ARCHIVE", "empty RESTORE_STREAM fails closed");
     Check(rr1.data.count("rebooting") == 0, "RESTORE_STREAM never claims rebooting");
 
     darklor::RpcRequest restore_bytes{"r2", "RESTORE_STREAM", {}, {'t', 'a', 'r', 'z', 's', 't'}};
     const auto rr2 = session.Dispatch(restore_bytes);
-    Check(!rr2.ok && rr2.error_code == "RESTORE_UNAVAILABLE", "non-empty RESTORE_STREAM fails closed");
-    Check(ReadTextFile(kv_path) == orig_kv, "RESTORE_STREAM never mutates existing profile.kv");
+    Check(!rr2.ok && rr2.error_code == "ERR_BAD_ARCHIVE", "garbage RESTORE_STREAM fails closed");
+
+    auto tampered_stream = rb.stream;
+    tampered_stream[tampered_stream.size() / 2] ^= 0xffU;
+    darklor::RpcRequest restore_tampered{"r3", "RESTORE_STREAM", {}, tampered_stream};
+    const auto rr3 = session.Dispatch(restore_tampered);
+    Check(!rr3.ok && rr3.error_code == "ERR_BAD_ARCHIVE", "tampered RESTORE_STREAM fails SHA-256 verification");
+    Check(ReadTextFile(kv_path) == modified_kv, "failed RESTORE_STREAM never mutates existing profile.kv");
+
+    // 4. Valid RESTORE_STREAM atomically restores profile.kv, pif.json, keybox.xml and pushes kernel state.
+    Check(darklor::AtomicWriteFile(dir + "/proxy.conf", "host=1.2.3.4\n", 0600), "seed stale proxy.conf not in backup");
+    darklor::RpcRequest restore_ok{"r4", "RESTORE_STREAM", {}, rb.stream};
+    const auto rr4 = session.Dispatch(restore_ok);
+    Check(rr4.ok, "valid RESTORE_STREAM succeeds");
+    Check(rr4.data.at("restored") == "true" && rr4.data.at("verified") == "true",
+          "RESTORE_STREAM reports restored=true and verified=true");
+    Check(rr4.data.at("sha256") == rb.data.at("sha256"), "RESTORE_STREAM sha256 matches BACKUP_STREAM sha256");
+    Check(kernel_pushed_on_restore, "RESTORE_STREAM pushes restored profile.kv to kernel");
+    Check(ReadTextFile(kv_path) == orig_kv, "RESTORE_STREAM restores exact profile.kv");
+    Check(ReadTextFile(dir + "/pif.json") == orig_pif && FileMode(dir + "/pif.json") == 0644,
+          "RESTORE_STREAM restores pif.json with 0644 perms");
+    Check(ReadTextFile(dir + "/keybox.xml") == orig_kb && FileMode(dir + "/keybox.xml") == 0644,
+          "RESTORE_STREAM restores keybox.xml with 0644 perms");
+    Check(!PathExists(dir + "/proxy.conf"), "RESTORE_STREAM removes stale optional file absent from backup");
 
     CleanupSandboxDir(dir);
 }

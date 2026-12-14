@@ -226,8 +226,7 @@ darklor::DiscoveryDeviceInfo BuildLiveDiscoveryInfo(const std::string& cache_dir
             if (const auto it = parsed->find("BUILD_BRAND"); it != parsed->end()) info.brand = it->second;
         }
     }
-    const std::string pid_path = cache_dir + "/tproxy.pid";
-    info.proxy_active = ::access(pid_path.c_str(), R_OK) == 0;
+    info.proxy_active = darklor::TproxyManager(cache_dir).IsActive();
 #ifdef __ANDROID__
     info.usb_config = android::base::GetProperty("sys.usb.config", "");
     info.adbd_running = android::base::GetProperty("init.svc.adbd", "") == "running";
@@ -519,6 +518,13 @@ int Serve(const std::string& socket_path, const std::string& cache_dir,
     }
     if (enable_usb_net) {
         std::thread(darklor::RunUsbNetMonitorLoop, darklor::ReadHardwareSerial(), cache_dir).detach();
+    }
+    if (const auto raw_proxy = ReadFileBounded(cache_dir + "/proxy.conf", 4096)) {
+        if (const auto boot_spec = darklor::ParseProxyConfig(*raw_proxy)) {
+            darklor::TproxyManager boot_tproxy(cache_dir);
+            const auto boot_res = boot_tproxy.Apply(*boot_spec);
+            DebugLog(boot_res.ok ? "boot proxy restored" : "boot proxy restore failed");
+        }
     }
 
     {

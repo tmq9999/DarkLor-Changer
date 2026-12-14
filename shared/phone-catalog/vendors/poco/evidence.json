@@ -1,0 +1,44 @@
+{
+  "f7gb": {
+    "captured_on": "2026-12-14",
+    "path": "evidence/f7gb.html",
+    "sha256": "c8dcca5f738a74ae2e365b5f56590f6d696f6911870afcd0bc4133f89724cd44",
+    "url": "https://www.mi.com/uk/support/terms/poco-f7-first-sale/"
+  },
+  "f7seriesgb": {
+    "captured_on": "2026-12-14",
+    "path": "evidence/f7seriesgb.html",
+    "sha256": "679159e03526d1bbde3b393461a6e0fcd16b9a71180fab99898fe7e873816ff1",
+    "url": "https://www.mi.com/uk/support/terms/poco-f7-series-first-sale/"
+  },
+  "f7sg": {
+    "captured_on": "2026-12-14",
+    "path": "evidence/f7sg.html",
+    "sha256": "2d1f90973d7fabaeffd713fc8bd542c72f8816d6fdc858141cfcad6f2f52539a",
+    "url": "https://www.mi.com/sg/support/terms/poco-f7-series-firstsale/"
+  },
+  "f8sg": {
+    "captured_on": "2026-12-14",
+    "path": "evidence/f8sg.html",
+    "sha256": "f451123d72a8a87e07dd8ea44b63687af638891d9d1918062e46de98a94364eb",
+    "url": "https://www.mi.com/sg/support/terms/poco-f8-series-open-sale-terms-and-conditions/"
+  },
+  "x6gb": {
+    "captured_on": "2026-12-14",
+    "path": "evidence/x6gb.html",
+    "sha256": "dfddd8f92379dc58c0ce7f83b51df4114a58ee5a3b6877610b35ef8e4207dabb",
+    "url": "https://www.mi.com/uk/service/support/poco-x6m6-series-firstsale.html"
+  },
+  "x7gb": {
+    "captured_on": "2026-12-14",
+    "path": "evidence/x7gb.html",
+    "sha256": "3f740c703f8987acfc1e9f6144da4da290422a3046d8d2d1f08ea22908d3d9e3",
+    "url": "https://www.mi.com/uk/support/terms/poco-x7-series-first-sale/"
+  },
+  "x8sg": {
+    "captured_on": "2026-12-14",
+    "path": "evidence/x8sg.html",
+    "sha256": "ebd099a9d3cc1d067b09fa737be587cf9ca9a8ad965cff2af57cd25519e15a6d",
+    "url": "https://www.mi.com/sg/support/terms/pocox8-firstsale/"
+  }
+}

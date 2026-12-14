@@ -1,0 +1,346 @@
+{
+  "poco.poco-f7": {
+    "branch": "poco",
+    "brands": [
+      "POCO",
+      "Xiaomi",
+      "Redmi"
+    ],
+    "evidence_ids": [
+      "f7gb",
+      "play_list"
+    ],
+    "family_id": "poco.f",
+    "generation_id": "poco.f.7",
+    "group": "poco",
+    "market_name": "POCO F7",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "f7gb"
+        ],
+        "first": "2025-06-24",
+        "last": "2025-06-24",
+        "market": "GB",
+        "precision": "day"
+      }
+    ]
+  },
+  "poco.poco-f7-pro": {
+    "branch": "poco",
+    "brands": [
+      "POCO",
+      "Xiaomi",
+      "Redmi"
+    ],
+    "evidence_ids": [
+      "f7seriesgb",
+      "f7sg",
+      "play_list"
+    ],
+    "family_id": "poco.f",
+    "generation_id": "poco.f.7",
+    "group": "poco",
+    "market_name": "POCO F7 Pro",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "f7seriesgb"
+        ],
+        "first": "2025-03-27",
+        "last": "2025-03-27",
+        "market": "GB",
+        "precision": "day"
+      },
+      {
+        "evidence_ids": [
+          "f7sg"
+        ],
+        "first": "2025-03-27",
+        "last": "2025-03-27",
+        "market": "SG",
+        "precision": "day"
+      }
+    ]
+  },
+  "poco.poco-f7-ultra": {
+    "branch": "poco",
+    "brands": [
+      "POCO",
+      "Xiaomi",
+      "Redmi"
+    ],
+    "evidence_ids": [
+      "f7seriesgb",
+      "f7sg",
+      "play_list"
+    ],
+    "family_id": "poco.f",
+    "generation_id": "poco.f.7",
+    "group": "poco",
+    "market_name": "POCO F7 Ultra",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "f7seriesgb"
+        ],
+        "first": "2025-03-27",
+        "last": "2025-03-27",
+        "market": "GB",
+        "precision": "day"
+      },
+      {
+        "evidence_ids": [
+          "f7sg"
+        ],
+        "first": "2025-03-27",
+        "last": "2025-03-27",
+        "market": "SG",
+        "precision": "day"
+      }
+    ]
+  },
+  "poco.poco-f8-pro": {
+    "branch": "poco",
+    "brands": [
+      "POCO",
+      "Xiaomi",
+      "Redmi"
+    ],
+    "evidence_ids": [
+      "f8sg",
+      "play_list"
+    ],
+    "family_id": "poco.f",
+    "generation_id": "poco.f.8",
+    "group": "poco",
+    "market_name": "POCO F8 Pro",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "f8sg"
+        ],
+        "first": "2025-11-26",
+        "last": "2025-11-26",
+        "market": "SG",
+        "precision": "day"
+      }
+    ]
+  },
+  "poco.poco-f8-ultra": {
+    "branch": "poco",
+    "brands": [
+      "POCO",
+      "Xiaomi",
+      "Redmi"
+    ],
+    "evidence_ids": [
+      "f8sg",
+      "play_list"
+    ],
+    "family_id": "poco.f",
+    "generation_id": "poco.f.8",
+    "group": "poco",
+    "market_name": "POCO F8 Ultra",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "f8sg"
+        ],
+        "first": "2025-11-26",
+        "last": "2025-11-26",
+        "market": "SG",
+        "precision": "day"
+      }
+    ]
+  },
+  "poco.poco-m6-pro": {
+    "branch": "poco",
+    "brands": [
+      "POCO",
+      "Xiaomi",
+      "Redmi"
+    ],
+    "evidence_ids": [
+      "play_list",
+      "x6gb"
+    ],
+    "family_id": "poco.m",
+    "generation_id": "poco.m.6",
+    "group": "poco",
+    "market_name": "POCO M6 Pro",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "x6gb"
+        ],
+        "first": "2024-01-11",
+        "last": "2024-01-11",
+        "market": "GB",
+        "precision": "day"
+      }
+    ]
+  },
+  "poco.poco-x6-5g": {
+    "branch": "poco",
+    "brands": [
+      "POCO",
+      "Xiaomi",
+      "Redmi"
+    ],
+    "evidence_ids": [
+      "play_list",
+      "x6gb"
+    ],
+    "family_id": "poco.x",
+    "generation_id": "poco.x.6",
+    "group": "poco",
+    "market_name": "POCO X6 5G",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "x6gb"
+        ],
+        "first": "2024-01-11",
+        "last": "2024-01-11",
+        "market": "GB",
+        "precision": "day"
+      }
+    ]
+  },
+  "poco.poco-x6-pro-5g": {
+    "branch": "poco",
+    "brands": [
+      "POCO",
+      "Xiaomi",
+      "Redmi"
+    ],
+    "evidence_ids": [
+      "play_list",
+      "x6gb"
+    ],
+    "family_id": "poco.x",
+    "generation_id": "poco.x.6",
+    "group": "poco",
+    "market_name": "POCO X6 Pro 5G",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "x6gb"
+        ],
+        "first": "2024-01-11",
+        "last": "2024-01-11",
+        "market": "GB",
+        "precision": "day"
+      }
+    ]
+  },
+  "poco.poco-x7": {
+    "branch": "poco",
+    "brands": [
+      "POCO",
+      "Xiaomi",
+      "Redmi"
+    ],
+    "evidence_ids": [
+      "play_list",
+      "x7gb"
+    ],
+    "family_id": "poco.x",
+    "generation_id": "poco.x.7",
+    "group": "poco",
+    "market_name": "POCO X7",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "x7gb"
+        ],
+        "first": "2025-01-09",
+        "last": "2025-01-09",
+        "market": "GB",
+        "precision": "day"
+      }
+    ]
+  },
+  "poco.poco-x7-pro": {
+    "branch": "poco",
+    "brands": [
+      "POCO",
+      "Xiaomi",
+      "Redmi"
+    ],
+    "evidence_ids": [
+      "play_list",
+      "x7gb"
+    ],
+    "family_id": "poco.x",
+    "generation_id": "poco.x.7",
+    "group": "poco",
+    "market_name": "POCO X7 Pro",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "x7gb"
+        ],
+        "first": "2025-01-09",
+        "last": "2025-01-09",
+        "market": "GB",
+        "precision": "day"
+      }
+    ]
+  },
+  "poco.poco-x8-pro": {
+    "branch": "poco",
+    "brands": [
+      "POCO",
+      "Xiaomi",
+      "Redmi"
+    ],
+    "evidence_ids": [
+      "play_list",
+      "x8sg"
+    ],
+    "family_id": "poco.x",
+    "generation_id": "poco.x.8",
+    "group": "poco",
+    "market_name": "POCO X8 Pro",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "x8sg"
+        ],
+        "first": "2026-03-17",
+        "last": "2026-03-17",
+        "market": "SG",
+        "precision": "day"
+      }
+    ]
+  },
+  "poco.poco-x8-pro-max": {
+    "branch": "poco",
+    "brands": [
+      "POCO",
+      "Xiaomi",
+      "Redmi"
+    ],
+    "evidence_ids": [
+      "play_list",
+      "x8sg"
+    ],
+    "family_id": "poco.x",
+    "generation_id": "poco.x.8",
+    "group": "poco",
+    "market_name": "POCO X8 Pro Max",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "x8sg"
+        ],
+        "first": "2026-03-17",
+        "last": "2026-03-17",
+        "market": "SG",
+        "precision": "day"
+      }
+    ]
+  }
+}

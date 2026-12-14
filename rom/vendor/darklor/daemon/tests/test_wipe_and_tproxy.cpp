@@ -506,15 +506,16 @@ void TestTproxyRulesBlockIpv6AndSwapFailClosedAtomic() {
     spec.pass = "p";
     spec.fail_closed = true;
     const auto rules = darklor::BuildTproxyRules(spec, 12345);
-    Check(Contains(rules, "TPROXY --on-ip 127.0.0.1 --on-port 12345 --tproxy-mark 0x1/0x1"), "TPROXY rule uses local port/mark");
-    Check(Contains(rules, "ip rule add fwmark 1 lookup 100"), "fwmark routes table 100");
-    Check(Contains(rules, "--uid-owner 10000-99999"), "TPROXY scoped to app UIDs");
+    Check(Contains(rules, "-t nat -A oem_darklor_nat -p tcp -j REDIRECT --to-ports 12345"), "NAT REDIRECT TCP rule uses local port");
+    Check(Contains(rules, "-t nat -A oem_darklor_nat -p udp --dport 53 -j REDIRECT --to-ports 12345"), "NAT REDIRECT DNS UDP 53 rule uses local port");
+    Check(Contains(rules, "-A oem_darklor_udp -p udp -j REJECT --reject-with icmp-port-unreachable"), "QUIC/WebRTC UDP rejected fast");
+    Check(Contains(rules, "--uid-owner 10000-99999"), "proxy chains scoped to app UIDs");
     Check(Contains(rules, "127.0.0.0/8"), "loopback bypassed");
     Check(Contains(rules, "10.0.0.0/8") && Contains(rules, "192.168.0.0/16"), "LAN bypassed");
-    Check(Contains(rules, "ip6tables") && Contains(rules, "DROP"), "IPv6 app traffic dropped");
-    const auto failclosed = std::find_if(rules.begin(), rules.end(), [](const std::string& s) { return s.find("DARKLOR_FAILCLOSED") != std::string::npos && s.find("-F") != std::string::npos; });
-    const auto tproxy = std::find_if(rules.begin(), rules.end(), [](const std::string& s) { return s.find("TPROXY") != std::string::npos; });
-    Check(tproxy != rules.end() && failclosed != rules.end() && failclosed > tproxy, "fail-closed chain flushed only after TPROXY active");
+    Check(Contains(rules, "ip6tables-wrapper-1.0") && Contains(rules, "DROP"), "IPv6 app traffic dropped via wrapper");
+    const auto failclosed = std::find_if(rules.begin(), rules.end(), [](const std::string& s) { return s.find("oem_darklor_fc") != std::string::npos && s.find("-F") != std::string::npos; });
+    const auto redirect_rule = std::find_if(rules.begin(), rules.end(), [](const std::string& s) { return s.find("REDIRECT --to-ports 12345") != std::string::npos; });
+    Check(redirect_rule != rules.end() && failclosed != rules.end() && failclosed > redirect_rule, "fail-closed chain flushed only after proxy chains active");
     Check(!ContainsForbiddenPath(rules), "TPROXY rules contain no forbidden targets");
 }
 
@@ -523,6 +524,68 @@ void TestBackupManifestRejectsNonDarklorFormat() {
     Check(!darklor::BackupStream::ValidateManifest("{\"format\":\"michanger-v1\"}"), "foreign manifest rejected");
     Check(!darklor::BackupStream::ValidateManifest("{\"format\":\"darklor-v2\"}"), "future format rejected");
     Check(!darklor::BackupStream::ValidateManifest("{}"), "missing format rejected");
+}
+
+void TestNoneAndLiteWipeModesPreserveAccountsAndGms() {
+    darklor::WipeSpec none_spec;
+    none_spec.mode = "none";
+    none_spec.exempt_packages = {"com.android.adbkeyboard", "com.darklor.audit"};
+    none_spec.wipe_packages = {"com.target.only"};
+    none_spec.wipe_sdcard_dotfiles = false;
+    const auto none_plan = darklor::BuildWipePlan(none_spec, {"com.target.only", "com.other.app"});
+    Check(!Contains(none_plan, "com.google.android.gms"), "none mode preserves GMS");
+    Check(!Contains(none_plan, "com.google.android.gsf"), "none mode preserves GSF");
+    Check(!Contains(none_plan, "com.android.vending"), "none mode preserves Vending");
+    Check(!Contains(none_plan, "accounts_ce.db"), "none mode preserves accounts_ce.db");
+    Check(!Contains(none_plan, "accounts_de.db"), "none mode preserves accounts_de.db");
+    Check(!Contains(none_plan, "/data/system/sync"), "none mode preserves /data/system/sync");
+    Check(!Contains(none_plan, "/sdcard/.utdid"), "none mode skips dotfiles by default");
+    Check(Contains(none_plan, "pm clear com.target.only"), "none mode still honors explicit wipe_packages");
+
+    darklor::WipeSpec lite_spec;
+    lite_spec.mode = "lite";
+    lite_spec.exempt_packages = {"com.android.adbkeyboard", "com.darklor.audit"};
+    lite_spec.wipe_sdcard_dotfiles = true;
+    const auto lite_plan = darklor::BuildWipePlan(lite_spec, {});
+    Check(!Contains(lite_plan, "com.google.android.gms"), "lite mode preserves GMS");
+    Check(!Contains(lite_plan, "com.google.android.gsf"), "lite mode preserves GSF");
+    Check(!Contains(lite_plan, "com.android.vending"), "lite mode preserves Vending");
+    Check(!Contains(lite_plan, "accounts_ce.db"), "lite mode preserves accounts_ce.db");
+    Check(!Contains(lite_plan, "/data/system/sync"), "lite mode preserves /data/system/sync");
+    Check(Contains(lite_plan, "/data/system/dropbox"), "lite mode cleans non-account telemetry");
+    Check(Contains(lite_plan, "/sdcard/.utdid"), "lite mode cleans sdcard tracker dotfiles");
+
+    // Verify RPC APPLY_AND_REBOOT with mode=none unlinks stale .pending_sys_wipe and sets pending_boot_wipe=false.
+    const std::string cache_dir =
+        "/tmp/darklor_rpc_none_" + darklor::U64ToString(static_cast<unsigned long long>(::getpid()));
+    darklor::RemoveTreeContentsOnly(cache_dir);
+    ::rmdir(cache_dir.c_str());
+    Check(MakeDirs(cache_dir), "create none-mode sandbox cache_dir");
+    Check(darklor::AtomicWriteFile(cache_dir + "/.pending_sys_wipe", "standard\n", 0600),
+          "seed stale .pending_sys_wipe");
+
+    const std::string secret(64, 'e');
+    darklor::RpcSessionOptions opts;
+    opts.cache_dir = cache_dir;
+    opts.reboot_trigger = []() { return true; };
+    darklor::RpcSession session(secret, opts);
+    const std::string nonce = session.IssueChallenge();
+    Check(session.VerifyChallenge(darklor::ComputeHmacSha256Hex(secret, nonce)), "none-mode session auth");
+
+    darklor::RpcRequest req;
+    req.id = "n1";
+    req.cmd = "APPLY_AND_REBOOT";
+    req.payload["mode"] = "none";
+    req.payload["profile_kv"] = darklor::SerializeProfileKv({{"BUILD_MODEL", "Pixel 11 Pro"}});
+    const auto resp = session.Dispatch(req);
+    Check(resp.ok, "APPLY_AND_REBOOT mode=none succeeds");
+    Check(resp.data.count("pending_boot_wipe") == 1 && resp.data.at("pending_boot_wipe") == "false",
+          "mode=none reports pending_boot_wipe=false");
+    Check(!PathExists(cache_dir + "/.pending_sys_wipe"), "mode=none unlinks stale .pending_sys_wipe");
+    Check(resp.data.at("planned_actions") == "0", "mode=none without explicit packages plans 0 wipe actions");
+
+    darklor::RemoveTreeContentsOnly(cache_dir);
+    ::rmdir(cache_dir.c_str());
 }
 
 }  // namespace
@@ -539,6 +602,7 @@ int main() {
     TestRunCommandWithTimeoutKillsHungChild();
     TestTproxyRulesBlockIpv6AndSwapFailClosedAtomic();
     TestBackupManifestRejectsNonDarklorFormat();
+    TestNoneAndLiteWipeModesPreserveAccountsAndGms();
     if (g_failures == 0) {
         std::cout << "test_wipe_and_tproxy: all tests passed\n";
         return EXIT_SUCCESS;

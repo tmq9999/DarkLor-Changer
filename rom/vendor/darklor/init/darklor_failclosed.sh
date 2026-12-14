@@ -1,11 +1,11 @@
 #!/system/bin/sh
 
 CONF=${DARKLOR_PROXY_CONF:-/cache/darklor/proxy.conf}
-IPTABLES=${IPTABLES:-/system/bin/iptables}
-IP6TABLES=${IP6TABLES:-/system/bin/ip6tables}
+IPTABLES=${IPTABLES:-/system/bin/iptables-wrapper-1.0}
+IP6TABLES=${IP6TABLES:-/system/bin/ip6tables-wrapper-1.0}
 
 # Fail-open by default when no proxy is configured so Play Store, GMS, and user apps have internet.
-# Only arm DARKLOR_FAILCLOSED when proxy.conf exists with a non-empty host= AND fail_closed=1|true|yes.
+# Only arm oem_darklor_fc when proxy.conf exists with a non-empty host= AND fail_closed=1|true|yes.
 [ -f "$CONF" ] || exit 0
 
 trim_ws() {
@@ -56,23 +56,24 @@ case "$fc_trimmed" in
 esac
 [ "$fail_closed" = "1" ] || exit 0
 
-$IPTABLES -N DARKLOR_FAILCLOSED 2>/dev/null || true
-$IPTABLES -F DARKLOR_FAILCLOSED
-$IPTABLES -A DARKLOR_FAILCLOSED -d 127.0.0.0/8 -j RETURN
-$IPTABLES -A DARKLOR_FAILCLOSED -d 10.0.0.0/8 -j RETURN
-$IPTABLES -A DARKLOR_FAILCLOSED -d 172.16.0.0/12 -j RETURN
-$IPTABLES -A DARKLOR_FAILCLOSED -d 192.168.0.0/16 -j RETURN
-$IPTABLES -A DARKLOR_FAILCLOSED -p tcp -j REJECT --reject-with tcp-reset
-$IPTABLES -A DARKLOR_FAILCLOSED -j DROP
-$IPTABLES -C OUTPUT -m owner --uid-owner 10000-99999 -j DARKLOR_FAILCLOSED 2>/dev/null || \
-    $IPTABLES -A OUTPUT -m owner --uid-owner 10000-99999 -j DARKLOR_FAILCLOSED
+$IPTABLES -w -N oem_darklor_fc 2>/dev/null || true
+$IPTABLES -w -F oem_darklor_fc
+$IPTABLES -w -A oem_darklor_fc -d 127.0.0.0/8 -j RETURN
+$IPTABLES -w -A oem_darklor_fc -d 10.0.0.0/8 -j RETURN
+$IPTABLES -w -A oem_darklor_fc -d 172.16.0.0/12 -j RETURN
+$IPTABLES -w -A oem_darklor_fc -d 192.168.0.0/16 -j RETURN
+$IPTABLES -w -A oem_darklor_fc -p tcp -j REJECT --reject-with tcp-reset
+$IPTABLES -w -A oem_darklor_fc -j DROP
+$IPTABLES -w -D OUTPUT -m owner --uid-owner 10000-99999 -j oem_darklor_fc 2>/dev/null || true
+$IPTABLES -w -I OUTPUT 1 -m owner --uid-owner 10000-99999 -j oem_darklor_fc
 
-$IP6TABLES -N DARKLOR_FAILCLOSED 2>/dev/null || true
-$IP6TABLES -F DARKLOR_FAILCLOSED
-$IP6TABLES -A DARKLOR_FAILCLOSED -d ::1/128 -j RETURN
-$IP6TABLES -A DARKLOR_FAILCLOSED -d fc00::/7 -j RETURN
-$IP6TABLES -A DARKLOR_FAILCLOSED -j DROP
-$IP6TABLES -C OUTPUT -m owner --uid-owner 10000-99999 -j DARKLOR_FAILCLOSED 2>/dev/null || \
-    $IP6TABLES -A OUTPUT -m owner --uid-owner 10000-99999 -j DARKLOR_FAILCLOSED
+$IP6TABLES -w -N oem_darklor_fc 2>/dev/null || true
+$IP6TABLES -w -F oem_darklor_fc
+$IP6TABLES -w -A oem_darklor_fc -d ::1/128 -j RETURN
+$IP6TABLES -w -A oem_darklor_fc -d fc00::/7 -j RETURN
+$IP6TABLES -w -A oem_darklor_fc -d fe80::/10 -j RETURN
+$IP6TABLES -w -A oem_darklor_fc -j DROP
+$IP6TABLES -w -D OUTPUT -m owner --uid-owner 10000-99999 -j oem_darklor_fc 2>/dev/null || true
+$IP6TABLES -w -I OUTPUT 1 -m owner --uid-owner 10000-99999 -j oem_darklor_fc
 
 exit 0

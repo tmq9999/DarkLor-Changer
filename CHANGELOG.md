@@ -1,7 +1,32 @@
 # Changelog
 
 All notable changes to DarkLor-Changer are documented here, newest first.
-Format loosely follows [Keep a Changelog](https://keepachangelog.com/); versions track host/ROM milestones, not marketing releases.
+Format follows [Keep a Changelog](https://keepachangelog.com/).
+
+## [0.9.0-beta.1] — 2026-12-14 — First Beta Release (`darklor.20261214.0754`)
+
+First end-to-end hardware-verified Beta release of **DarkLor-Changer** for Samsung Galaxy S9+ (`SM-G965N` / `star2lte`), combining the signed rootless LineageOS 20.0 ROM, Pure Zero-ADB dual-transport daemon, kernel SNI transparent proxy, RKP KeyMint 3.0 attestation, and Windows `.NET 10` Fleet Controller.
+
+### Added
+- **Pure Zero-ADB Dual-Transport (`USB-Direct` + `LAN` Fallback)**: control `darklord` over HMAC-SHA256 authenticated TCP (`:41935`) + UDP discovery (`:41936`) with `adbd` completely stopped (`adbd_running=false`, `usb_mode=rndis`), plus one-click toggle to maintenance ADB and hide Developer Options.
+- **Zero-ADB Embedded Scrcpy H.264 Viewer**: 60fps FFmpeg `libavcodec` rendering over direct daemon TCP splice, full PC keyboard control (`ProcessCmdKey` + `OnKeyPress` Unicode + `Ctrl+A/C/V/X/Z`), 2-way clipboard sync, and **automatic wait-and-reconnect** across device reboots/Change cycles.
+- **Kernel Transparent Proxy with Multi-Segment TLS 1.3 SNI & HTTP `Host:` Sniffing**: migrated netfilter rules to AOSP `/system/bin/ip{,6}tables-wrapper-1.0` (`u:r:netutils_wrapper:s0`, `oem_darklor_{nat,udp,v6,fc}` chains, fail-closed + IPv6/QUIC block); upgraded `hev-socks5-tproxy` to reassemble multi-segment post-quantum (`X25519MLKEM768`) TLS `ClientHello` records up to 8 KB and forward domain targets via `SOCKS5 ATYP=0x03` / `HTTP CONNECT <domain>:443` (eliminating `403 Forbidden: <ip>:443 is ban` and `ERR_SSL_PROTOCOL_ERROR` on residential proxies with zero VPN icon/`tun0`).
+- **RKP KeyMint 3.0 `3/3 MEETS_STRONG_INTEGRITY` & Identity Unification**: synchronized `ro.boot.vbmeta.digest == RootOfTrust.verifiedBootHash`, added `com.google.android.gsf` spoofing (`GSF_PREFIX`), injected 27 official Pixel Experience system features (`PIXEL_EXPERIENCE`, `PIXEL_2017..2026_MIDYEAR_EXPERIENCE`) scoped to Google/audit callers, and added `SubscriptionManager` + `Settings` telephony spoofing so `Settings -> About phone` displays active `SIM status` and `Phone number` even without a physical SIM card.
+- **Official Dec 2026 Pixel-Props & Tensor G6 Catalog + `DarkLor.ProfileServer`**: expanded catalog to `4,122` devices (`60` audited official OTA/Pixel-Props records including Pixel 11 `cubs`/`grizzly`/`kodiak`/`yogi` on `CP4A.261205.008.B2`, `6.18` `spacecraft` kernel, `PowerVR DXT-48-1536`, `M90`), plus local `DarkLor.ProfileServer` (Bearer auth + SHA-256 manifest) for server-managed Catalog/PIF/Keybox sync.
+- **Responsive Light Desktop UI & Full `VI ↔ EN` Localization**: refactored to 3 focused tabs (`Change Info`, `Backup & Restore`, `Settings & API`) with an always-visible Fleet grid, removed raw Keybox/Profile Server/Token inputs from end-user UI, removed duplicate SIM/Location/Battery action buttons (kept in right-click context menu), added dedicated **`Change + Factory`** button, natural live Change lifecycle messages (`Booting (Xs)...` → `Device online, preparing...` → `Ready`), Telex-tolerant Vietnamese filter search, and authentic uppercase OEM factory serials.
+- **Always-On Screen, No Lockscreen & Auto-Rotate OFF by Default**: baked `screen_off_timeout=2147483647`, lockscreen disabled, and `accelerometer_rotation=0` into ROM defaults.
+- **Verified `DLBKV1` Streaming Backup/Restore**: atomic SHA-256 verified archive transfer over daemon RPC (`BACKUP_STREAM` / `RESTORE_STREAM`), POSIX-only daemon implementation (`-fno-exceptions` safe).
+
+### Verified on Physical `SM-G965N` (`darklor.20261214.0754`)
+- **Automated Test Gates**: `131/131` Host Release xUnit · `58/58` ROM pytest · `6/6` Daemon CTest (`-Wall -Wextra -Werror`) — **100% PASS**.
+- **Hardware Gates**: Odin3 AP flash (`succeed 1 / failed 0`), Pure Zero-ADB (`adbd_running=false`), native `SET_PROXY` over US residential SOCKS5 (`ok=true, rules=36`, GSF Checkin `Succeeded`), Play Integrity API Checker **`3/3` ALL GREEN (`MEETS_BASIC_INTEGRITY`, `MEETS_DEVICE_INTEGRITY`, `MEETS_STRONG_INTEGRITY`)**, `Settings -> About phone` active `SIM status` & `Phone number`, `20` Pixel/Google Experience features active with `0` Lineage features and `0` S9+/DarkLor leaks.
+
+### Known Beta Limitations
+- **Full App+Data Backup (`appdata.tar.gz`)**: `darklord` SELinux policy (`packages_list_file` / `app_data_file`) currently restricts reading `/data/system/packages.list` in Enforcing mode, so `BACKUP_STREAM` backs up device identity + PIF + keybox archives cleanly; full `/data/user/0` app-data inclusion is scheduled for `v0.9.0-beta.2`.
+- **`ActivityManager.getMemoryInfo()` RAM display**: `/proc/meminfo` and `do_sysinfo()` spoof target RAM for app UIDs, while `DevCheck` reads `ActivityManager.getMemoryInfo()` via `system_server` (UID 1000) and still shows physical `5.90 GB`; Framework-layer `ActivityManager` hook is scheduled for `v0.9.0-beta.2`.
+- **Android 14–17 `SDK_INT` on Android 13 base**: `upward_safe` keeps `Build.VERSION.SDK_INT=33` globally to avoid `NoSuchMethodError` crashes on Android 13 `framework.jar` (use `strict_match` with Android 13 profiles for 1:1 `RELEASE`/`SDK_INT` parity, or per-package `BUILD_JAVA_SDK_ALLOWLIST`).
+
+---
 
 ## [Unreleased] — Keyboxless `MEETS_BASIC_INTEGRITY` PASS, custom-ROM prop hiding & `CLEAR_KEYBOX` (`darklor.20261213.0513`)
 

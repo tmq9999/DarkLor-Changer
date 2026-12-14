@@ -77,7 +77,7 @@ public sealed class DarkLorRpcClient : IAsyncDisposable
         _authenticated = true;
     }
 
-    public async Task ApplyAndRebootAsync(ProfileV1 profile, WipeSpec wipe, ProxyAction proxyAction, ProxySpec? proxySpec, TimeSpan bootTimeout, CancellationToken ct)
+    public async Task ApplyAndRebootAsync(ProfileV1 profile, WipeSpec wipe, ProxyAction proxyAction, ProxySpec? proxySpec, TimeSpan bootTimeout, CancellationToken ct, Action<string, string>? onStage = null)
     {
         EnsureAuth();
         RequireValid(profile);
@@ -119,33 +119,71 @@ public sealed class DarkLorRpcClient : IAsyncDisposable
             // device may close during reboot
         }
         if (response != null && !response.Ok)
-            throw new DarkLorRpcException("APPLY_AND_REBOOT", response.ErrorCode ?? "ERR_APPLY_FAILED", $"APPLY_AND_REBOOT rejected: {response.ErrorCode}");
-        if (response != null && string.Equals(response.Data("rebooting"), "false", StringComparison.OrdinalIgnoreCase))
+        {
+            // Graceful fallback when talking to an older daemon build that predates mode="none":
+            // apply profile + optional proxy + explicit package wipe/uninstall + clean reboot without touching GMS/accounts.
+            if (string.Equals(response.ErrorCode, "ERR_BAD_PAYLOAD", StringComparison.Ordinal) &&
+                string.Equals(wipe.Mode, "none", StringComparison.OrdinalIgnoreCase))
+            {
+                await SetProfileAsync(profile, ct);
+                if (proxyAction == ProxyAction.Clear)
+                    await ClearProxyAsync(ct);
+                else if (proxyAction == ProxyAction.Replace && proxySpec != null)
+                    await SetProxyAsync(proxySpec, ct);
+
+                if (wipe.WipePackages is { Count: > 0 })
+                    await WipePackagesAsync(wipe.WipePackages, ct);
+                if (wipe.UninstallPackages is { Count: > 0 })
+                    await UninstallPackagesAsync(wipe.UninstallPackages, ct);
+
+                try
+                {
+                    await RebootAsync(null, ct);
+                }
+                catch (Exception ex) when (ex is IOException or SocketException or EndOfStreamException)
+                {
+                    // device may close socket during reboot
+                }
+            }
+            else
+            {
+                throw new DarkLorRpcException("APPLY_AND_REBOOT", response.ErrorCode ?? "ERR_APPLY_FAILED", $"APPLY_AND_REBOOT rejected: {response.ErrorCode}");
+            }
+        }
+        else if (response != null && string.Equals(response.Data("rebooting"), "false", StringComparison.OrdinalIgnoreCase))
+        {
             throw new DarkLorRpcException("APPLY_AND_REBOOT", "ERR_REBOOT_FAILED", "APPLY_AND_REBOOT reported rebooting=false");
+        }
 
         await CloseConnectionAsync(ct);
         _authenticated = false;
         var secret = CurrentSecret ?? throw new InvalidOperationException("secret unavailable");
+        onStage?.Invoke("rebooting", "0");
         if (IsDirectTcp)
         {
-            await WaitForDirectRebootAndReconnectAsync(secret, bootTimeout, ct);
+            await WaitForDirectRebootAndReconnectAsync(secret, bootTimeout, ct, onStage);
         }
         else
         {
+            onStage?.Invoke("booting", "0");
             var state = await _transport!.WaitForRebootAsync(_hwSerial, preRebootBootId, bootTimeout, ct);
             if (state != "device") throw new TimeoutException("Device did not return online");
+            onStage?.Invoke("booted_preparing", "0");
             await ConnectAndAuthenticateAsync(secret, ct);
         }
     }
 
-    private async Task WaitForDirectRebootAndReconnectAsync(string secretHex, TimeSpan bootTimeout, CancellationToken ct)
+    private async Task WaitForDirectRebootAndReconnectAsync(string secretHex, TimeSpan bootTimeout, CancellationToken ct, Action<string, string>? onStage = null)
     {
-        var deadline = DateTimeOffset.UtcNow + bootTimeout;
+        var started = DateTimeOffset.UtcNow;
+        var deadline = started + bootTimeout;
         // Wait briefly so we don't accidentally reconnect before the kernel tears down TCP during shutdown.
         await Task.Delay(TimeSpan.FromSeconds(5), ct);
         Exception? lastErr = null;
         while (DateTimeOffset.UtcNow < deadline && !ct.IsCancellationRequested)
         {
+            var elapsed = Math.Max(1, (int)(DateTimeOffset.UtcNow - started).TotalSeconds);
+            onStage?.Invoke("booting", elapsed.ToString());
             try
             {
                 if (_reconnectResolver != null)
@@ -160,6 +198,7 @@ public sealed class DarkLorRpcClient : IAsyncDisposable
                 using var attemptCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 attemptCts.CancelAfter(TimeSpan.FromSeconds(3));
                 await ConnectAndAuthenticateAsync(secretHex, attemptCts.Token);
+                onStage?.Invoke("booted_preparing", elapsed.ToString());
                 return;
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)

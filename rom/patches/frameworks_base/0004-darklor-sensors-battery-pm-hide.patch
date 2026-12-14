@@ -1,5 +1,5 @@
 diff --git a/core/java/android/hardware/Sensor.java b/core/java/android/hardware/Sensor.java
-index 10c3730..7a78183 100644
+index 10c37301b0b0..7a7818303a00 100644
 --- a/core/java/android/hardware/Sensor.java
 +++ b/core/java/android/hardware/Sensor.java
 @@ -21,8 +21,14 @@ import android.annotation.SystemApi;
@@ -269,7 +269,7 @@ index 10c3730..7a78183 100644
      }
  
 diff --git a/core/java/android/hardware/SystemSensorManager.java b/core/java/android/hardware/SystemSensorManager.java
-index 18d86d6..7643420 100644
+index 18d86d69206f..7643420feb28 100644
 --- a/core/java/android/hardware/SystemSensorManager.java
 +++ b/core/java/android/hardware/SystemSensorManager.java
 @@ -140,10 +140,12 @@ public class SystemSensorManager extends SensorManager {
@@ -287,7 +287,7 @@ index 18d86d6..7643420 100644
              mHandleToSensor.put(sensor.getHandle(), sensor);
          }
 diff --git a/services/core/java/com/android/server/BatteryService.java b/services/core/java/com/android/server/BatteryService.java
-index 68cf93d..393fc2f 100644
+index 68cf93d9e415..393fc2fffa97 100644
 --- a/services/core/java/com/android/server/BatteryService.java
 +++ b/services/core/java/com/android/server/BatteryService.java
 @@ -65,6 +65,7 @@ import android.util.Slog;
@@ -322,7 +322,7 @@ index 68cf93d..393fc2f 100644
                      try {
                          mBatteryModProps = mMotHealthService.getModBatteryProperties();
 diff --git a/services/core/java/com/android/server/pm/ComputerEngine.java b/services/core/java/com/android/server/pm/ComputerEngine.java
-index 1578ee0..7626840 100644
+index 1578ee00cf77..76268403f7a0 100644
 --- a/services/core/java/com/android/server/pm/ComputerEngine.java
 +++ b/services/core/java/com/android/server/pm/ComputerEngine.java
 @@ -122,6 +122,7 @@ import android.util.Xml;
@@ -405,7 +405,7 @@ index 1578ee0..7626840 100644
       * @see #shouldFilterApplication(PackageStateInternal, int, ComponentName, int, int)
       */
 diff --git a/services/core/java/com/android/server/pm/PackageManagerService.java b/services/core/java/com/android/server/pm/PackageManagerService.java
-index 855f6ba..cac316e 100644
+index 855f6ba815e1..afcb75e5eeba 100644
 --- a/services/core/java/com/android/server/pm/PackageManagerService.java
 +++ b/services/core/java/com/android/server/pm/PackageManagerService.java
 @@ -183,6 +183,7 @@ import com.android.internal.util.CollectionUtils;
@@ -435,33 +435,88 @@ index 855f6ba..cac316e 100644
          return mModuleInfoProvider.getModuleInfo(packageName, flags);
      }
  
-@@ -5121,9 +5134,29 @@ public class PackageManagerService implements PackageSender, TestUtilityService
+@@ -2801,6 +2814,15 @@ public class PackageManagerService implements PackageSender, TestUtilityService
+ 
+     public boolean hasSystemFeature(String name, int version) {
+         // allow instant applications
++        final int callingUid = Binder.getCallingUid();
++        if (DarkLorProfileCache.isHiddenFeature(name)
++                && isDarkLorUntrustedFeatureCaller(callingUid)) {
++            return false;
++        }
++        if (version <= 0 && DarkLorProfileCache.isSpoofedPixelFeature(name)
++                && isDarkLorPixelFeatureCaller(callingUid)) {
++            return true;
++        }
+         synchronized (mAvailableFeatures) {
+             final FeatureInfo feat = mAvailableFeatures.get(name);
+             if (feat == null) {
+@@ -2811,6 +2833,38 @@ public class PackageManagerService implements PackageSender, TestUtilityService
+         }
+     }
+ 
++    private boolean isDarkLorUntrustedFeatureCaller(int callingUid) {
++        if (UserHandle.getAppId(callingUid) < Process.FIRST_APPLICATION_UID) {
++            return false;
++        }
++        final Computer snapshot = snapshotComputer();
++        final String[] callerPkgs = snapshot.getPackagesForUid(callingUid);
++        if (callerPkgs != null && callerPkgs.length > 0) {
++            final PackageStateInternal callerPs =
++                    snapshot.getPackageStateInternal(callerPkgs[0]);
++            return callerPs == null || !callerPs.isSystem()
++                    || "com.darklor.audit".equals(callerPkgs[0]);
++        }
++        return true;
++    }
++
++    private boolean isDarkLorPixelFeatureCaller(int callingUid) {
++        if (UserHandle.getAppId(callingUid) < Process.FIRST_APPLICATION_UID) {
++            return false;
++        }
++        final Computer snapshot = snapshotComputer();
++        final String[] callerPkgs = snapshot.getPackagesForUid(callingUid);
++        if (callerPkgs == null) {
++            return false;
++        }
++        for (String pkg : callerPkgs) {
++            if (DarkLorProfileCache.isPixelFeatureEligibleCaller(pkg)) {
++                return true;
++            }
++        }
++        return false;
++    }
++
+     // NOTE: Can't remove due to unsupported app usage
+     public int checkPermission(String permName, String pkgName, int userId) {
+         return mPermissionManager.checkPermission(pkgName, permName, userId);
+@@ -5121,9 +5175,28 @@ public class PackageManagerService implements PackageSender, TestUtilityService
          public @NonNull ParceledListSlice<FeatureInfo> getSystemAvailableFeatures() {
              // allow instant applications
              ArrayList<FeatureInfo> res;
 +            final int callingUid = Binder.getCallingUid();
-+            boolean hideCustomFeatures = false;
-+            if (UserHandle.getAppId(callingUid) >= Process.FIRST_APPLICATION_UID) {
-+                final Computer snapshot = snapshotComputer();
-+                final String[] callerPkgs = snapshot.getPackagesForUid(callingUid);
-+                if (callerPkgs != null && callerPkgs.length > 0) {
-+                    final PackageStateInternal callerPs =
-+                            snapshot.getPackageStateInternal(callerPkgs[0]);
-+                    hideCustomFeatures = callerPs == null || !callerPs.isSystem()
-+                            || "com.darklor.audit".equals(callerPkgs[0]);
-+                } else {
-+                    hideCustomFeatures = true;
-+                }
-+            }
++            final boolean hideCustomFeatures = isDarkLorUntrustedFeatureCaller(callingUid);
++            final boolean injectPixelFeatures = DarkLorProfileCache.isPixelTarget()
++                    && isDarkLorPixelFeatureCaller(callingUid);
              synchronized (mAvailableFeatures) {
-                 res = new ArrayList<>(mAvailableFeatures.size() + 1);
+-                res = new ArrayList<>(mAvailableFeatures.size() + 1);
 -                res.addAll(mAvailableFeatures.values());
++                res = new ArrayList<>(mAvailableFeatures.size() + 32);
 +                for (FeatureInfo feat : mAvailableFeatures.values()) {
 +                    if (hideCustomFeatures && feat != null
 +                            && DarkLorProfileCache.isHiddenFeature(feat.name)) {
 +                        continue;
 +                    }
 +                    res.add(feat);
++                }
++                if (injectPixelFeatures) {
++                    for (String pixelFeat : DarkLorProfileCache.getSpoofedPixelFeatures()) {
++                        if (!mAvailableFeatures.containsKey(pixelFeat)) {
++                            final FeatureInfo pfi = new FeatureInfo();
++                            pfi.name = pixelFeat;
++                            res.add(pfi);
++                        }
++                    }
 +                }
              }
              final FeatureInfo fi = new FeatureInfo();

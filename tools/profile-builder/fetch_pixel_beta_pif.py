@@ -52,6 +52,11 @@ PIXEL_MODELS: dict[str, tuple[str, int]] = {
     "blazer": ("Pixel 10 Pro", 36),
     "mustang": ("Pixel 10 Pro XL", 36),
     "rango": ("Pixel 10 Pro Fold", 36),
+    "stallion": ("Pixel 10a", 36),
+    "cubs": ("Pixel 11", 37),
+    "grizzly": ("Pixel 11 Pro", 37),
+    "kodiak": ("Pixel 11 Pro XL", 37),
+    "yogi": ("Pixel 11 Pro Fold", 37),
 }
 
 
