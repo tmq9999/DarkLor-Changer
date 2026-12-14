@@ -1,205 +1,360 @@
 # DarkLor-Changer
 
-**Rootless ROM-native Android identity changer & fleet controller** for the Samsung Galaxy S9+ (`SM-G965N`, LineageOS codename `star2lte`, Exynos 9810), driven by a Windows .NET 10 host over authenticated ADB.
+> **Phiên bản phát hành hiện tại: `v0.9.0-beta.1` (First Public Beta — 2026-12-14)**  
+> **Rootless ROM-Native Android Identity Changer, Kernel Transparent Proxy & Zero-ADB Fleet Controller** dành cho **Samsung Galaxy S9+ (`SM-G965N` / `star2lte`, Exynos 9810)**.
 
-DarkLor rebuilds the MiChanger workflow from the ground up: no Magisk, no Zygisk, no TWRP reboot loops, no `/system` re-mounts. Both sides of the wire — the **LineageOS 20.0 + kernel 4.9.118 source build** on the phone and the **Windows controller** on the host — are owned end-to-end, so all 5 spoofing layers are driven from one coherent profile with zero cross-layer contradiction.
-
----
-
-## What it does
-
-One button ("**ĐỔI DANH TÍNH**" / **CHANGE IDENTITY**) on the Windows host atomically:
-
-1. Generates a coherent **ProfileV1** — Build/Hardware/Telephony/Network/Location/Identifiers/Battery fields that all agree with each other (brand TAC-matched IMEI, MCC/MNC-matched IMSI/ICCID, GPU/Vulkan/SoC family-matched GL strings, timezone-matched geo).
-2. Pushes it to the phone over an **HMAC-SHA256 authenticated Unix socket** (`/dev/socket/darklord`) as `profile.json` + a SHA-256-verified flat `profile.kv`.
-3. Deep-wipes GMS/GSF/Vending/Keystore/AppOps/3rd-party packages per the wipe spec.
-4. Reboots — in **~20–30 seconds** the phone comes back as a completely different device.
-
-Every layer reads the **same** profile:
-
-| Layer | What is spoofed |
-|---|---|
-| **Kernel 4.9** | `/proc/cmdline` (locked-bootloader flags), `/proc/cpuinfo` (Hardware/model/SoC), `/proc/version`, `boot_id`, `wlan0` MAC, battery sysfs (USB-charging hidden, draining telemetry) |
-| **Early init** | All read-only `ro.*` properties — brand/model/device/product/board/hardware/bootloader/baseband/release/security_patch/fingerprint/serial — with authentic SELinux contexts, zero custom `*.darklor.*` properties |
-| **Native** | EGL/GLES `GL_VENDOR`/`GL_RENDERER`/`GL_VERSION`, Vulkan vendor/device id+name, Widevine `DEVICE_UNIQUE_ID` (HMAC-rotated per profile), Keystore2 attestation keybox (`keybox.xml`), zygote-preloaded into every app process with zero file access |
-| **AOSP Framework** | Telephony IMEI/IMSI/ICCID/operator, Location/GNSS micro-drifting coordinates, Wi-Fi/BT MAC+name, SSAID per-package HMAC, sensor vendor strings, battery levels, package hiding |
-| **Stealth audit** | The unprivileged `DarkLorAudit` app re-reads everything as a normal `untrusted_app` and reports a 5-layer pass/fail matrix — no leaks, no `su`, no VPN transport, no test-keys |
-
-### Extras
-
-- **Transparent kernel proxy** — kernel `TPROXY`/netfilter + `hev-socks5-tproxy` routes app TCP/UDP/DNS through SOCKS5/HTTP with **zero `tun0`, zero VPN icon, zero `TRANSPORT_VPN` flag**. Profile geo is enriched to match the proxy exit IP so the spoofed GPS matches where traffic actually leaves.
-- **Streaming backup/restore** — `tar+zstd` archives streamed over the daemon socket; same-device restore (keeps Trustonic TEE key wrapping valid).
-- **Hot updates without reboot** — SIM identity, location, proxy, keybox, PIF payload, battery profile.
-- **Play Integrity** — ROM-native keybox attestation hook + GMS-scoped PIF bridge (`pif.json`), hot-loadable from the host.
-- **SDK spoof policy** — `strict_match` / `downward_full` / `upward_safe` / `pin_a13`, crash-safe on the Android 13 base.
+DarkLor-Changer xây dựng lại toàn bộ kiến trúc changer từ mã nguồn **LineageOS 20.0 (Android 13) + Kernel Exynos 9810 4.9.118** kết hợp bộ điều khiển **Windows .NET 10** theo cơ chế **Pure Zero-ADB (`USB-Direct RNDIS` + `LAN` fallback)**. Không cần Magisk, không cần Zygisk, không cần TWRP reboot loop, không remount `/system` — toàn bộ 5 tầng spoofing đọc cùng một hồ sơ `ProfileV1` đồng nhất, vượt kiểm định toàn vẹn phần cứng **`3/3 MEETS_STRONG_INTEGRITY`**.
 
 ---
 
-## Repository layout
+## Mục lục
 
+1. [Tổng quan tính năng](#tổng-quan-tính-năng)
+2. [Kiến trúc hệ thống & Sơ đồ (Diagrams)](#kiến-trúc-hệ-thống--sơ-đồ-diagrams)
+3. [Tech Stack](#tech-stack)
+4. [Cấu trúc thư mục](#cấu-trúc-thư-mục)
+5. [Hướng dẫn triển khai (Deployment)](#hướng-dẫn-triển-khai-deployment)
+6. [Hướng dẫn sử dụng (User Guide)](#hướng-dẫn-sử-dụng-user-guide)
+7. [Local HTTP Automation API](#local-http-automation-api)
+8. [Mô hình bảo mật & Kiểm chứng thực tế](#mô-hình-bảo-mật--kiểm-chứng-thực-tế)
+
+---
+
+## Tổng quan tính năng
+
+- **Đổi danh tính 5 lớp đồng nhất (Rootless ROM-Native)**:
+  - **Layer 1 — Kernel 4.9.118 (`/dev/darklor_ctl`)**: giả lập `/proc/cmdline`, `/proc/cpuinfo` (8/8 core MIDR/Hardware/SoC), `/proc/meminfo`, `do_sysinfo()`, `/proc/version`, `uname`, `soc0`, `boot_id`, `wlan0` MAC, pin sysfs (ẩn sạc USB, trạng thái `Discharging`).
+  - **Layer 2 — Early Init & Bionic**: nạp overlay `ro.*` toàn bộ 7 phân vùng từ `/cache/darklor/profile.kv` ở `first_stage_mount`, ẩn `ro.lineage.*` / `init.svc.darklor*` / `init.svc.adb_root` khỏi `uid >= 10000`, đồng bộ `ro.boot.vbmeta.digest` và 8 cờ Verified Boot (`green` / `locked` / `enforcing`).
+  - **Layer 3 — Native HAL, GPU, Widevine & KeyMint 3.0 RKP**: preload EGL/GLES & Vulkan (`vkGetPhysicalDeviceProperties*`) từ Zygote, xoay `Widevine DEVICE_UNIQUE_ID` theo HMAC, ký chuỗi chứng chỉ X.509 **RKP KeyMint 3.0 (5-cert)** bằng BoringSSL ngay trong `keystore2`/`km_compat` (giữ khóa gốc TEE, đạt **`3/3 MEETS_STRONG_INTEGRITY`**).
+  - **Layer 4 — AOSP Framework & APEX**: `DarkLorProfileCache` preload trong Zygote (0 file I/O từ `untrusted_app`), giả lập `Build.*`, `os.version`, `com.google.android.gsf`, 27 tính năng `PIXEL_2017..2026_MIDYEAR_EXPERIENCE` khi dùng profile Google Pixel, Telephony/SIM (`IMEI`, `IMSI`, `ICCID`, `CarrierId`, `SubscriptionManager` hiển thị đầy đủ **SIM status & Phone number** trong `Settings -> About phone` ngay cả khi không cắm SIM vật lý), Location/GNSS, Wi-Fi/BT APEX, Sensor/MediaCodec, SSAID per-package HMAC, ẩn gói Lineage/Audit & ẩn Developer Options.
+  - **Layer 5 — Stealth Self-Audit (`DarkLorAudit`)**: ứng dụng `untrusted_app` tự đọc lại cả 10 bề mặt hệ thống và đối chiếu chống rò rỉ (`0` leak Exynos/Samsung/Lineage/DarkLor).
+- **Pure Zero-ADB Dual-Transport (`USB-Direct` + `LAN` Fallback)**:
+  - Tắt hoàn toàn `adbd` (`adbd_running=false`, `usb_mode=rndis`), điều khiển trực tiếp `darklord` qua TCP `:41935` xác thực HMAC-SHA256 challenge/response (tự khám phá qua UDP broadcast `:41936`).
+- **Kernel Transparent Proxy hỗ trợ Multi-Segment TLS 1.3 SNI & HTTP Host**:
+  - Chạy qua AOSP `/system/bin/ip{,6}tables-wrapper-1.0` (`u:r:netutils_wrapper:s0`) + `hev-socks5-tproxy`: chặn rò IPv6/QUIC, hỗ trợ fail-closed, tự tách SNI (kể cả `ClientHello` hậu lượng tử `X25519MLKEM768` phân mảnh nhiều TCP segment) để gửi `SOCKS5 ATYP=0x03 (DOMAINNAME)` / `HTTP CONNECT <domain>:443` — hoạt động trực tiếp với các proxy residential chặn kết nối IP trần mà **không cần VPN (`tun0` = 0)** hay bridge trung gian.
+- **Zero-ADB Scrcpy nhúng (FFmpeg H.264 @ 60fps)**:
+  - Điều khiển chuột, cuộn, **gõ phím PC trực tiếp (Unicode + phím điều hướng + `Ctrl+A/C/V/X/Z`)**, đồng bộ clipboard 2 chiều và **tự động giữ cửa sổ chờ điện thoại lên nguồn kết nối lại** sau mỗi lần Change/Reboot.
+- **Danh mục 4,122 thiết bị & 60 hồ sơ Audited (Official OTA / Pixel-Props Dec 2026)**:
+  - Đã chuẩn hóa sẵn toàn bộ dòng Pixel 6–11 (`cubs`, `grizzly`, `kodiak`, `yogi` Tensor G6 `spacecraft` kernel `6.18`, `PowerVR DXT-48-1536`, `M90`), bộ lọc tìm nhanh hỗ trợ gõ Telex tiếng Việt, và **DarkLor.ProfileServer** đồng bộ Catalog/PIF/Keybox tự động từ server quản trị.
+- **Giao diện Desktop gọn nhẹ, responsive, song ngữ `VI ↔ EN` toàn diện**:
+  - 3 tab tinh gọn (`Đổi danh tính`, `Sao lưu & Khôi phục`, `Cài đặt & API`), bảng Fleet luôn hiển thị phía trên, thanh trạng thái Change cập nhật sống theo từng pha thực tế, nút `Change + Factory` riêng biệt, mọi tiện ích phụ gom gọn trong menu chuột phải.
+
+---
+
+## Kiến trúc hệ thống & Sơ đồ (Diagrams)
+
+### 1. Kiến trúc tổng thể & Dual-Transport Zero-ADB
+
+```mermaid
+flowchart LR
+    subgraph Host["Windows Host (.NET 10)"]
+        UI["DarkLorChanger.exe<br/>(WinForms UI + Fleet Grid)"]
+        API["DarkLor.Api<br/>(HTTP :8889 MiChanger Compat)"]
+        SCR["DarkLor.Scrcpy<br/>(FFmpeg H.264 + Key/Touch)"]
+        CORE["DarkLor.Core<br/>(ProfileV1, RPC HMAC, GeoIP)"]
+        PSRV["DarkLor.ProfileServer<br/>(Catalog + PIF + Keybox Admin)"]
+        UI --> CORE
+        API --> CORE
+        UI --> SCR
+        CORE -. "Auto Sync (HTTPS/Bearer)" .-> PSRV
+    end
+
+    subgraph Transport["Zero-ADB Transport (adbd OFF)"]
+        USB["USB-Direct RNDIS<br/>10.99.51.161:41935"]
+        LAN["Wi-Fi LAN Fallback<br/>192.168.x.x:41935"]
+        UDP["Discovery UDP :41936"]
+    end
+
+    subgraph Phone["SM-G965N (Rootless LineageOS 20.0)"]
+        DAEMON["darklord (C++20 Root Daemon)"]
+        TPROXY["hev-socks5-tproxy<br/>(TLS 1.3 SNI -> SOCKS5/HTTP)"]
+        CACHE["/cache/darklor/<br/>profile.kv · pif.json · keybox.xml"]
+        CTL["/dev/darklor_ctl<br/>(Kernel 4.9.118 ioctl)"]
+        KS2["keystore2 / km_compat<br/>(RKP KeyMint 3.0 Signer)"]
+        FW["Zygote + Frameworks + Bionic<br/>(Per-UID Spoof & Pixel Features)"]
+        DAEMON --> CACHE
+        DAEMON --> CTL
+        DAEMON --> TPROXY
+        CACHE --> KS2
+        CACHE --> FW
+    end
+
+    CORE --> USB
+    CORE --> LAN
+    CORE --> UDP
+    SCR --> USB
+    USB --> DAEMON
+    LAN --> DAEMON
 ```
-rom/                        LineageOS 20.0 device-side source
-  vendor/darklor/           Vendor overlay baked into the ROM build
-    daemon/                 darklord — rootless control daemon (C++20)
-    init/                   init.darklor.rc + fail-closed proxy script
-    sepolicy/               SELinux policy: darklord domain, socket, file labels
-    audit-app/              DarkLorAudit — unprivileged 5-layer verification app
-    tproxy/                 hev-socks5-tproxy transparent proxy binary
-  patches/                  Layer 1–4 patchsets applied onto LineageOS trees
-    kernel_samsung_exynos9810/   kernel driver /dev/darklor_ctl + procfs hooks
-    system_core/                 early-init property overlay + fstab fallback
-    bionic/                      per-UID SDK spoofing in property callbacks
-    frameworks_base/             profile cache, telephony, location, wifi/bt, SSAID
-    frameworks_native/           zygote EGL/GLES/Vulkan preload spoof
-    frameworks_av/               Widevine deterministic device-unique-id
-    system_security_keystore2/   keybox attestation hook
-    device_samsung_*/            device-tree integration
-  manifests/                local manifest (LineageOS 20 + star2lte trees)
-  scripts/                  VPS bootstrap/build/patch/flash pipeline
-host/                       Windows .NET 10 host
-  DarkLor.Core/             models, profile generator+validator+kv encoder,
-                            authenticated RPC client, device manager, backup,
-                            proxy probe/GeoIP, audit comparator, HostServices
-  DarkLor.Api/              localhost HTTP API (MiChanger-compatible superset)
-  DarkLor.Scrcpy/           embedded scrcpy viewer + touch/key injection
-  DarkLor.UI/               5-tab WinForms controller (vi-VN / en-US)
-  DarkLor.Tests/            xUnit suite incl. mock daemon wire harness
-shared/                     Canonical contracts shared by both sides
-  schema/profile-v1.schema.json   the profile schema (validated before push)
-  schema/rpc-v1.md                daemon RPC wire protocol
-  catalogs/                       device + carrier catalogs feeding the generator
-docs/superpowers/           design spec + implementation plans + state
+
+### 2. Kiến trúc 5 lớp Spoofing đồng nhất từ một hồ sơ `profile.kv`
+
+```mermaid
+flowchart TB
+    P["/cache/darklor/profile.kv + pif.json + keybox.xml<br/>(SHA-256 Verified, 0 untrusted_app disk reads)"]
+
+    subgraph L1["Layer 1 — Linux Kernel 4.9.118"]
+        K1["/proc/cmdline · /proc/cpuinfo · /proc/meminfo · /proc/version<br/>uname · do_sysinfo · soc0 · boot_id · wlan0 MAC · Battery sysfs"]
+    end
+
+    subgraph L2["Layer 2 — Early Init & Bionic libc"]
+        B1["7-partition ro.* overlay · Verified Boot props (green/locked)<br/>Per-UID SDK policy · Hide ro.lineage.* & darklor props"]
+    end
+
+    subgraph L3["Layer 3 — Native Graphics, DRM & KeyMint 3.0"]
+        N1["Zygote EGL/GLES & Vulkan preload · Widevine HMAC ID<br/>Keystore2 RKP 5-cert X.509 signer (vbmeta == RootOfTrust)"]
+    end
+
+    subgraph L4["Layer 4 — AOSP Framework & APEX"]
+        F1["DarkLorProfileCache · Build.* · os.version · GSF spoof<br/>SubscriptionManager/Telephony SIM · Pixel 2017-2026 Features<br/>Location/GNSS · Wi-Fi/BT APEX · Sensors · SSAID · Hide Dev Options"]
+    end
+
+    subgraph L5["Layer 5 — Unprivileged Self-Audit"]
+        A1["com.darklor.audit (10-Surface Adversarial Leak Gate)"]
+    end
+
+    P --> L1
+    P --> L2
+    P --> L3
+    P --> L4
+    L1 --> L5
+    L2 --> L5
+    L3 --> L5
+    L4 --> L5
+```
+
+### 3. Luồng Đổi Danh Tính (Change & Verify) + Scrcpy Auto-Reconnect
+
+```mermaid
+sequenceDiagram
+    actor User
+    participant Host as DarkLorChanger.exe
+    participant Scrcpy as RemoteScreenForm
+    participant Daemon as darklord (:41935)
+    participant Kernel as Kernel & Zygote
+
+    User->>Host: Bấm Change Device / Change + Wipe / Change + Factory
+    Host->>Host: Tạo ProfileV1 đồng bộ (TAC IMEI, Carrier, GeoIP)
+    Host->>Daemon: AUTH_CHALLENGE / AUTH_VERIFY (HMAC-SHA256)
+    Host->>Daemon: Auto Integrity (SET_KEYBOX + SET_PIF từ Server)
+    Host->>Daemon: APPLY_AND_REBOOT (profile.kv, wipe_spec, proxy)
+    Daemon->>Daemon: Ghi /cache/darklor/* atomic + Wipe theo mode
+    Daemon->>Kernel: sys.powerctl = reboot
+    Note over Scrcpy: Stream H.264 ngắt do reboot -> giữ cửa sổ mở,<br/>hiện "Thiết bị đang khởi động lại (Xs)..."
+    Kernel->>Daemon: Boot -> first_stage_mount -> EARLY_INIT ioctl
+    loop Poll kết nối lại mỗi 1-2s
+        Host->>Daemon: Thử kết nối lại USB-Direct / LAN
+    end
+    Daemon-->>Host: Online -> STATUS (profile_loaded=true) + EARLY_INIT (pushed=true)
+    Host->>Host: Đối chiếu danh tính -> Trạng thái "Sẵn sàng"
+    Scrcpy->>Daemon: Auto-Reconnect START_SCREEN_STREAM
+    Daemon-->>Scrcpy: Khôi phục khung hình H.264 60fps
+```
+
+### 4. Luồng Kernel Transparent Proxy + Multi-Segment TLS 1.3 SNI
+
+```mermaid
+flowchart LR
+    APP["App (Chrome / Cronet / GMS / Google One)"]
+    IPT["ip{,6}tables-wrapper-1.0<br/>oem_darklor_nat / udp / v6<br/>(Chặn IPv6 & QUIC UDP 443)"]
+    HEV["hev-socks5-tproxy (:12345)<br/>Gom đủ TLS ClientHello (tối đa 8KB)<br/>ParseTlsSni / ParseHttpHost"]
+    UP["Upstream SOCKS5 / HTTP Proxy<br/>ATYP=0x03 DOMAINNAME / CONNECT host:443"]
+    NET["Target HTTPS Server<br/>(US Residential Exit IP · Zero VPN Flag)"]
+
+    APP -- "TCP 80/443 & DNS 53" --> IPT
+    IPT -- "NAT REDIRECT" --> HEV
+    HEV -- "Domain-based Tunnel" --> UP
+    UP --> NET
 ```
 
 ---
 
-## Building
+## Tech Stack
 
-### ROM (Ubuntu VPS)
+| Thành phần | Công nghệ & Phiên bản | Vai trò |
+|---|---|---|
+| **Base ROM** | LineageOS 20.0 (AOSP Android 13, API 33), BiTGApps v5.1 | ROM nguồn ký `release-keys`, SELinux Enforcing, `ro.debuggable=0` |
+| **Kernel** | Linux 4.9.118 (`samsung/exynos9810`, `star2lte`) | Driver `/dev/darklor_ctl`, procfs/sysfs/net/sysinfo hooks, `CONFIG_NET_CLS_BPF` |
+| **Native Daemon** | C++20 (`darklord`, `hev-socks5-tproxy`), CMake + CTest `-Werror` | Điều khiển Zero-ADB TCP `:41935`, HMAC-SHA256, Wipe engine, TPROXY SNI, `DLBKV1` backup |
+| **Attestation** | Rust + C++ (`keystore2` / `km_compat`), BoringSSL | Ký chứng chỉ X.509 RKP KeyMint 3.0 & đồng bộ `RootOfTrust.verifiedBootHash` |
+| **Windows Host** | .NET 10 (`net10.0-windows`), C# WinForms, xUnit | Fleet Controller (`DarkLor.UI`), `DarkLor.Core`, `DarkLor.Api`, `DarkLor.Scrcpy` |
+| **Remote Display** | Scrcpy server + FFmpeg `libavcodec` (`FFmpeg.AutoGen`) | Giải mã H.264 60fps không cần ADB, nhập phím/chuột/clipboard, auto-reconnect |
+| **Profile Server** | ASP.NET Core Minimal API (.NET 10) + Python 3 extractors | Cấp phát Catalog OTA thật, Pixel Beta PIF, Keybox CRL-checked qua Bearer auth |
+| **Testing & Gate** | xUnit (`131/131`), pytest (`58/58`), CTest (`6/6`), `live_adversarial_gate.py` | Kiểm thử tự động 3 tầng + cổng kiểm định 10 bề mặt trên phần cứng `SM-G965N` |
 
-Prereqs: ~32 cores / 128 GB RAM / 1 TB disk, Ubuntu 22.04+, LineageOS 20.0 tree.
+---
+
+## Cấu trúc thư mục
+
+```text
+DarkLor-Changer/
+├── rom/                                 # Mã nguồn phía điện thoại (LineageOS 20.0)
+│   ├── patches/                         # 22 patch sạch áp lên 13 repo AOSP/LineageOS
+│   │   ├── kernel_samsung_exynos9810/   # /dev/darklor_ctl + procfs/sysfs/do_sysinfo hooks
+│   │   ├── bionic/                      # Per-UID prop hiding, SDK policy, verified boot
+│   │   ├── system_core/                 # Early-init 7-partition overlay & fstab fallback
+│   │   ├── system_security_keystore2/   # RKP KeyMint 3.0 X.509 attestation signer
+│   │   ├── frameworks_base/             # DarkLorProfileCache, GSF, Pixel features, SIM, Settings
+│   │   ├── frameworks_native/           # Zygote EGL/GLES & Vulkan preload spoof
+│   │   ├── frameworks_av/               # Widevine HMAC ID & MediaCodec vendor alias
+│   │   ├── packages_modules_{Wifi,Bluetooth}/
+│   │   └── device_samsung_*/            # USB configfs, first_stage_mount /cache, vendor hook
+│   ├── vendor/darklor/
+│   │   ├── daemon/                      # darklord (C++20 + CTest suite)
+│   │   ├── tproxy/                      # hev-socks5-tproxy (multi-segment TLS SNI + HTTP Host)
+│   │   ├── sepolicy/                    # SELinux policy (darklord + netutils_wrapper)
+│   │   ├── init/                        # init.darklor.rc, fail-closed & boot screen scripts
+│   │   └── audit-app/                   # DarkLorAudit (untrusted_app 10-surface collector)
+│   ├── scripts/                         # vps_bootstrap.sh, apply_patches.sh, build_vps.sh
+│   └── tests/                           # 58 pytest contract tests + live_adversarial_gate.py
+├── host/                                # Ứng dụng Windows .NET 10
+│   ├── DarkLor.Core/                    # Models, Generator, Validator, RPC Client, Backup, GeoIP
+│   ├── DarkLor.Api/                     # Local HTTP API (:8889) tương thích MiChanger + DarkLor
+│   ├── DarkLor.Scrcpy/                  # Zero-ADB Scrcpy H.264 decoder & control protocol
+│   ├── DarkLor.UI/                      # WinForms Fleet Controller (3 tab, VI/EN, responsive)
+│   ├── DarkLor.ProfileServer/           # Admin server quản lý Catalog/PIF/Keybox
+│   ├── DarkLor.Tests/                   # 131 unit & wire-harness tests (xUnit)
+│   └── DarkLor.DeviceTests/             # Live hardware integration tests (tách khỏi sln mặc định)
+├── shared/
+│   ├── catalogs/                        # 4,122 thiết bị + 60 hồ sơ Audited OTA/Pixel-Props
+│   ├── pif/                             # Pixel Beta PIF mặc định
+│   └── schema/                          # profile-v1.schema.json & rpc-v1.md
+├── tools/profile-builder/               # Bộ extractor OTA / Pixel-Props / ADB harvester
+├── CHANGELOG.md                         # Lịch sử phiên bản (v0.9.0-beta.1)
+└── STATE.md                             # Nhật ký mốc kỹ thuật & xác minh phần cứng
+```
+
+---
+
+## Hướng dẫn triển khai (Deployment)
+
+### Bước 1: Build ROM ký `release-keys` trên Ubuntu VPS
+
+Yêu cầu tối thiểu: Ubuntu 22.04+, 32 cores / 64–128 GB RAM / 1 TB SSD.
 
 ```bash
-# one-time environment + repo sync
+# 1. Cài công cụ và đồng bộ mã nguồn LineageOS 20.0
 rom/scripts/vps_bootstrap.sh
 
-# required secrets/env
-export DARKLOR_AUTH_SECRET=<64 hex chars>           # daemon HMAC secret — also used by the host
-export DARKLOR_HOST_ADB_PUBKEY=~/.android/adbkey.pub
-export SIGNING_KEYS_DIR=~/lineage-keys             # generated with development/tools/make_key
+# 2. Khai báo biến bí mật (không commit vào git)
+export DARKLOR_AUTH_SECRET="<64_hex_chars>"        # Trùng khớp với cấu hình trên Windows Host
+export DARKLOR_HOST_ADB_PUBKEY="$HOME/.android/adbkey.pub"
+export SIGNING_KEYS_DIR="$HOME/lineage-keys"       # Tạo bằng development/tools/make_key
 
-# apply patches + vendor overlay into the tree, then full build
+# 3. Áp 22 patch ROM + stage BiTGApps và build bản ký hoàn chỉnh
 rom/scripts/apply_patches.sh
-rom/scripts/build_vps.sh              # mka bacon + sign target-files + dist zip
+rom/scripts/stage_gapps.sh /path/to/BiTGApps.zip
+rom/scripts/build_vps.sh --target all
 ```
 
-Outputs: `out/target/product/star2lte/boot.img`, `recovery.img`, and `out/darklor/darklor-20.0-star2lte-signed.zip`.
+Đầu ra tại `$ANDROID_BUILD_TOP/out/darklor/`:
+- `AP_DarkLor.tar` (gồm `boot.img`, `recovery.img`, `system.img`, `vendor.img` đã ký private `release-keys`)
+- `darklor-20.0-star2lte-signed.zip`, `darklor-ota.zip` và `SHA256SUMS.txt`.
 
-### Host (Windows)
+### Bước 2: Flash lên `SM-G965N` qua Odin3 (Windows)
 
-Prereqs: .NET 10 SDK, Windows x64.
+1. Mở khóa OEM Bootloader trên `SM-G965N` (chỉ cần làm 1 lần).
+2. Tải `AP_DarkLor.tar` + `SHA256SUMS.txt`, đối chiếu SHA-256 khớp 100%.
+3. Đưa máy vào **Download Mode**, mở **Odin3 v3.14.4**:
+   - Nạp `AP_DarkLor.tar` vào ô **AP** (chỉ tích `Auto Reboot` và `F. Reset Time`; tuyệt đối **không** tích `Re-Partition` hay `Nand Erase`).
+   - Nhấn **Start** và đợi `All threads completed. (succeed 1 / failed 0)`.
+4. Lần đầu cài mới từ stock/ROM khác: vào Recovery thực hiện `Format Data` 1 lần. Các lần cập nhật bản ROM DarkLor kế tiếp chỉ cần flash `AP_DarkLor.tar` giữ nguyên `/data` và tài khoản Google.
+
+### Bước 3: Build & chạy Windows Host (.NET 10)
+
+Yêu cầu: Windows 10/11 x64, [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0).
 
 ```powershell
-dotnet test host/DarkLorChanger.sln -c Release          # 44/44 green
-dotnet publish host/DarkLor.UI/DarkLor.UI.csproj -c Release -r win-x64 -o host/dist/win-x64
+# Chạy toàn bộ 131 unit test (không cần cắm điện thoại)
+dotnet test host/DarkLorChanger.sln -c Release
+
+# Publish ứng dụng Desktop và Profile Server
+dotnet publish host/DarkLor.UI/DarkLor.UI.csproj -c Release -r win-x64 --self-contained false -o host/dist/win-x64
+dotnet publish host/DarkLor.ProfileServer/DarkLor.ProfileServer.csproj -c Release -r win-x64 --self-contained false -o host/dist/profile-server-win-x64
 ```
 
-`host/dist/win-x64/DarkLorChanger.exe` ships with `Assets/` (adb, scrcpy, ffmpeg) and `shared/catalogs/`.
-
-Create `appsettings.local.json` next to the exe:
+Tạo file `appsettings.local.json` cạnh `DarkLorChanger.exe` (không đẩy file chứa secret lên git):
 
 ```json
 {
-  "DARKLOR_AUTH_SECRET": "<same 64 hex as VPS build>",
+  "DARKLOR_AUTH_SECRET": "<64_hex_chars_cùng_bản_build_ROM>",
   "BackupRoot": "backups",
-  "Api": { "Enabled": true, "Port": 8899 }
+  "Api": { "Enabled": false, "Port": 8889 }
 }
 ```
 
 ---
 
-## Flashing SM-G965N
+## Hướng dẫn sử dụng (User Guide)
 
-Samsung has **no fastboot mode** — flashing is Download Mode + heimdall.
+1. **Kết nối thiết bị (Pure Zero-ADB)**:
+   - Cắm cáp USB vào `SM-G965N` (hoặc chung mạng Wi-Fi LAN) và mở `DarkLorChanger.exe`.
+   - Bảng **Danh sách thiết bị kết nối** tự nhận máy qua `USB-Direct` (`10.99.51.161:41935`) hoặc `LAN` mà **không cần bật USB Debugging (`adbd` tắt hoàn toàn)**.
+   - Góc trên bên phải cho phép chuyển nhanh giao diện **`VI` ↔ `EN`** toàn bộ cửa sổ, nút bấm và menu chuột phải.
 
-1. OEM-unlock the bootloader (trips Knox warranty bit once) — verify `adb shell getprop ro.boot.flash.locked` → `0`.
-2. Install heimdall (Windows: `winget install BenjaminDobell.Heimdall`).
-3. Flash:
+2. **Đổi danh tính (`Đổi danh tính` / `Change Info`)**:
+   - Chọn **Quốc gia / Nhà mạng**, **SDK Mode** (`strict_match` cho máy Android 13 đồng nhất tuyệt đối; `upward_safe` cho máy Android 14–17), **Wipe** (`none`, `lite`, `standard`, `deep`) và lọc **Hãng / Model / Android** trong **Bộ lọc thiết bị** (hỗ trợ gõ tìm trực tiếp có/không dấu Telex).
+   - 5 nút thao tác chính:
+     - `Random Device`: sinh xem trước hồ sơ ở cột trái (có thể sửa tay IMEI/Serial/MAC/Tọa độ trước khi áp).
+     - `Change Device`: áp đúng hồ sơ đang hiển thị với chế độ Wipe đã chọn (mặc định `none`, giữ nguyên Google Account).
+     - `Random + Change`: random hồ sơ mới theo bộ lọc và áp ngay.
+     - `Change + Wipe`: đổi danh tính kèm wipe các gói đã chọn trong **Package Manager**.
+     - `Change + Factory`: đổi danh tính kèm deep wipe toàn máy (như reset sạch).
+   - Cột **Action Message** cập nhật trực tiếp theo từng pha: `Đang kết nối` → `Đang ghi hồ sơ mới & khởi động lại` → `Thiết bị đang khởi động (Xs)...` → `Thiết bị đã lên nguồn, đang chuẩn bị dịch vụ...` → `Sẵn sàng`.
 
-   ```bash
-   rom/scripts/flash_sm_g965n.sh boot.img recovery.img darklor-20.0-star2lte-signed.zip
-   ```
+3. **Proxy Kernel (Zero-VPN) & Menu chuột phải**:
+   - Nhập `host:port` hoặc `host:port:user:pass` (SOCKS5 / HTTP) ngay trên dòng thiết bị rồi bấm **Bật** (`Set`) hoặc **Xóa** (`Clear`).
+   - **Chuột phải vào dòng thiết bị** để dùng nhanh các tiện ích:
+     - Mở màn hình Scrcpy · Quản lý Package (Wipe / Gỡ)
+     - Đổi SIM / Đổi Vị trí / Đổi Pin nóng (không cần reboot)
+     - Bật/Xóa/Check IP Proxy · Cài đặt APK/XAPK · Truyền file · Cài ADB Keyboard
+     - Update Integrity · Tự kiểm tra toàn vẹn (5 lớp) · Chuyển Zero-ADB ↔ ADB bảo trì · Reboot.
 
-   which does: `adb reboot download` → `heimdall flash --RECOVERY` → `heimdall flash --BOOT` → recovery boot → `adb sideload <zip>` → factory reset → reboot.
-4. First boot: the daemon comes up on `/dev/socket/darklord`; the host's adbkey.pub is baked into `/adb_keys`, so USB debugging works with no RSA popup and `ro.debuggable=0`.
+4. **Màn hình điều khiển từ xa (Zero-ADB Scrcpy)**:
+   - **Double-click** vào dòng thiết bị để mở cửa sổ Scrcpy H.264 60fps.
+   - Hỗ trợ click/kéo thả/cuộn chuột, gõ chữ trực tiếp từ bàn phím PC (gồm Unicode, `Enter`, `Backspace`, `Delete`, `Esc`, phím mũi tên, `Ctrl+A/C/V/X/Z`).
+   - Khi thiết bị reboot lúc Change, cửa sổ Scrcpy **tự giữ mở và tự động kết nối lại** ngay khi máy lên nguồn.
 
-## Using
+5. **Sao lưu & Khôi phục (`Sao lưu & Khôi phục` / `Backup & Restore`)**:
+   - Lưu trữ định dạng `DLBKV1` có xác thực SHA-256 (`.tar.zst` + `.meta.json`). Hỗ trợ khôi phục lại trên cùng thiết bị giữ nguyên ngữ cảnh khóa phần cứng.
 
-Connect the phone, start `DarkLorChanger.exe`:
+---
 
-- **Thiết bị & Đổi danh tính** — scan devices, pick SDK/wipe mode, **ĐỔI DANH TÍNH**, clear proxy.
-- **Sao lưu & Khôi phục** — streaming backup/restore archives.
-- **Kiểm tra toàn vẹn** — 5-layer self-audit matrix + keybox/PIF loader.
-- **Ứng dụng & Kịch bản** — install APK/XAPK, run tap/swipe/text scripts.
-- **API & Cài đặt** — host the MiChanger-compatible HTTP API on 127.0.0.1:8899.
+## Local HTTP Automation API
 
-### HTTP API
+Bật tại tab **Cài đặt & API** (mặc định `http://127.0.0.1:8889`), tương thích cú pháp phản hồi MiChanger (`{Name, Success, Message, ProcessTime}`):
 
-MiChanger-compatible (same response shape `{Name, Success, Message, ProcessTime}`) plus DarkLor extensions:
+| Endpoint | Tham số chính | Chức năng |
+|---|---|---|
+| `GET /listdevices` | — | Liệt kê thiết bị đang online |
+| `GET /getdeviceinfo` | `deviceid` | Đọc `STATUS` & hồ sơ đang hoạt động |
+| `GET /changedevice` | `deviceid, brand, model, os, country, sdk_mode, wipe` | Đổi danh tính 5 lớp + Reboot + Xác minh |
+| `GET /changesiminfo` | `deviceid, country, carrier` | Đổi SIM nóng không reboot |
+| `GET /changelocation` | `deviceid, lat, lon, tz` | Đổi GPS & Timezone nóng |
+| `GET /setsocks` / `GET /clearsocks` | `deviceid, host, port, user, pass, type` | Bật/tắt Kernel TPROXY SOCKS5/HTTP |
+| `GET /wipeclean` | `deviceid, mode, packages` | Wipe dữ liệu ứng dụng & quảng cáo |
+| `GET /setbattery` | `deviceid, pct, temp, hide_usb` | Giả lập pin & ẩn sạc USB |
+| `GET /selfaudit` | `deviceid` | Chạy `DarkLorAudit` 5 lớp |
+| `GET /installapk` | `deviceid, path` | Cài APK/XAPK từ máy tính |
+| `GET /backup` / `GET /restore` | `deviceid, name` | Sao lưu & khôi phục hồ sơ |
 
-```
-GET /test
-GET /change?serial=…&filter_brand=…&filter_country=us&proxy=socks5://h:p
-GET /changesimonly /changelocationonly
-GET /backuponly /backup /restore /getlist
-GET /setproxy /clearproxy /setsocks /clearsocks
-GET /getcarrier?country=vn
-GET /installapp?serial=…&file=…
-GET /updateintegrityfix
---- DarkLor extensions ---
-GET /status?serial=…         GET /wipe?serial=…&mode=…
-GET /audit?serial=…          GET /setkeybox?serial=…&file=…
-GET /setpif?serial=…&json=…  GET /setbattery?serial=…
-```
+---
 
-## Security model
+## Mô hình bảo mật & Kiểm chứng thực tế
 
-- Daemon auth is HMAC-SHA256 challenge/response over an SELinux-restricted Unix socket (`adbd` and `darklord` only) — the secret never travels in plaintext and never exists as a system property.
-- Zero custom public properties — apps enumerating `__system_property_foreach` see nothing.
-- Production image: `user` build, private release-keys signing, `ro.debuggable=0`, `ro.secure=1`, SELinux Enforcing, no `su`/Magisk/Zygisk artifacts anywhere.
-- Fail-closed proxy: if the tunnel drops, traffic stops instead of leaking the real IP.
+### Bảo mật
+- **Zero-ADB mặc định**: `adbd` dừng hoàn toàn ở chế độ vận hành thường (`adbd_running=false`, `usb_mode=rndis`), không để lộ `adb_enabled`, `development_settings_enabled` hay `adb_root`.
+- **Xác thực HMAC-SHA256**: mọi lệnh RPC tới `darklord` đều xác thực challenge/response; khóa bí mật không truyền plaintext và không lộ ra system property.
+- **Không lộ Keybox ở client UI**: quản trị Keybox/PIF chạy tự động từ backend server; giao diện người dùng cuối không phơi bày file `.xml` hay token quản trị.
+- **SELinux Enforcing**: toàn bộ bản build ký `user/release-keys`, `0` `su`/Magisk/Zygisk.
 
-## Status
+### Kết quả kiểm chứng phần cứng (`SM-G965N` — `darklor.20261214.0754`)
+- **Automated Test Gates**: `131/131` Host Release xUnit · `58/58` ROM pytest · `6/6` Daemon CTest (`-Wall -Wextra -Werror`) — **100% PASS**.
+- **Play Integrity API Checker** (Pure Zero-ADB + Native US Residential SNI Proxy): **`3/3` ALL GREEN (`MEETS_BASIC_INTEGRITY`, `MEETS_DEVICE_INTEGRITY`, `MEETS_STRONG_INTEGRITY`)**.
+- **10-Surface Adversarial Audit**: `0` leak phần cứng S9+/Exynos/Lineage/DarkLor, `20` Pixel/Google Experience features active trên profile Pixel 11, `SIM status (sim slot 1)` & `Phone number (sim slot 1)` hiển thị hợp lệ trong `Settings -> About phone`, mặc định khóa xoay màn hình (`AUTO_ROTATE=0`).
 
-### Implementation state (2026-12-12)
+---
 
-**Proven working on SM-G965N hardware:**
-- ROM LineageOS 20 + kernel 4.9.118 builds green end-to-end (`mka bacon` ~11 min on 32-core VPS), production-signed with private release-keys
-- Flash flow via Odin3 on Windows (sparse tar per-partition, ~2 GB total)
-- Device boots to LineageOS 20 cleanly after factory reset
-- `darklord` daemon: persistent root control service, HMAC-SHA256 challenge/response over `/dev/socket/darklord`, verified end-to-end over adb forward
-- RPC commands live: STATUS, SET_PROFILE, APPLY_AND_REBOOT, BACKUP/RESTORE stream scaffold, SET_PROXY/CLEAR_PROXY, SET_PIF, SET_KEYBOX, SET_BATTERY, RUN_SELF_AUDIT, EARLY_INIT (diagnostic)
-- Host .NET 10 controller: full API surface drives the daemon wire for real (44/44 tests green), coherent profile generation with brand-TAC IMEI/MCCMNC-IMSI/ICCID, geo-enriched location, MiChanger-compatible localhost API on 8899
-- Profile write to `/cache/darklor/profile.{json,kv}` confirmed on-device
-- Device auto-reboots after `/change` (sys.powerctl)
+## Giấy phép
 
-**Open/incomplete (honest list):**
-- **Identity spoofing does not apply yet** — early-init kernel state push reports failure (`pushed: false`); init property overlay timing unproven; `/proc/cmdline`, `/proc/cpuinfo`, boot_id, wlan MAC, build props all stay stock after change
-- **Wipe/crypto flow conflict**: recovery `--wipe_data` formats `/cache` (loses profile.kv); in-place wipe loses FBE master key context → recovery "Can't load Android system" loop. Fix implemented (preserve `/data/misc`) but not yet validated
-- **No GMS/GApps** — bare LineageOS has no Google Play Services, so Play Integrity/attestation can't function. BiTGApps package ready at `host/Assets/flash/gapps_s9.zip` for recovery sideload, untested
-- Per-layer spoofing verification (EGL/Vulkan/Widevine/telephony/location runtime hooks) not yet exercised on-device
-- Host UI tabs wired but not yet used against live device beyond CLI tests
-
-**Next concrete steps (ordered):**
-1. Break `EARLY_INIT` diagnostic into per-stage reporting (kv-parse vs ctl-open vs ioctl) and fix the actual failing stage
-2. Validate in-place wipe preserving crypto context boots cleanly with identity applied
-3. Sideload BiTGApps, verify GMS boots, then wire keybox/PIF
-4. Run DarkLorAudit on-device and reconcile against AuditComparator expectations
-
-## Status
-
-MVP: ROM layers 1–4 + daemon + audit app + full host are implemented and unit/integration-tested. On-device validation (flash → change → audit) is the current milestone. See [CHANGELOG.md](CHANGELOG.md) for version history.
-
-## License
-
-Research/interoperability project — use only on hardware you own and are authorized to modify.
+Dự án nghiên cứu & tương thích phần mềm trên thiết bị phần cứng thuộc quyền sở hữu của người dùng. Xem chi tiết lịch sử thay đổi tại [CHANGELOG.md](CHANGELOG.md).
