@@ -1,0 +1,2627 @@
+{
+  "samsung.acclaim": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list"
+    ],
+    "family_id": "samsung.acclaim",
+    "generation_id": "samsung.acclaim.acclaim",
+    "group": "samsung",
+    "market_name": "Acclaim"
+  },
+  "samsung.captivate-glide": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list"
+    ],
+    "family_id": "samsung.captivate-glide",
+    "generation_id": "samsung.captivate-glide.captivate-glide",
+    "group": "samsung",
+    "market_name": "Captivate Glide"
+  },
+  "samsung.conquer": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list"
+    ],
+    "family_id": "samsung.conquer",
+    "generation_id": "samsung.conquer.conquer",
+    "group": "samsung",
+    "market_name": "Conquer"
+  },
+  "samsung.doubletime": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list"
+    ],
+    "family_id": "samsung.doubletime",
+    "generation_id": "samsung.doubletime.doubletime",
+    "group": "samsung",
+    "market_name": "DoubleTime"
+  },
+  "samsung.droid-charge": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list"
+    ],
+    "family_id": "samsung.droid-charge",
+    "generation_id": "samsung.droid-charge.droid-charge",
+    "group": "samsung",
+    "market_name": "Droid Charge"
+  },
+  "samsung.galaxy-a": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list",
+      "sam_galaxy_a"
+    ],
+    "family_id": "samsung.galaxy",
+    "generation_id": "samsung.galaxy.galaxy-a",
+    "group": "samsung",
+    "market_name": "Galaxy A"
+  },
+  "samsung.galaxy-a-quantum": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list"
+    ],
+    "family_id": "samsung.quantum",
+    "generation_id": "samsung.quantum.galaxy-a-quantum",
+    "group": "samsung",
+    "market_name": "Galaxy A Quantum"
+  },
+  "samsung.galaxy-a26-5g": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "a56vn",
+      "play_list"
+    ],
+    "family_id": "samsung.galaxy-a",
+    "generation_id": "samsung.galaxy-a.26",
+    "group": "samsung",
+    "market_name": "Galaxy A26 5G",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "a56vn"
+        ],
+        "first": "2025-03-14",
+        "last": "2025-03-14",
+        "market": "VN",
+        "precision": "day"
+      }
+    ]
+  },
+  "samsung.galaxy-a34-5g": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "a54in",
+      "play_list"
+    ],
+    "family_id": "samsung.galaxy-a",
+    "generation_id": "samsung.galaxy-a.34",
+    "group": "samsung",
+    "market_name": "Galaxy A34 5G",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "a54in"
+        ],
+        "first": "2023-03-28",
+        "last": "2023-03-28",
+        "market": "IN",
+        "precision": "day"
+      }
+    ]
+  },
+  "samsung.galaxy-a35-5g": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "a55in",
+      "play_list"
+    ],
+    "family_id": "samsung.galaxy-a",
+    "generation_id": "samsung.galaxy-a.35",
+    "group": "samsung",
+    "market_name": "Galaxy A35 5G",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "a55in"
+        ],
+        "first": "2024-03-14",
+        "last": "2024-03-14",
+        "market": "IN",
+        "precision": "day"
+      }
+    ]
+  },
+  "samsung.galaxy-a36-5g": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "a56vn",
+      "play_list"
+    ],
+    "family_id": "samsung.galaxy-a",
+    "generation_id": "samsung.galaxy-a.36",
+    "group": "samsung",
+    "market_name": "Galaxy A36 5G",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "a56vn"
+        ],
+        "first": "2025-03-14",
+        "last": "2025-03-14",
+        "market": "VN",
+        "precision": "day"
+      }
+    ]
+  },
+  "samsung.galaxy-a37-5g": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "a57nl",
+      "play_list"
+    ],
+    "family_id": "samsung.galaxy-a",
+    "generation_id": "samsung.galaxy-a.37",
+    "group": "samsung",
+    "market_name": "Galaxy A37 5G",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "a57nl"
+        ],
+        "first": "2026-04-10",
+        "last": "2026-04-10",
+        "market": "NL",
+        "precision": "day"
+      }
+    ]
+  },
+  "samsung.galaxy-a54-5g": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "a54in",
+      "play_list"
+    ],
+    "family_id": "samsung.galaxy-a",
+    "generation_id": "samsung.galaxy-a.54",
+    "group": "samsung",
+    "market_name": "Galaxy A54 5G",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "a54in"
+        ],
+        "first": "2023-03-28",
+        "last": "2023-03-28",
+        "market": "IN",
+        "precision": "day"
+      }
+    ]
+  },
+  "samsung.galaxy-a55-5g": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "a55in",
+      "play_list"
+    ],
+    "family_id": "samsung.galaxy-a",
+    "generation_id": "samsung.galaxy-a.55",
+    "group": "samsung",
+    "market_name": "Galaxy A55 5G",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "a55in"
+        ],
+        "first": "2024-03-14",
+        "last": "2024-03-14",
+        "market": "IN",
+        "precision": "day"
+      }
+    ]
+  },
+  "samsung.galaxy-a56-5g": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "a56vn",
+      "play_list"
+    ],
+    "family_id": "samsung.galaxy-a",
+    "generation_id": "samsung.galaxy-a.56",
+    "group": "samsung",
+    "market_name": "Galaxy A56 5G",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "a56vn"
+        ],
+        "first": "2025-03-14",
+        "last": "2025-03-14",
+        "market": "VN",
+        "precision": "day"
+      }
+    ]
+  },
+  "samsung.galaxy-a57-5g": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "a57nl",
+      "play_list"
+    ],
+    "family_id": "samsung.galaxy-a",
+    "generation_id": "samsung.galaxy-a.57",
+    "group": "samsung",
+    "market_name": "Galaxy A57 5G",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "a57nl"
+        ],
+        "first": "2026-04-10",
+        "last": "2026-04-10",
+        "market": "NL",
+        "precision": "day"
+      }
+    ]
+  },
+  "samsung.galaxy-ace-plus": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list",
+      "sam_ace_plus"
+    ],
+    "family_id": "samsung.ace",
+    "generation_id": "samsung.ace.original",
+    "group": "samsung",
+    "market_name": "Galaxy Ace Plus"
+  },
+  "samsung.galaxy-active-neo": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list"
+    ],
+    "family_id": "samsung.active-neo",
+    "generation_id": "samsung.active-neo.galaxy-active-neo",
+    "group": "samsung",
+    "market_name": "Galaxy Active neo"
+  },
+  "samsung.galaxy-alpha": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list",
+      "sam_galaxy_alpha"
+    ],
+    "family_id": "samsung.alpha",
+    "generation_id": "samsung.alpha.galaxy-alpha",
+    "group": "samsung",
+    "market_name": "Galaxy Alpha",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "sam_galaxy_alpha"
+        ],
+        "first": "2014-09-03",
+        "last": "2014-09-03",
+        "market": "KR",
+        "precision": "day"
+      }
+    ]
+  },
+  "samsung.galaxy-amp": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list"
+    ],
+    "family_id": "samsung.amp",
+    "generation_id": "samsung.amp.galaxy-amp",
+    "group": "samsung",
+    "market_name": "Galaxy Amp"
+  },
+  "samsung.galaxy-apollo": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list"
+    ],
+    "family_id": "samsung.apollo",
+    "generation_id": "samsung.apollo.galaxy-apollo",
+    "group": "samsung",
+    "market_name": "Galaxy Apollo"
+  },
+  "samsung.galaxy-appeal": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list"
+    ],
+    "family_id": "samsung.appeal",
+    "generation_id": "samsung.appeal.galaxy-appeal",
+    "group": "samsung",
+    "market_name": "Galaxy Appeal"
+  },
+  "samsung.galaxy-attain": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list"
+    ],
+    "family_id": "samsung.attain",
+    "generation_id": "samsung.attain.galaxy-attain",
+    "group": "samsung",
+    "market_name": "Galaxy Attain"
+  },
+  "samsung.galaxy-avant": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list"
+    ],
+    "family_id": "samsung.avant",
+    "generation_id": "samsung.avant.galaxy-avant",
+    "group": "samsung",
+    "market_name": "Galaxy Avant"
+  },
+  "samsung.galaxy-axiom": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list"
+    ],
+    "family_id": "samsung.axiom",
+    "generation_id": "samsung.axiom.galaxy-axiom",
+    "group": "samsung",
+    "market_name": "Galaxy Axiom"
+  },
+  "samsung.galaxy-beam": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list"
+    ],
+    "family_id": "samsung.beam",
+    "generation_id": "samsung.beam.galaxy-beam",
+    "group": "samsung",
+    "market_name": "Galaxy Beam"
+  },
+  "samsung.galaxy-centura": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list"
+    ],
+    "family_id": "samsung.centura",
+    "generation_id": "samsung.centura.galaxy-centura",
+    "group": "samsung",
+    "market_name": "Galaxy Centura"
+  },
+  "samsung.galaxy-chat": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list"
+    ],
+    "family_id": "samsung.chat",
+    "generation_id": "samsung.chat.galaxy-chat",
+    "group": "samsung",
+    "market_name": "Galaxy Chat"
+  },
+  "samsung.galaxy-discover": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list"
+    ],
+    "family_id": "samsung.discover",
+    "generation_id": "samsung.discover.galaxy-discover",
+    "group": "samsung",
+    "market_name": "Galaxy Discover"
+  },
+  "samsung.galaxy-elite": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list"
+    ],
+    "family_id": "samsung.elite",
+    "generation_id": "samsung.elite.galaxy-elite",
+    "group": "samsung",
+    "market_name": "Galaxy Elite"
+  },
+  "samsung.galaxy-europa": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list"
+    ],
+    "family_id": "samsung.europa",
+    "generation_id": "samsung.europa.galaxy-europa",
+    "group": "samsung",
+    "market_name": "Galaxy Europa"
+  },
+  "samsung.galaxy-exhilarate": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list"
+    ],
+    "family_id": "samsung.exhilarate",
+    "generation_id": "samsung.exhilarate.galaxy-exhilarate",
+    "group": "samsung",
+    "market_name": "Galaxy Exhilarate"
+  },
+  "samsung.galaxy-fit": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list"
+    ],
+    "family_id": "samsung.fit",
+    "generation_id": "samsung.fit.galaxy-fit",
+    "group": "samsung",
+    "market_name": "Galaxy Fit"
+  },
+  "samsung.galaxy-fold": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "foldus",
+      "play_list"
+    ],
+    "family_id": "samsung.z-fold",
+    "generation_id": "samsung.z-fold.first",
+    "group": "samsung",
+    "market_name": "Galaxy Fold",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "foldus"
+        ],
+        "first": "2019-09-27",
+        "last": "2019-09-27",
+        "market": "US",
+        "precision": "day"
+      }
+    ]
+  },
+  "samsung.galaxy-fresh": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list"
+    ],
+    "family_id": "samsung.fresh",
+    "generation_id": "samsung.fresh.galaxy-fresh",
+    "group": "samsung",
+    "market_name": "Galaxy Fresh"
+  },
+  "samsung.galaxy-gio": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list"
+    ],
+    "family_id": "samsung.gio",
+    "generation_id": "samsung.gio.galaxy-gio",
+    "group": "samsung",
+    "market_name": "Galaxy Gio"
+  },
+  "samsung.galaxy-go-prime": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list"
+    ],
+    "family_id": "samsung.go-prime",
+    "generation_id": "samsung.go-prime.galaxy-go-prime",
+    "group": "samsung",
+    "market_name": "Galaxy Go Prime"
+  },
+  "samsung.galaxy-indulge": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list"
+    ],
+    "family_id": "samsung.indulge",
+    "generation_id": "samsung.indulge.galaxy-indulge",
+    "group": "samsung",
+    "market_name": "Galaxy Indulge"
+  },
+  "samsung.galaxy-infinite": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list"
+    ],
+    "family_id": "samsung.infinite",
+    "generation_id": "samsung.infinite.galaxy-infinite",
+    "group": "samsung",
+    "market_name": "Galaxy Infinite"
+  },
+  "samsung.galaxy-j": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list"
+    ],
+    "family_id": "samsung.galaxy",
+    "generation_id": "samsung.galaxy.galaxy-j",
+    "group": "samsung",
+    "market_name": "Galaxy J"
+  },
+  "samsung.galaxy-k": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list",
+      "sam_galaxy_k"
+    ],
+    "family_id": "samsung.galaxy",
+    "generation_id": "samsung.galaxy.galaxy-k",
+    "group": "samsung",
+    "market_name": "Galaxy K"
+  },
+  "samsung.galaxy-k-zoom": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list"
+    ],
+    "family_id": "samsung.k-zoom",
+    "generation_id": "samsung.k-zoom.galaxy-k-zoom",
+    "group": "samsung",
+    "market_name": "Galaxy K Zoom"
+  },
+  "samsung.galaxy-m-pro2": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list"
+    ],
+    "family_id": "samsung.galaxy",
+    "generation_id": "samsung.galaxy.galaxy-m-pro2",
+    "group": "samsung",
+    "market_name": "Galaxy M Pro2"
+  },
+  "samsung.galaxy-m-style": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list",
+      "sam_mstyle"
+    ],
+    "family_id": "samsung.galaxy",
+    "generation_id": "samsung.galaxy.galaxy-m-style",
+    "group": "samsung",
+    "market_name": "Galaxy M Style"
+  },
+  "samsung.galaxy-neo": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list"
+    ],
+    "family_id": "samsung.neo",
+    "generation_id": "samsung.neo.galaxy-neo",
+    "group": "samsung",
+    "market_name": "Galaxy Neo"
+  },
+  "samsung.galaxy-nexus": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list"
+    ],
+    "family_id": "samsung.nexus",
+    "generation_id": "samsung.nexus.galaxy-nexus",
+    "group": "samsung",
+    "market_name": "Galaxy Nexus"
+  },
+  "samsung.galaxy-note10": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "n10us",
+      "play_list"
+    ],
+    "family_id": "samsung.note",
+    "generation_id": "samsung.note.10",
+    "group": "samsung",
+    "market_name": "Galaxy Note10",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "n10us"
+        ],
+        "first": "2019-08-23",
+        "last": "2019-08-23",
+        "market": "US",
+        "precision": "day"
+      }
+    ]
+  },
+  "samsung.galaxy-note10-plus": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "n10us",
+      "play_list"
+    ],
+    "family_id": "samsung.note",
+    "generation_id": "samsung.note.10",
+    "group": "samsung",
+    "market_name": "Galaxy Note10+",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "n10us"
+        ],
+        "first": "2019-08-23",
+        "last": "2019-08-23",
+        "market": "US",
+        "precision": "day"
+      }
+    ]
+  },
+  "samsung.galaxy-note10-plus-5g": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "n10us",
+      "play_list"
+    ],
+    "family_id": "samsung.note",
+    "generation_id": "samsung.note.10",
+    "group": "samsung",
+    "market_name": "Galaxy Note10+ 5G",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "n10us"
+        ],
+        "first": "2019-08-23",
+        "last": "2019-08-23",
+        "market": "US",
+        "precision": "day"
+      }
+    ]
+  },
+  "samsung.galaxy-note20-5g": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "n20us",
+      "play_list"
+    ],
+    "family_id": "samsung.note",
+    "generation_id": "samsung.note.20",
+    "group": "samsung",
+    "market_name": "Galaxy Note20 5G",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "n20us"
+        ],
+        "first": "2020-08-21",
+        "last": "2020-08-21",
+        "market": "US",
+        "precision": "day"
+      }
+    ]
+  },
+  "samsung.galaxy-note20-ultra-5g": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "n20us",
+      "play_list"
+    ],
+    "family_id": "samsung.note",
+    "generation_id": "samsung.note.20",
+    "group": "samsung",
+    "market_name": "Galaxy Note20 Ultra 5G",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "n20us"
+        ],
+        "first": "2020-08-21",
+        "last": "2020-08-21",
+        "market": "US",
+        "precision": "day"
+      }
+    ]
+  },
+  "samsung.galaxy-note8": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "n8us",
+      "play_list"
+    ],
+    "family_id": "samsung.note",
+    "generation_id": "samsung.note.8",
+    "group": "samsung",
+    "market_name": "Galaxy Note8",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "n8us"
+        ],
+        "first": "2017-09-15",
+        "last": "2017-09-15",
+        "market": "US",
+        "precision": "day"
+      }
+    ]
+  },
+  "samsung.galaxy-note9": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "n9us",
+      "play_list"
+    ],
+    "family_id": "samsung.note",
+    "generation_id": "samsung.note.9",
+    "group": "samsung",
+    "market_name": "Galaxy Note9",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "n9us"
+        ],
+        "first": "2018-08-24",
+        "last": "2018-08-24",
+        "market": "US",
+        "precision": "day"
+      }
+    ]
+  },
+  "samsung.galaxy-on-max": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list"
+    ],
+    "family_id": "samsung.galaxy-on",
+    "generation_id": "samsung.galaxy-on.galaxy-on-max",
+    "group": "samsung",
+    "market_name": "Galaxy On Max"
+  },
+  "samsung.galaxy-on-nxt": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list"
+    ],
+    "family_id": "samsung.galaxy-on",
+    "generation_id": "samsung.galaxy-on.galaxy-on-nxt",
+    "group": "samsung",
+    "market_name": "Galaxy On Nxt"
+  },
+  "samsung.galaxy-pop": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list"
+    ],
+    "family_id": "samsung.pop",
+    "generation_id": "samsung.pop.galaxy-pop",
+    "group": "samsung",
+    "market_name": "Galaxy Pop"
+  },
+  "samsung.galaxy-pop-cdma": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list"
+    ],
+    "family_id": "samsung.pop",
+    "generation_id": "samsung.pop.galaxy-pop-cdma",
+    "group": "samsung",
+    "market_name": "Galaxy Pop (CDMA)"
+  },
+  "samsung.galaxy-precedent": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list"
+    ],
+    "family_id": "samsung.precedent",
+    "generation_id": "samsung.precedent.galaxy-precedent",
+    "group": "samsung",
+    "market_name": "Galaxy Precedent"
+  },
+  "samsung.galaxy-premier": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list"
+    ],
+    "family_id": "samsung.premier",
+    "generation_id": "samsung.premier.galaxy-premier",
+    "group": "samsung",
+    "market_name": "Galaxy Premier"
+  },
+  "samsung.galaxy-pro": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list"
+    ],
+    "family_id": "samsung.pro",
+    "generation_id": "samsung.pro.galaxy-pro",
+    "group": "samsung",
+    "market_name": "Galaxy Pro"
+  },
+  "samsung.galaxy-proclaim": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list"
+    ],
+    "family_id": "samsung.proclaim",
+    "generation_id": "samsung.proclaim.galaxy-proclaim",
+    "group": "samsung",
+    "market_name": "Galaxy Proclaim"
+  },
+  "samsung.galaxy-q": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list"
+    ],
+    "family_id": "samsung.q",
+    "generation_id": "samsung.q.galaxy-q",
+    "group": "samsung",
+    "market_name": "Galaxy Q"
+  },
+  "samsung.galaxy-r-style": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list"
+    ],
+    "family_id": "samsung.r-style",
+    "generation_id": "samsung.r-style.galaxy-r-style",
+    "group": "samsung",
+    "market_name": "Galaxy R-Style"
+  },
+  "samsung.galaxy-reverb": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list"
+    ],
+    "family_id": "samsung.reverb",
+    "generation_id": "samsung.reverb.galaxy-reverb",
+    "group": "samsung",
+    "market_name": "Galaxy Reverb"
+  },
+  "samsung.galaxy-round": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list",
+      "sam_round"
+    ],
+    "family_id": "samsung.round",
+    "generation_id": "samsung.round.galaxy-round",
+    "group": "samsung",
+    "market_name": "Galaxy Round",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "sam_round"
+        ],
+        "first": "2013-10-10",
+        "last": "2013-10-10",
+        "market": "KR",
+        "precision": "day"
+      }
+    ]
+  },
+  "samsung.galaxy-rush": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list"
+    ],
+    "family_id": "samsung.rush",
+    "generation_id": "samsung.rush.galaxy-rush",
+    "group": "samsung",
+    "market_name": "Galaxy Rush"
+  },
+  "samsung.galaxy-s10": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list",
+      "s10us"
+    ],
+    "family_id": "samsung.galaxy-s",
+    "generation_id": "samsung.galaxy-s.10",
+    "group": "samsung",
+    "market_name": "Galaxy S10",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "s10us"
+        ],
+        "first": "2019-03-08",
+        "last": "2019-03-08",
+        "market": "US",
+        "precision": "day"
+      }
+    ]
+  },
+  "samsung.galaxy-s10-plus": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list",
+      "s10us"
+    ],
+    "family_id": "samsung.galaxy-s",
+    "generation_id": "samsung.galaxy-s.10",
+    "group": "samsung",
+    "market_name": "Galaxy S10+",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "s10us"
+        ],
+        "first": "2019-03-08",
+        "last": "2019-03-08",
+        "market": "US",
+        "precision": "day"
+      }
+    ]
+  },
+  "samsung.galaxy-s10e": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list",
+      "s10us"
+    ],
+    "family_id": "samsung.galaxy-s",
+    "generation_id": "samsung.galaxy-s.10",
+    "group": "samsung",
+    "market_name": "Galaxy S10e",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "s10us"
+        ],
+        "first": "2019-03-08",
+        "last": "2019-03-08",
+        "market": "US",
+        "precision": "day"
+      }
+    ]
+  },
+  "samsung.galaxy-s20-5g": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list",
+      "s20us"
+    ],
+    "family_id": "samsung.galaxy-s",
+    "generation_id": "samsung.galaxy-s.20",
+    "group": "samsung",
+    "market_name": "Galaxy S20 5G",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "s20us"
+        ],
+        "first": "2020-03-06",
+        "last": "2020-03-06",
+        "market": "US",
+        "precision": "day"
+      }
+    ]
+  },
+  "samsung.galaxy-s20-fe-5g": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list",
+      "s20feus"
+    ],
+    "family_id": "samsung.galaxy-s",
+    "generation_id": "samsung.galaxy-s.20",
+    "group": "samsung",
+    "market_name": "Galaxy S20 FE 5G",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "s20feus"
+        ],
+        "first": "2020-10-02",
+        "last": "2020-10-02",
+        "market": "US",
+        "precision": "day"
+      }
+    ]
+  },
+  "samsung.galaxy-s20-plus-5g": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list",
+      "s20us"
+    ],
+    "family_id": "samsung.galaxy-s",
+    "generation_id": "samsung.galaxy-s.20",
+    "group": "samsung",
+    "market_name": "Galaxy S20+ 5G",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "s20us"
+        ],
+        "first": "2020-03-06",
+        "last": "2020-03-06",
+        "market": "US",
+        "precision": "day"
+      }
+    ]
+  },
+  "samsung.galaxy-s20-ultra-5g": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list",
+      "s20us"
+    ],
+    "family_id": "samsung.galaxy-s",
+    "generation_id": "samsung.galaxy-s.20",
+    "group": "samsung",
+    "market_name": "Galaxy S20 Ultra 5G",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "s20us"
+        ],
+        "first": "2020-03-06",
+        "last": "2020-03-06",
+        "market": "US",
+        "precision": "day"
+      }
+    ]
+  },
+  "samsung.galaxy-s21-5g": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list",
+      "s21sg"
+    ],
+    "family_id": "samsung.galaxy-s",
+    "generation_id": "samsung.galaxy-s.21",
+    "group": "samsung",
+    "market_name": "Galaxy S21 5G",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "s21sg"
+        ],
+        "first": "2021-01-29",
+        "last": "2021-01-29",
+        "market": "SG",
+        "precision": "day"
+      }
+    ]
+  },
+  "samsung.galaxy-s21-fe-5g": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list",
+      "s21feus"
+    ],
+    "family_id": "samsung.galaxy-s",
+    "generation_id": "samsung.galaxy-s.21",
+    "group": "samsung",
+    "market_name": "Galaxy S21 FE 5G",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "s21feus"
+        ],
+        "first": "2022-01-11",
+        "last": "2022-01-11",
+        "market": "US",
+        "precision": "day"
+      }
+    ]
+  },
+  "samsung.galaxy-s21-plus-5g": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list",
+      "s21sg"
+    ],
+    "family_id": "samsung.galaxy-s",
+    "generation_id": "samsung.galaxy-s.21",
+    "group": "samsung",
+    "market_name": "Galaxy S21+ 5G",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "s21sg"
+        ],
+        "first": "2021-01-29",
+        "last": "2021-01-29",
+        "market": "SG",
+        "precision": "day"
+      }
+    ]
+  },
+  "samsung.galaxy-s21-ultra-5g": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list",
+      "s21sg"
+    ],
+    "family_id": "samsung.galaxy-s",
+    "generation_id": "samsung.galaxy-s.21",
+    "group": "samsung",
+    "market_name": "Galaxy S21 Ultra 5G",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "s21sg"
+        ],
+        "first": "2021-01-29",
+        "last": "2021-01-29",
+        "market": "SG",
+        "precision": "day"
+      }
+    ]
+  },
+  "samsung.galaxy-s22": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list",
+      "s22plus"
+    ],
+    "family_id": "samsung.galaxy-s",
+    "generation_id": "samsung.galaxy-s.22",
+    "group": "samsung",
+    "market_name": "Galaxy S22",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "s22plus"
+        ],
+        "first": "2022-02-25",
+        "last": "2022-02-25",
+        "market": "US",
+        "precision": "day"
+      }
+    ]
+  },
+  "samsung.galaxy-s22-plus": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list",
+      "s22plus"
+    ],
+    "family_id": "samsung.galaxy-s",
+    "generation_id": "samsung.galaxy-s.22",
+    "group": "samsung",
+    "market_name": "Galaxy S22+",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "s22plus"
+        ],
+        "first": "2022-02-25",
+        "last": "2022-02-25",
+        "market": "US",
+        "precision": "day"
+      }
+    ]
+  },
+  "samsung.galaxy-s22-ultra": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list",
+      "s22ultra"
+    ],
+    "family_id": "samsung.galaxy-s",
+    "generation_id": "samsung.galaxy-s.22",
+    "group": "samsung",
+    "market_name": "Galaxy S22 Ultra",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "s22ultra"
+        ],
+        "first": "2022-02-25",
+        "last": "2022-02-25",
+        "market": "US",
+        "precision": "day"
+      }
+    ]
+  },
+  "samsung.galaxy-s23": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list",
+      "s23us"
+    ],
+    "family_id": "samsung.galaxy-s",
+    "generation_id": "samsung.galaxy-s.23",
+    "group": "samsung",
+    "market_name": "Galaxy S23",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "s23us"
+        ],
+        "first": "2023-02-17",
+        "last": "2023-02-17",
+        "market": "US",
+        "precision": "day"
+      }
+    ]
+  },
+  "samsung.galaxy-s23-fe": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list",
+      "s23feus"
+    ],
+    "family_id": "samsung.galaxy-s",
+    "generation_id": "samsung.galaxy-s.23",
+    "group": "samsung",
+    "market_name": "Galaxy S23 FE",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "s23feus"
+        ],
+        "first": "2023-10-26",
+        "last": "2023-10-26",
+        "market": "US",
+        "precision": "day"
+      }
+    ]
+  },
+  "samsung.galaxy-s23-plus": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list",
+      "s23us"
+    ],
+    "family_id": "samsung.galaxy-s",
+    "generation_id": "samsung.galaxy-s.23",
+    "group": "samsung",
+    "market_name": "Galaxy S23+",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "s23us"
+        ],
+        "first": "2023-02-17",
+        "last": "2023-02-17",
+        "market": "US",
+        "precision": "day"
+      }
+    ]
+  },
+  "samsung.galaxy-s23-ultra": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list",
+      "s23us"
+    ],
+    "family_id": "samsung.galaxy-s",
+    "generation_id": "samsung.galaxy-s.23",
+    "group": "samsung",
+    "market_name": "Galaxy S23 Ultra",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "s23us"
+        ],
+        "first": "2023-02-17",
+        "last": "2023-02-17",
+        "market": "US",
+        "precision": "day"
+      }
+    ]
+  },
+  "samsung.galaxy-s24": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list",
+      "s24us"
+    ],
+    "family_id": "samsung.galaxy-s",
+    "generation_id": "samsung.galaxy-s.24",
+    "group": "samsung",
+    "market_name": "Galaxy S24",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "s24us"
+        ],
+        "first": "2024-01-31",
+        "last": "2024-01-31",
+        "market": "US",
+        "precision": "day"
+      }
+    ]
+  },
+  "samsung.galaxy-s24-plus": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list",
+      "s24us"
+    ],
+    "family_id": "samsung.galaxy-s",
+    "generation_id": "samsung.galaxy-s.24",
+    "group": "samsung",
+    "market_name": "Galaxy S24+",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "s24us"
+        ],
+        "first": "2024-01-31",
+        "last": "2024-01-31",
+        "market": "US",
+        "precision": "day"
+      }
+    ]
+  },
+  "samsung.galaxy-s24-ultra": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list",
+      "s24us"
+    ],
+    "family_id": "samsung.galaxy-s",
+    "generation_id": "samsung.galaxy-s.24",
+    "group": "samsung",
+    "market_name": "Galaxy S24 Ultra",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "s24us"
+        ],
+        "first": "2024-01-31",
+        "last": "2024-01-31",
+        "market": "US",
+        "precision": "day"
+      }
+    ]
+  },
+  "samsung.galaxy-s25": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list",
+      "s25us"
+    ],
+    "family_id": "samsung.galaxy-s",
+    "generation_id": "samsung.galaxy-s.25",
+    "group": "samsung",
+    "market_name": "Galaxy S25",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "s25us"
+        ],
+        "first": "2025-02-07",
+        "last": "2025-02-07",
+        "market": "US",
+        "precision": "day"
+      }
+    ]
+  },
+  "samsung.galaxy-s25-plus": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list",
+      "s25us"
+    ],
+    "family_id": "samsung.galaxy-s",
+    "generation_id": "samsung.galaxy-s.25",
+    "group": "samsung",
+    "market_name": "Galaxy S25+",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "s25us"
+        ],
+        "first": "2025-02-07",
+        "last": "2025-02-07",
+        "market": "US",
+        "precision": "day"
+      }
+    ]
+  },
+  "samsung.galaxy-s25-ultra": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list",
+      "s25us"
+    ],
+    "family_id": "samsung.galaxy-s",
+    "generation_id": "samsung.galaxy-s.25",
+    "group": "samsung",
+    "market_name": "Galaxy S25 Ultra",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "s25us"
+        ],
+        "first": "2025-02-07",
+        "last": "2025-02-07",
+        "market": "US",
+        "precision": "day"
+      }
+    ]
+  },
+  "samsung.galaxy-s26": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list",
+      "s26us"
+    ],
+    "family_id": "samsung.galaxy-s",
+    "generation_id": "samsung.galaxy-s.26",
+    "group": "samsung",
+    "market_name": "Galaxy S26",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "s26us"
+        ],
+        "first": "2026-03-11",
+        "last": "2026-03-11",
+        "market": "US",
+        "precision": "day"
+      }
+    ]
+  },
+  "samsung.galaxy-s26-plus": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list",
+      "s26us"
+    ],
+    "family_id": "samsung.galaxy-s",
+    "generation_id": "samsung.galaxy-s.26",
+    "group": "samsung",
+    "market_name": "Galaxy S26+",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "s26us"
+        ],
+        "first": "2026-03-11",
+        "last": "2026-03-11",
+        "market": "US",
+        "precision": "day"
+      }
+    ]
+  },
+  "samsung.galaxy-s26-ultra": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list",
+      "s26us"
+    ],
+    "family_id": "samsung.galaxy-s",
+    "generation_id": "samsung.galaxy-s.26",
+    "group": "samsung",
+    "market_name": "Galaxy S26 Ultra",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "s26us"
+        ],
+        "first": "2026-03-11",
+        "last": "2026-03-11",
+        "market": "US",
+        "precision": "day"
+      }
+    ]
+  },
+  "samsung.galaxy-s5": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list",
+      "s5us"
+    ],
+    "family_id": "samsung.galaxy-s",
+    "generation_id": "samsung.galaxy-s.5",
+    "group": "samsung",
+    "market_name": "Galaxy S5",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "s5us"
+        ],
+        "first": "2014-04-11",
+        "last": "2014-04-11",
+        "market": "US",
+        "precision": "day"
+      }
+    ]
+  },
+  "samsung.galaxy-s6": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list",
+      "s6us"
+    ],
+    "family_id": "samsung.galaxy-s",
+    "generation_id": "samsung.galaxy-s.6",
+    "group": "samsung",
+    "market_name": "Galaxy S6",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "s6us"
+        ],
+        "first": "2015-04-10",
+        "last": "2015-04-10",
+        "market": "US",
+        "precision": "day"
+      }
+    ]
+  },
+  "samsung.galaxy-s6-edge": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list",
+      "s6us"
+    ],
+    "family_id": "samsung.galaxy-s",
+    "generation_id": "samsung.galaxy-s.6",
+    "group": "samsung",
+    "market_name": "Galaxy S6 Edge",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "s6us"
+        ],
+        "first": "2015-04-10",
+        "last": "2015-04-10",
+        "market": "US",
+        "precision": "day"
+      }
+    ]
+  },
+  "samsung.galaxy-s7": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list",
+      "s7us"
+    ],
+    "family_id": "samsung.galaxy-s",
+    "generation_id": "samsung.galaxy-s.7",
+    "group": "samsung",
+    "market_name": "Galaxy S7",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "s7us"
+        ],
+        "first": "2016-03-11",
+        "last": "2016-03-11",
+        "market": "US",
+        "precision": "day"
+      }
+    ]
+  },
+  "samsung.galaxy-s7-edge": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list",
+      "s7us"
+    ],
+    "family_id": "samsung.galaxy-s",
+    "generation_id": "samsung.galaxy-s.7",
+    "group": "samsung",
+    "market_name": "Galaxy S7 Edge",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "s7us"
+        ],
+        "first": "2016-03-11",
+        "last": "2016-03-11",
+        "market": "US",
+        "precision": "day"
+      }
+    ]
+  },
+  "samsung.galaxy-s8": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list",
+      "s8us"
+    ],
+    "family_id": "samsung.galaxy-s",
+    "generation_id": "samsung.galaxy-s.8",
+    "group": "samsung",
+    "market_name": "Galaxy S8",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "s8us"
+        ],
+        "first": "2017-04-21",
+        "last": "2017-04-21",
+        "market": "US",
+        "precision": "day"
+      }
+    ]
+  },
+  "samsung.galaxy-s8-plus": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list",
+      "s8us"
+    ],
+    "family_id": "samsung.galaxy-s",
+    "generation_id": "samsung.galaxy-s.8",
+    "group": "samsung",
+    "market_name": "Galaxy S8+",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "s8us"
+        ],
+        "first": "2017-04-21",
+        "last": "2017-04-21",
+        "market": "US",
+        "precision": "day"
+      }
+    ]
+  },
+  "samsung.galaxy-s9": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list",
+      "s9us"
+    ],
+    "family_id": "samsung.galaxy-s",
+    "generation_id": "samsung.galaxy-s.9",
+    "group": "samsung",
+    "market_name": "Galaxy S9",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "s9us"
+        ],
+        "first": "2018-03-16",
+        "last": "2018-03-16",
+        "market": "US",
+        "precision": "day"
+      }
+    ]
+  },
+  "samsung.galaxy-s9-plus": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list",
+      "s9us"
+    ],
+    "family_id": "samsung.galaxy-s",
+    "generation_id": "samsung.galaxy-s.9",
+    "group": "samsung",
+    "market_name": "Galaxy S9+",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "s9us"
+        ],
+        "first": "2018-03-16",
+        "last": "2018-03-16",
+        "market": "US",
+        "precision": "day"
+      }
+    ]
+  },
+  "samsung.galaxy-spica": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list"
+    ],
+    "family_id": "samsung.spica",
+    "generation_id": "samsung.spica.galaxy-spica",
+    "group": "samsung",
+    "market_name": "Galaxy Spica"
+  },
+  "samsung.galaxy-stellar": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list"
+    ],
+    "family_id": "samsung.stellar",
+    "generation_id": "samsung.stellar.galaxy-stellar",
+    "group": "samsung",
+    "market_name": "Galaxy Stellar"
+  },
+  "samsung.galaxy-stratosphere2": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list"
+    ],
+    "family_id": "samsung.stratosphere2",
+    "generation_id": "samsung.stratosphere2.galaxy-stratosphere2",
+    "group": "samsung",
+    "market_name": "Galaxy Stratosphere2"
+  },
+  "samsung.galaxy-style-duos": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list"
+    ],
+    "family_id": "samsung.style-duos",
+    "generation_id": "samsung.style-duos.galaxy-style-duos",
+    "group": "samsung",
+    "market_name": "Galaxy Style Duos"
+  },
+  "samsung.galaxy-u": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list",
+      "sam_galaxy_u"
+    ],
+    "family_id": "samsung.galaxy",
+    "generation_id": "samsung.galaxy.galaxy-u",
+    "group": "samsung",
+    "market_name": "Galaxy U"
+  },
+  "samsung.galaxy-victory": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list"
+    ],
+    "family_id": "samsung.victory",
+    "generation_id": "samsung.victory.galaxy-victory",
+    "group": "samsung",
+    "market_name": "Galaxy Victory"
+  },
+  "samsung.galaxy-z-flip": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list",
+      "zflipus"
+    ],
+    "family_id": "samsung.z-flip",
+    "generation_id": "samsung.z-flip.first",
+    "group": "samsung",
+    "market_name": "Galaxy Z Flip",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "zflipus"
+        ],
+        "first": "2020-02-14",
+        "last": "2020-02-14",
+        "market": "US",
+        "precision": "day"
+      }
+    ]
+  },
+  "samsung.galaxy-z-flip-5g": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list",
+      "zflip5gus"
+    ],
+    "family_id": "samsung.z-flip",
+    "generation_id": "samsung.z-flip.first",
+    "group": "samsung",
+    "market_name": "Galaxy Z Flip 5G",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "zflip5gus"
+        ],
+        "first": "2020-08-07",
+        "last": "2020-08-07",
+        "market": "US",
+        "precision": "day"
+      }
+    ]
+  },
+  "samsung.galaxy-z-flip3-5g": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list",
+      "z3de"
+    ],
+    "family_id": "samsung.z-flip",
+    "generation_id": "samsung.z-flip.3",
+    "group": "samsung",
+    "market_name": "Galaxy Z Flip3 5G",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "z3de"
+        ],
+        "first": "2021-08-27",
+        "last": "2021-08-27",
+        "market": "DE",
+        "precision": "day"
+      }
+    ]
+  },
+  "samsung.galaxy-z-flip4": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list",
+      "z4us"
+    ],
+    "family_id": "samsung.z-flip",
+    "generation_id": "samsung.z-flip.4",
+    "group": "samsung",
+    "market_name": "Galaxy Z Flip4",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "z4us"
+        ],
+        "first": "2022-08-26",
+        "last": "2022-08-26",
+        "market": "US",
+        "precision": "day"
+      }
+    ]
+  },
+  "samsung.galaxy-z-flip5": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list",
+      "z5uk"
+    ],
+    "family_id": "samsung.z-flip",
+    "generation_id": "samsung.z-flip.5",
+    "group": "samsung",
+    "market_name": "Galaxy Z Flip5",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "z5uk"
+        ],
+        "first": "2023-08-11",
+        "last": "2023-08-11",
+        "market": "GB",
+        "precision": "day"
+      }
+    ]
+  },
+  "samsung.galaxy-z-flip6": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list",
+      "z6us"
+    ],
+    "family_id": "samsung.z-flip",
+    "generation_id": "samsung.z-flip.6",
+    "group": "samsung",
+    "market_name": "Galaxy Z Flip6",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "z6us"
+        ],
+        "first": "2024-07-24",
+        "last": "2024-07-24",
+        "market": "US",
+        "precision": "day"
+      }
+    ]
+  },
+  "samsung.galaxy-z-flip7": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list",
+      "z7us"
+    ],
+    "family_id": "samsung.z-flip",
+    "generation_id": "samsung.z-flip.7",
+    "group": "samsung",
+    "market_name": "Galaxy Z Flip7",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "z7us"
+        ],
+        "first": "2025-07-25",
+        "last": "2025-07-25",
+        "market": "US",
+        "precision": "day"
+      }
+    ]
+  },
+  "samsung.galaxy-z-flip7-fe": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list",
+      "z7us"
+    ],
+    "family_id": "samsung.z-flip",
+    "generation_id": "samsung.z-flip.7",
+    "group": "samsung",
+    "market_name": "Galaxy Z Flip7 FE",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "z7us"
+        ],
+        "first": "2025-07-25",
+        "last": "2025-07-25",
+        "market": "US",
+        "precision": "day"
+      }
+    ]
+  },
+  "samsung.galaxy-z-flip8": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list",
+      "z8us"
+    ],
+    "family_id": "samsung.z-flip",
+    "generation_id": "samsung.z-flip.8",
+    "group": "samsung",
+    "market_name": "Galaxy Z Flip8",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "z8us"
+        ],
+        "first": "2026-08-07",
+        "last": "2026-08-07",
+        "market": "US",
+        "precision": "day"
+      }
+    ]
+  },
+  "samsung.galaxy-z-fold3-5g": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list",
+      "z3de"
+    ],
+    "family_id": "samsung.z-fold",
+    "generation_id": "samsung.z-fold.3",
+    "group": "samsung",
+    "market_name": "Galaxy Z Fold3 5G",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "z3de"
+        ],
+        "first": "2021-08-27",
+        "last": "2021-08-27",
+        "market": "DE",
+        "precision": "day"
+      }
+    ]
+  },
+  "samsung.galaxy-z-fold4": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list",
+      "z4us"
+    ],
+    "family_id": "samsung.z-fold",
+    "generation_id": "samsung.z-fold.4",
+    "group": "samsung",
+    "market_name": "Galaxy Z Fold4",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "z4us"
+        ],
+        "first": "2022-08-26",
+        "last": "2022-08-26",
+        "market": "US",
+        "precision": "day"
+      }
+    ]
+  },
+  "samsung.galaxy-z-fold5": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list",
+      "z5uk"
+    ],
+    "family_id": "samsung.z-fold",
+    "generation_id": "samsung.z-fold.5",
+    "group": "samsung",
+    "market_name": "Galaxy Z Fold5",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "z5uk"
+        ],
+        "first": "2023-08-11",
+        "last": "2023-08-11",
+        "market": "GB",
+        "precision": "day"
+      }
+    ]
+  },
+  "samsung.galaxy-z-fold6": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list",
+      "z6us"
+    ],
+    "family_id": "samsung.z-fold",
+    "generation_id": "samsung.z-fold.6",
+    "group": "samsung",
+    "market_name": "Galaxy Z Fold6",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "z6us"
+        ],
+        "first": "2024-07-24",
+        "last": "2024-07-24",
+        "market": "US",
+        "precision": "day"
+      }
+    ]
+  },
+  "samsung.galaxy-z-fold7": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list",
+      "z7us"
+    ],
+    "family_id": "samsung.z-fold",
+    "generation_id": "samsung.z-fold.7",
+    "group": "samsung",
+    "market_name": "Galaxy Z Fold7",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "z7us"
+        ],
+        "first": "2025-07-25",
+        "last": "2025-07-25",
+        "market": "US",
+        "precision": "day"
+      }
+    ]
+  },
+  "samsung.galaxy-z-fold8": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list",
+      "z8us"
+    ],
+    "family_id": "samsung.z-fold",
+    "generation_id": "samsung.z-fold.8",
+    "group": "samsung",
+    "market_name": "Galaxy Z Fold8",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "z8us"
+        ],
+        "first": "2026-08-07",
+        "last": "2026-08-07",
+        "market": "US",
+        "precision": "day"
+      }
+    ]
+  },
+  "samsung.galaxy-z-fold8-ultra": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list",
+      "z8us"
+    ],
+    "family_id": "samsung.z-fold",
+    "generation_id": "samsung.z-fold.8",
+    "group": "samsung",
+    "market_name": "Galaxy Z Fold8 Ultra",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "z8us"
+        ],
+        "first": "2026-08-07",
+        "last": "2026-08-07",
+        "market": "US",
+        "precision": "day"
+      }
+    ]
+  },
+  "samsung.gem": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list"
+    ],
+    "family_id": "samsung.gem",
+    "generation_id": "samsung.gem.gem",
+    "group": "samsung",
+    "market_name": "Gem"
+  },
+  "samsung.illusion": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list"
+    ],
+    "family_id": "samsung.illusion",
+    "generation_id": "samsung.illusion.illusion",
+    "group": "samsung",
+    "market_name": "Illusion"
+  },
+  "samsung.infuse": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list"
+    ],
+    "family_id": "samsung.infuse",
+    "generation_id": "samsung.infuse.infuse",
+    "group": "samsung",
+    "market_name": "Infuse"
+  },
+  "samsung.moment": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list"
+    ],
+    "family_id": "samsung.moment",
+    "generation_id": "samsung.moment.moment",
+    "group": "samsung",
+    "market_name": "Moment"
+  },
+  "samsung.nexus-s": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list"
+    ],
+    "family_id": "samsung.nexus-s",
+    "generation_id": "samsung.nexus-s.nexus-s",
+    "group": "samsung",
+    "market_name": "Nexus S"
+  },
+  "samsung.replenish": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list"
+    ],
+    "family_id": "samsung.replenish",
+    "generation_id": "samsung.replenish.replenish",
+    "group": "samsung",
+    "market_name": "Replenish"
+  },
+  "samsung.repp": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list"
+    ],
+    "family_id": "samsung.repp",
+    "generation_id": "samsung.repp.repp",
+    "group": "samsung",
+    "market_name": "Repp"
+  },
+  "samsung.rugby-smart": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list"
+    ],
+    "family_id": "samsung.rugby-smart",
+    "generation_id": "samsung.rugby-smart.rugby-smart",
+    "group": "samsung",
+    "market_name": "Rugby Smart"
+  },
+  "samsung.sidekick": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list"
+    ],
+    "family_id": "samsung.sidekick",
+    "generation_id": "samsung.sidekick.sidekick",
+    "group": "samsung",
+    "market_name": "Sidekick"
+  },
+  "samsung.transfix": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list"
+    ],
+    "family_id": "samsung.transfix",
+    "generation_id": "samsung.transfix.transfix",
+    "group": "samsung",
+    "market_name": "Transfix"
+  },
+  "samsung.transform": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list"
+    ],
+    "family_id": "samsung.transform",
+    "generation_id": "samsung.transform.transform",
+    "group": "samsung",
+    "market_name": "Transform"
+  },
+  "samsung.transform-ultra": {
+    "branch": "samsung",
+    "brands": [
+      "Samsung"
+    ],
+    "evidence_ids": [
+      "play_list"
+    ],
+    "family_id": "samsung.transform",
+    "generation_id": "samsung.transform.transform-ultra",
+    "group": "samsung",
+    "market_name": "Transform Ultra"
+  }
+}

@@ -1,0 +1,92 @@
+[
+  {
+    "action": "exclude",
+    "evidence_ids": [
+      "sam_kc120k"
+    ],
+    "phone_id": null,
+    "reason": "non_phone",
+    "row_id": "d87b2153d4a88e1eb5b0bb0ef8a9a1743409324e7fe3153277ffe3761788f425",
+    "variant_ids": []
+  },
+  {
+    "action": "exclude",
+    "evidence_ids": [
+      "sam_p3108"
+    ],
+    "phone_id": null,
+    "reason": "non_phone",
+    "row_id": "da558596fb65be499c6891d6037d80253fdf0d9f113720fa4238118c5e1a5441",
+    "variant_ids": []
+  },
+  {
+    "action": "exclude",
+    "evidence_ids": [
+      "sam_p7300b"
+    ],
+    "phone_id": null,
+    "reason": "non_phone",
+    "row_id": "3d62fc5826e0dcb24fcb763208997624dd6645b7f315a1c6ba1c744e98504b35",
+    "variant_ids": []
+  },
+  {
+    "action": "exclude",
+    "evidence_ids": [
+      "sam_p7320t"
+    ],
+    "phone_id": null,
+    "reason": "non_phone",
+    "row_id": "8adeceb330609647f417eb949bc1251adc3188269cfb9d6310e0277989bcab33",
+    "variant_ids": []
+  },
+  {
+    "action": "exclude",
+    "evidence_ids": [
+      "sam_p7500m"
+    ],
+    "phone_id": null,
+    "reason": "non_phone",
+    "row_id": "2c2179cced94bfbb01b2648b7d4fd392fd0ed14446e1c0db0aaf8262557449e7",
+    "variant_ids": []
+  },
+  {
+    "action": "exclude",
+    "evidence_ids": [
+      "sam_p7500r"
+    ],
+    "phone_id": null,
+    "reason": "non_phone",
+    "row_id": "d2eea62878bd50b8575d9f78de9f2af11df2cfb05d7f49f75bf3c96798f01ed6",
+    "variant_ids": []
+  },
+  {
+    "action": "exclude",
+    "evidence_ids": [
+      "sam_p7500v"
+    ],
+    "phone_id": null,
+    "reason": "non_phone",
+    "row_id": "ddc23d5c2d6d2437abe4afcf9c5e5b4249c639a9b292f14c3c637f51c228508a",
+    "variant_ids": []
+  },
+  {
+    "action": "exclude",
+    "evidence_ids": [
+      "sam_e150s"
+    ],
+    "phone_id": null,
+    "reason": "non_phone",
+    "row_id": "d8d8756b61d48f4cff2ea78c3868afeeff091376f907f42affcd5e150aaf788d",
+    "variant_ids": []
+  },
+  {
+    "action": "exclude",
+    "evidence_ids": [
+      "sam_t230nz"
+    ],
+    "phone_id": null,
+    "reason": "non_phone",
+    "row_id": "85d0d48ca01494eb451d0d1e00da8410d71c67d994647b63e050ccf8f1cde4b2",
+    "variant_ids": []
+  }
+]
