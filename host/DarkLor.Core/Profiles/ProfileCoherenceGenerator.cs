@@ -152,7 +152,8 @@ public sealed class ProfileCoherenceGenerator
         var imsi = carrier.OperatorNumeric + RandomDigits(rng, 15 - carrier.OperatorNumeric.Length);
         // ICCID: 89 + country calling code + issuer digits + Luhn check digit (ITU-T E.118).
         var iccid = MakeIccid(carrier.OperatorNumeric, rng);
-        var serial = MakeHardwareSerial(d.Brand, d.Model, rng);
+        var prodYear = ResolveProductionYear(d);
+        var serial = MakeHardwareSerial(d.Brand, string.IsNullOrWhiteSpace(d.MarketName) ? d.Model : d.MarketName, rng, prodYear);
         var geo = GeoForCountry(carrier.CountryIso);
         var lat = filter.Lat ?? geo.Lat + (rng.NextDouble() - 0.5) * 0.2;
         var lon = filter.Lon ?? geo.Lon + (rng.NextDouble() - 0.5) * 0.2;
@@ -246,31 +247,111 @@ public sealed class ProfileCoherenceGenerator
     private const string SerialLettersNonHex = "GHJKLMNPQRSTUVWXYZ";
     private const string SerialMonthCodes = "123456789ABC";
 
-    public static string MakeHardwareSerial(string? brand, string? model, Random rng)
+    private static int? ResolveProductionYear(DeviceCatalogEntry d)
     {
-        _ = model;
+        var label = $"{d.MarketName} {d.Model}";
+        var inferred = InferReleaseYearFromModel(d.Brand, label);
+        if (inferred.HasValue) return inferred.Value;
+
+        if (!string.IsNullOrWhiteSpace(d.DateUtc) &&
+            long.TryParse(d.DateUtc.Trim(), out var unixSec) &&
+            unixSec > 1_400_000_000L)
+        {
+            return DateTimeOffset.FromUnixTimeSeconds(unixSec).UtcDateTime.Year;
+        }
+        if (!string.IsNullOrWhiteSpace(d.SecurityPatch) &&
+            d.SecurityPatch.Length >= 4 &&
+            int.TryParse(d.SecurityPatch.AsSpan(0, 4), out var patchYr) &&
+            patchYr is >= 2018 and <= 2030)
+        {
+            return patchYr;
+        }
+        return null;
+    }
+
+    private static int? InferReleaseYearFromModel(string? brand, string? modelOrMarket)
+    {
+        if (string.IsNullOrWhiteSpace(modelOrMarket)) return null;
+        var m = modelOrMarket.Trim();
         var b = (brand ?? string.Empty).Trim().ToLowerInvariant();
+        if (b == "google" || m.Contains("Pixel", StringComparison.OrdinalIgnoreCase))
+        {
+            if (m.Contains("Pixel 11", StringComparison.OrdinalIgnoreCase)) return 2026;
+            if (m.Contains("Pixel 10a", StringComparison.OrdinalIgnoreCase)) return 2026;
+            if (m.Contains("Pixel 10", StringComparison.OrdinalIgnoreCase)) return 2025;
+            if (m.Contains("Pixel 9a", StringComparison.OrdinalIgnoreCase)) return 2025;
+            if (m.Contains("Pixel 9", StringComparison.OrdinalIgnoreCase)) return 2024;
+            if (m.Contains("Pixel 8a", StringComparison.OrdinalIgnoreCase)) return 2024;
+            if (m.Contains("Pixel 8", StringComparison.OrdinalIgnoreCase)) return 2023;
+            if (m.Contains("Pixel 7a", StringComparison.OrdinalIgnoreCase)) return 2023;
+            if (m.Contains("Pixel 7", StringComparison.OrdinalIgnoreCase)) return 2022;
+            if (m.Contains("Pixel 6a", StringComparison.OrdinalIgnoreCase)) return 2022;
+            if (m.Contains("Pixel 6", StringComparison.OrdinalIgnoreCase)) return 2021;
+        }
+        else if (b == "samsung")
+        {
+            if (m.Contains("S94", StringComparison.OrdinalIgnoreCase) || m.Contains("S26", StringComparison.OrdinalIgnoreCase) || m.Contains("F97", StringComparison.OrdinalIgnoreCase)) return 2026;
+            if (m.Contains("S93", StringComparison.OrdinalIgnoreCase) || m.Contains("S25", StringComparison.OrdinalIgnoreCase) || m.Contains("F96", StringComparison.OrdinalIgnoreCase) || m.Contains("F76", StringComparison.OrdinalIgnoreCase)) return 2025;
+            if (m.Contains("S92", StringComparison.OrdinalIgnoreCase) || m.Contains("S24", StringComparison.OrdinalIgnoreCase) || m.Contains("F95", StringComparison.OrdinalIgnoreCase) || m.Contains("A55", StringComparison.OrdinalIgnoreCase)) return 2024;
+            if (m.Contains("S91", StringComparison.OrdinalIgnoreCase) || m.Contains("S23", StringComparison.OrdinalIgnoreCase) || m.Contains("F94", StringComparison.OrdinalIgnoreCase) || m.Contains("A54", StringComparison.OrdinalIgnoreCase)) return 2023;
+            if (m.Contains("S90", StringComparison.OrdinalIgnoreCase) || m.Contains("S22", StringComparison.OrdinalIgnoreCase)) return 2022;
+        }
+        return null;
+    }
+
+    private static char SamsungYearCode(int year) => year switch
+    {
+        <= 2019 => 'M',
+        2020 => 'N',
+        2021 => 'R',
+        2022 => 'T',
+        2023 => 'W',
+        2024 => 'X',
+        2025 => 'Y',
+        _ => 'Z', // 2026+
+    };
+
+    public static string MakeHardwareSerial(string? brand, string? model, Random rng, int? productionYear = null)
+    {
+        var b = (brand ?? string.Empty).Trim().ToLowerInvariant();
+        var inferredYear = productionYear ?? InferReleaseYearFromModel(b, model);
         switch (b)
         {
             case "samsung":
             {
                 // Authentic 11-char Samsung factory serial: (R58|RF8|R3C|R5C) + YearCode + MonthCode + 6 uppercase alnum.
                 string[] prefixes = ["R58", "RF8", "R3C", "R5C"];
-                const string yearCodes = "NRTWXY";
                 var pfx = prefixes[rng.Next(prefixes.Length)];
-                var yr = yearCodes[rng.Next(yearCodes.Length)];
+                char yr;
+                if (inferredYear.HasValue)
+                {
+                    yr = SamsungYearCode(inferredYear.Value);
+                }
+                else
+                {
+                    const string yearCodes = "TWXYZ"; // 2022..2026
+                    yr = yearCodes[rng.Next(yearCodes.Length)];
+                }
                 var mo = SerialMonthCodes[rng.Next(SerialMonthCodes.Length)];
                 return $"{pfx}{yr}{mo}{RandomAlphabet(rng, SerialAlnum, 6)}";
             }
             case "google":
             {
-                // Authentic 14-char Google Pixel factory serial: Y + M + DD + "1FD" + 2 letters + 5 digits (e.g. 49141FDJG00284).
-                var yr = (char)('2' + rng.Next(4)); // 2..5
-                var mo = SerialMonthCodes[rng.Next(SerialMonthCodes.Length)];
+                // Authentic 14-char Google Pixel Foxconn/Compal factory serial:
+                // Y (last digit of manufacturing year) + M (1..9,A..C) + DD (01..28) + Factory ("1FD"|"1JE"|"1AP") + 2 line letters + 5 digits.
+                int year = Math.Clamp(inferredYear ?? 2025, 2021, 2026);
+                char yr = (char)('0' + (year % 10));
+                // Flagships launching in August (e.g. Pixel 11 in 2026) are manufactured in months 6..C (Jun..Dec) of launch year.
+                string validMonths = (year == 2026 && (model?.Contains("Pixel 11", StringComparison.OrdinalIgnoreCase) ?? false))
+                    ? "6789ABC"
+                    : SerialMonthCodes;
+                var mo = validMonths[rng.Next(validMonths.Length)];
                 var day = (1 + rng.Next(28)).ToString("D2");
+                string[] factories = ["1FD", "1JE", "1AP"];
+                var factory = factories[rng.Next(factories.Length)];
                 const string letters = "ABCDEFGHJKLMNPQRSTUVWXYZ";
                 var lineCode = $"{letters[rng.Next(letters.Length)]}{letters[rng.Next(letters.Length)]}";
-                return $"{yr}{mo}{day}1FD{lineCode}{RandomDigits(rng, 5)}";
+                return $"{yr}{mo}{day}{factory}{lineCode}{RandomDigits(rng, 5)}";
             }
             case "motorola":
             {

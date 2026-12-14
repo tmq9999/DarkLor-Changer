@@ -87,12 +87,15 @@ public class UxAndBackupPolishTests
         var rng = new Random(20261214);
         var samsung = ProfileCoherenceGenerator.MakeHardwareSerial("samsung", "SM-S928B", rng);
         Assert.Equal(11, samsung.Length);
-        Assert.Matches("^(R58|RF8|R3C|R5C)[A-Z0-9]{8}$", samsung);
+        Assert.Matches("^(R58|RF8|R3C|R5C)X[1-9ABC][A-Z0-9]{6}$", samsung);
 
-        var pixel = ProfileCoherenceGenerator.MakeHardwareSerial("google", "Pixel 11 Pro", rng);
-        Assert.Equal(14, pixel.Length);
-        Assert.Contains("1FD", pixel, StringComparison.Ordinal);
-        Assert.Matches("^[0-9A-Z]{14}$", pixel);
+        var pixel11 = ProfileCoherenceGenerator.MakeHardwareSerial("google", "Pixel 11 Pro", rng);
+        Assert.Equal(14, pixel11.Length);
+        Assert.Matches("^6[6789ABC][0-2][0-9](1FD|1JE|1AP)[A-Z]{2}[0-9]{5}$", pixel11);
+
+        var pixel10 = ProfileCoherenceGenerator.MakeHardwareSerial("google", "Pixel 10 Pro", rng);
+        Assert.Equal(14, pixel10.Length);
+        Assert.StartsWith("5", pixel10, StringComparison.Ordinal);
 
         var xiaomi = ProfileCoherenceGenerator.MakeHardwareSerial("Xiaomi", "2602DPT53G", rng);
         Assert.Equal(12, xiaomi.Length);
