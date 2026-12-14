@@ -292,3 +292,41 @@ def test_0004_sensor_remaps_mname_on_non_samsung_targets_to_strip_s9_models():
         "tmd4906",
     ):
         assert needle in sensor_diff, f"missing Sensor.java mName normalization in 0004: {needle}"
+
+
+def test_0001_and_0004_gsf_spoof_and_pixel_experience_features():
+    p0001 = _patch("frameworks_base", "0001-darklor-profile-cache-and-build-pif-sdk.patch")
+    for needle in (
+        'private static final String GSF_PREFIX = "com.google.android.gsf";',
+        "sProcessName.startsWith(GSF_PREFIX)",
+        '"com.google.android.feature.PIXEL_EXPERIENCE"',
+        '"com.google.android.feature.PIXEL_2026_EXPERIENCE"',
+        '"com.google.android.feature.PIXEL_2026_MIDYEAR_EXPERIENCE"',
+        "public static boolean isPixelTarget()",
+        "public static boolean isPixelFeatureEligibleCaller(String packageName)",
+        "public static boolean isSpoofedPixelFeature(String featureName)",
+        "public static String[] getSpoofedPixelFeatures()",
+    ):
+        assert needle in p0001, f"0001 missing {needle}"
+
+    p0004 = _patch("frameworks_base", "0004-darklor-sensors-battery-pm-hide.patch")
+    for needle in (
+        "DarkLorProfileCache.isSpoofedPixelFeature(name)",
+        "isDarkLorPixelFeatureCaller(callingUid)",
+        "DarkLorProfileCache.getSpoofedPixelFeatures()",
+        "isDarkLorUntrustedFeatureCaller(callingUid)",
+    ):
+        assert needle in p0004, f"0004 missing {needle}"
+
+
+def test_tproxy_sni_sniffing_and_netutils_wrapper_avc_cleanup():
+    tproxy_src = (ROOT / "vendor" / "darklor" / "tproxy" / "hev_socks5_tproxy.cpp").read_text(encoding="utf-8")
+    for needle in ("ParseTlsSni", "ParseHttpHost", "0x03", "CONNECT "):
+        assert needle in tproxy_src, f"hev_socks5_tproxy.cpp missing {needle}"
+
+    exec_src = (ROOT / "vendor" / "darklor" / "daemon" / "src" / "process_exec.cpp").read_text(encoding="utf-8")
+    assert '::chdir("/")' in exec_src
+
+    te_src = (ROOT / "vendor" / "darklor" / "sepolicy" / "private" / "darklord.te").read_text(encoding="utf-8")
+    assert "dontaudit netutils_wrapper cache_file:dir search;" in te_src
+
