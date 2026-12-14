@@ -1,0 +1,53 @@
+{
+  "snapshot": "2026-12-14-r1",
+  "cutoff_date": "2026-12-14",
+  "sources": [
+    {
+      "id": "google_play",
+      "kind": "play_csv",
+      "path": "supported_devices.csv",
+      "url": "https://storage.googleapis.com/play_public/supported_devices.csv",
+      "captured_on": "2026-12-14",
+      "updated_on": "2026-12-13",
+      "sha256": "0b763aa2f59530f84705018e1b65fc2f3c6b43190a27a4233e0162a3c245fff0",
+      "expected": {
+        "rows": 55097,
+        "primary": 4407,
+        "blank_samsung_names": 47,
+        "name_review": 13,
+        "primary_by_brand": {
+          "Samsung": 3437,
+          "Google": 131,
+          "Xiaomi": 366,
+          "Mi": 1,
+          "Redmi": 371,
+          "POCO": 101
+        }
+      }
+    },
+    {
+      "id": "legacy",
+      "kind": "catalog_json",
+      "path": "device-profiles.json",
+      "url": "local:shared/catalogs/device-profiles.json",
+      "captured_on": "2026-12-14",
+      "sha256": "33f22057b83dd93a7c3018a8bdeb7627c00f56f5a78325efc446c519cdeca47f",
+      "expected": {
+        "rows": 4112,
+        "primary": 2000
+      }
+    },
+    {
+      "id": "audited",
+      "kind": "catalog_json",
+      "path": "audited-profiles.json",
+      "url": "local:shared/catalogs/audited-profiles.json",
+      "captured_on": "2026-12-14",
+      "sha256": "36502b372f36b8227f86495084bd72f5c607118c37713137011b10aae979b5f5",
+      "expected": {
+        "rows": 41,
+        "primary": 41
+      }
+    }
+  ]
+}
