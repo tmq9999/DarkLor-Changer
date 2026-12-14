@@ -1,0 +1,1305 @@
+{
+  "redmi.redmi-1s": {
+    "branch": "redmi",
+    "brands": [
+      "Xiaomi",
+      "Mi",
+      "Redmi"
+    ],
+    "evidence_ids": [
+      "red1scn",
+      "redminotecnb"
+    ],
+    "family_id": "redmi.number",
+    "generation_id": "redmi.number.1",
+    "group": "xiaomi",
+    "market_name": "Redmi 1S",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "red1scn",
+          "redminotecnb"
+        ],
+        "first": "2014-02-20",
+        "last": "2014-02-20",
+        "market": "CN",
+        "precision": "day"
+      }
+    ]
+  },
+  "redmi.redmi-2": {
+    "branch": "redmi",
+    "brands": [
+      "Xiaomi",
+      "Mi",
+      "Redmi"
+    ],
+    "evidence_ids": [
+      "redmi2in"
+    ],
+    "family_id": "redmi.number",
+    "generation_id": "redmi.number.2",
+    "group": "xiaomi",
+    "market_name": "Redmi 2",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "redmi2in"
+        ],
+        "first": "2015-03-24",
+        "last": "2015-03-24",
+        "market": "IN",
+        "precision": "day"
+      }
+    ]
+  },
+  "redmi.redmi-3": {
+    "branch": "redmi",
+    "brands": [
+      "Xiaomi",
+      "Mi",
+      "Redmi"
+    ],
+    "evidence_ids": [
+      "play_list",
+      "redmi3cn"
+    ],
+    "family_id": "redmi.number",
+    "generation_id": "redmi.number.3",
+    "group": "xiaomi",
+    "market_name": "Redmi 3",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "redmi3cn"
+        ],
+        "first": "2016-01-12",
+        "last": "2016-01-12",
+        "market": "CN",
+        "precision": "day"
+      }
+    ]
+  },
+  "redmi.redmi-k100": {
+    "branch": "redmi",
+    "brands": [
+      "Xiaomi",
+      "Mi",
+      "Redmi"
+    ],
+    "evidence_ids": [
+      "cnstore",
+      "k100cn"
+    ],
+    "family_id": "redmi.k",
+    "generation_id": "redmi.k.100",
+    "group": "xiaomi",
+    "market_name": "Redmi K100",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "cnstore",
+          "k100cn"
+        ],
+        "first": "2026-10-31",
+        "last": "2026-10-31",
+        "market": "CN",
+        "precision": "day"
+      }
+    ]
+  },
+  "redmi.redmi-note": {
+    "branch": "redmi",
+    "brands": [
+      "Xiaomi",
+      "Mi",
+      "Redmi"
+    ],
+    "evidence_ids": [
+      "note1in",
+      "redmi3g"
+    ],
+    "family_id": "redmi.note",
+    "generation_id": "redmi.note.first",
+    "group": "xiaomi",
+    "market_name": "Redmi Note",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "note1in",
+          "redmi3g"
+        ],
+        "first": "2014-12-02",
+        "last": "2014-12-02",
+        "market": "IN",
+        "precision": "day"
+      }
+    ]
+  },
+  "redmi.redmi-note-13": {
+    "branch": "redmi",
+    "brands": [
+      "Xiaomi",
+      "Mi",
+      "Redmi"
+    ],
+    "evidence_ids": [
+      "note13gb",
+      "play_list"
+    ],
+    "family_id": "redmi.note",
+    "generation_id": "redmi.note.13",
+    "group": "xiaomi",
+    "market_name": "Redmi Note 13",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "note13gb"
+        ],
+        "first": "2024-01-18",
+        "last": "2024-01-18",
+        "market": "GB",
+        "precision": "day"
+      }
+    ]
+  },
+  "redmi.redmi-note-13-5g": {
+    "branch": "redmi",
+    "brands": [
+      "Xiaomi",
+      "Mi",
+      "Redmi"
+    ],
+    "evidence_ids": [
+      "note13gb",
+      "play_list"
+    ],
+    "family_id": "redmi.note",
+    "generation_id": "redmi.note.13",
+    "group": "xiaomi",
+    "market_name": "Redmi Note 13 5G",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "note13gb"
+        ],
+        "first": "2024-01-18",
+        "last": "2024-01-18",
+        "market": "GB",
+        "precision": "day"
+      }
+    ]
+  },
+  "redmi.redmi-note-13-pro-5g": {
+    "branch": "redmi",
+    "brands": [
+      "Xiaomi",
+      "Mi",
+      "Redmi"
+    ],
+    "evidence_ids": [
+      "note13gb",
+      "play_list"
+    ],
+    "family_id": "redmi.note",
+    "generation_id": "redmi.note.13",
+    "group": "xiaomi",
+    "market_name": "Redmi Note 13 Pro 5G",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "note13gb"
+        ],
+        "first": "2024-01-18",
+        "last": "2024-01-18",
+        "market": "GB",
+        "precision": "day"
+      }
+    ]
+  },
+  "redmi.redmi-note-13-pro-plus-5g": {
+    "branch": "redmi",
+    "brands": [
+      "Xiaomi",
+      "Mi",
+      "Redmi"
+    ],
+    "evidence_ids": [
+      "note13gb",
+      "play_list"
+    ],
+    "family_id": "redmi.note",
+    "generation_id": "redmi.note.13",
+    "group": "xiaomi",
+    "market_name": "Redmi Note 13 Pro+ 5G",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "note13gb"
+        ],
+        "first": "2024-01-18",
+        "last": "2024-01-18",
+        "market": "GB",
+        "precision": "day"
+      }
+    ]
+  },
+  "redmi.redmi-note-14": {
+    "branch": "redmi",
+    "brands": [
+      "Xiaomi",
+      "Mi",
+      "Redmi"
+    ],
+    "evidence_ids": [
+      "note14gb",
+      "play_list"
+    ],
+    "family_id": "redmi.note",
+    "generation_id": "redmi.note.14",
+    "group": "xiaomi",
+    "market_name": "Redmi Note 14",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "note14gb"
+        ],
+        "first": "2025-01-15",
+        "last": "2025-01-15",
+        "market": "GB",
+        "precision": "day"
+      }
+    ]
+  },
+  "redmi.redmi-note-14-pro": {
+    "branch": "redmi",
+    "brands": [
+      "Xiaomi",
+      "Mi",
+      "Redmi"
+    ],
+    "evidence_ids": [
+      "note14gb",
+      "play_list"
+    ],
+    "family_id": "redmi.note",
+    "generation_id": "redmi.note.14",
+    "group": "xiaomi",
+    "market_name": "Redmi Note 14 Pro",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "note14gb"
+        ],
+        "first": "2025-01-15",
+        "last": "2025-01-15",
+        "market": "GB",
+        "precision": "day"
+      }
+    ]
+  },
+  "redmi.redmi-note-14-pro-5g": {
+    "branch": "redmi",
+    "brands": [
+      "Xiaomi",
+      "Mi",
+      "Redmi"
+    ],
+    "evidence_ids": [
+      "note14gb",
+      "play_list"
+    ],
+    "family_id": "redmi.note",
+    "generation_id": "redmi.note.14",
+    "group": "xiaomi",
+    "market_name": "Redmi Note 14 Pro 5G",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "note14gb"
+        ],
+        "first": "2025-01-15",
+        "last": "2025-01-15",
+        "market": "GB",
+        "precision": "day"
+      }
+    ]
+  },
+  "redmi.redmi-note-14-pro-plus-5g": {
+    "branch": "redmi",
+    "brands": [
+      "Xiaomi",
+      "Mi",
+      "Redmi"
+    ],
+    "evidence_ids": [
+      "note14gb",
+      "play_list"
+    ],
+    "family_id": "redmi.note",
+    "generation_id": "redmi.note.14",
+    "group": "xiaomi",
+    "market_name": "Redmi Note 14 Pro+ 5G",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "note14gb"
+        ],
+        "first": "2025-01-15",
+        "last": "2025-01-15",
+        "market": "GB",
+        "precision": "day"
+      }
+    ]
+  },
+  "redmi.redmi-note-15": {
+    "branch": "redmi",
+    "brands": [
+      "Xiaomi",
+      "Mi",
+      "Redmi"
+    ],
+    "evidence_ids": [
+      "note15open",
+      "play_list"
+    ],
+    "family_id": "redmi.note",
+    "generation_id": "redmi.note.15",
+    "group": "xiaomi",
+    "market_name": "Redmi Note 15",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "note15open"
+        ],
+        "first": "2026-01-15",
+        "last": "2026-01-15",
+        "market": "SG",
+        "precision": "day"
+      }
+    ]
+  },
+  "redmi.redmi-note-15-5g": {
+    "branch": "redmi",
+    "brands": [
+      "Xiaomi",
+      "Mi",
+      "Redmi"
+    ],
+    "evidence_ids": [
+      "note15open",
+      "play_list"
+    ],
+    "family_id": "redmi.note",
+    "generation_id": "redmi.note.15",
+    "group": "xiaomi",
+    "market_name": "Redmi Note 15 5G",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "note15open"
+        ],
+        "first": "2026-01-15",
+        "last": "2026-01-15",
+        "market": "SG",
+        "precision": "day"
+      }
+    ]
+  },
+  "redmi.redmi-note-15-pro-5g": {
+    "branch": "redmi",
+    "brands": [
+      "Xiaomi",
+      "Mi",
+      "Redmi"
+    ],
+    "evidence_ids": [
+      "note15open",
+      "play_list"
+    ],
+    "family_id": "redmi.note",
+    "generation_id": "redmi.note.15",
+    "group": "xiaomi",
+    "market_name": "Redmi Note 15 Pro 5G",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "note15open"
+        ],
+        "first": "2026-01-15",
+        "last": "2026-01-15",
+        "market": "SG",
+        "precision": "day"
+      }
+    ]
+  },
+  "redmi.redmi-note-15-pro-plus-5g": {
+    "aliases": [
+      "Redmi Note 15 Pro+5G"
+    ],
+    "branch": "redmi",
+    "brands": [
+      "Redmi",
+      "Xiaomi"
+    ],
+    "evidence_ids": [
+      "note15open",
+      "play_list"
+    ],
+    "family_id": "redmi.note",
+    "generation_id": "redmi.note.15",
+    "group": "xiaomi",
+    "market_name": "Redmi Note 15 Pro+ 5G",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "note15open"
+        ],
+        "first": "2026-01-15",
+        "last": "2026-01-15",
+        "market": "SG",
+        "precision": "day"
+      }
+    ]
+  },
+  "redmi.redmi-note-17": {
+    "branch": "redmi",
+    "brands": [
+      "Xiaomi",
+      "Mi",
+      "Redmi"
+    ],
+    "evidence_ids": [
+      "note17ph",
+      "play_list"
+    ],
+    "family_id": "redmi.note",
+    "generation_id": "redmi.note.17",
+    "group": "xiaomi",
+    "market_name": "Redmi Note 17",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "note17ph"
+        ],
+        "first": "2026-09-15",
+        "last": "2026-09-15",
+        "market": "PH",
+        "precision": "day"
+      }
+    ]
+  },
+  "redmi.redmi-note-17-5g": {
+    "branch": "redmi",
+    "brands": [
+      "Xiaomi",
+      "Mi",
+      "Redmi"
+    ],
+    "evidence_ids": [
+      "note17gb",
+      "note17ph",
+      "play_list"
+    ],
+    "family_id": "redmi.note",
+    "generation_id": "redmi.note.17",
+    "group": "xiaomi",
+    "market_name": "Redmi Note 17 5G",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "note17gb"
+        ],
+        "first": "2026-09-17",
+        "last": "2026-09-17",
+        "market": "GB",
+        "precision": "day"
+      },
+      {
+        "evidence_ids": [
+          "note17ph"
+        ],
+        "first": "2026-09-15",
+        "last": "2026-09-15",
+        "market": "PH",
+        "precision": "day"
+      }
+    ]
+  },
+  "redmi.redmi-note-17-pro-5g": {
+    "branch": "redmi",
+    "brands": [
+      "Xiaomi",
+      "Mi",
+      "Redmi"
+    ],
+    "evidence_ids": [
+      "note17gb",
+      "note17ph",
+      "play_list"
+    ],
+    "family_id": "redmi.note",
+    "generation_id": "redmi.note.17",
+    "group": "xiaomi",
+    "market_name": "Redmi Note 17 Pro 5G",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "note17gb"
+        ],
+        "first": "2026-09-17",
+        "last": "2026-09-17",
+        "market": "GB",
+        "precision": "day"
+      },
+      {
+        "evidence_ids": [
+          "note17ph"
+        ],
+        "first": "2026-09-15",
+        "last": "2026-09-15",
+        "market": "PH",
+        "precision": "day"
+      }
+    ]
+  },
+  "redmi.redmi-note-17-pro-max-5g": {
+    "branch": "redmi",
+    "brands": [
+      "Xiaomi",
+      "Mi",
+      "Redmi"
+    ],
+    "evidence_ids": [
+      "note17gb",
+      "note17ph",
+      "play_list"
+    ],
+    "family_id": "redmi.note",
+    "generation_id": "redmi.note.17",
+    "group": "xiaomi",
+    "market_name": "Redmi Note 17 Pro Max 5G",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "note17gb"
+        ],
+        "first": "2026-09-17",
+        "last": "2026-09-17",
+        "market": "GB",
+        "precision": "day"
+      },
+      {
+        "evidence_ids": [
+          "note17ph"
+        ],
+        "first": "2026-09-15",
+        "last": "2026-09-15",
+        "market": "PH",
+        "precision": "day"
+      }
+    ]
+  },
+  "redmi.redmi-note-2": {
+    "branch": "redmi",
+    "brands": [
+      "Xiaomi",
+      "Mi",
+      "Redmi"
+    ],
+    "evidence_ids": [
+      "note2sale"
+    ],
+    "family_id": "redmi.note",
+    "generation_id": "redmi.note.2",
+    "group": "xiaomi",
+    "market_name": "Redmi Note 2",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "note2sale"
+        ],
+        "first": "2015-08-16",
+        "last": "2015-08-16",
+        "market": "CN",
+        "precision": "day"
+      }
+    ]
+  },
+  "redmi.redmi-note-3": {
+    "branch": "redmi",
+    "brands": [
+      "Xiaomi",
+      "Mi",
+      "Redmi"
+    ],
+    "evidence_ids": [
+      "note3in",
+      "play_list"
+    ],
+    "family_id": "redmi.note",
+    "generation_id": "redmi.note.3",
+    "group": "xiaomi",
+    "market_name": "Redmi Note 3",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "note3in"
+        ],
+        "first": "2016-03-09",
+        "last": "2016-03-09",
+        "market": "IN",
+        "precision": "day"
+      }
+    ]
+  },
+  "redmi.redmi-note-4": {
+    "branch": "redmi",
+    "brands": [
+      "Xiaomi",
+      "Mi",
+      "Redmi"
+    ],
+    "evidence_ids": [
+      "note4in",
+      "play_list"
+    ],
+    "family_id": "redmi.note",
+    "generation_id": "redmi.note.4",
+    "group": "xiaomi",
+    "market_name": "Redmi Note 4",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "note4in"
+        ],
+        "first": "2017-01-23",
+        "last": "2017-01-23",
+        "market": "IN",
+        "precision": "day"
+      }
+    ]
+  },
+  "xiaomi_mi.mi-2": {
+    "branch": "xiaomi_mi",
+    "brands": [
+      "Xiaomi",
+      "Mi",
+      "Redmi"
+    ],
+    "evidence_ids": [
+      "mi2alt",
+      "mi2cn",
+      "play_list"
+    ],
+    "family_id": "xiaomi_mi.mi",
+    "generation_id": "xiaomi_mi.mi.2",
+    "group": "xiaomi",
+    "market_name": "Mi 2",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "mi2cn",
+          "mi2alt"
+        ],
+        "first": "2012-10-30",
+        "last": "2012-10-30",
+        "market": "CN",
+        "precision": "day"
+      }
+    ]
+  },
+  "xiaomi_mi.mi-2a": {
+    "branch": "xiaomi_mi",
+    "brands": [
+      "Xiaomi",
+      "Mi",
+      "Redmi"
+    ],
+    "evidence_ids": [
+      "play_list",
+      "red1scn"
+    ],
+    "family_id": "xiaomi_mi.mi",
+    "generation_id": "xiaomi_mi.mi.2",
+    "group": "xiaomi",
+    "market_name": "Mi 2A",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "red1scn"
+        ],
+        "first": "2013-04-26",
+        "last": "2013-04-26",
+        "market": "CN",
+        "precision": "day"
+      }
+    ]
+  },
+  "xiaomi_mi.mi-3": {
+    "branch": "xiaomi_mi",
+    "brands": [
+      "Xiaomi",
+      "Mi",
+      "Redmi"
+    ],
+    "evidence_ids": [
+      "mi3in",
+      "mi3sold",
+      "play_list"
+    ],
+    "family_id": "xiaomi_mi.mi",
+    "generation_id": "xiaomi_mi.mi.3",
+    "group": "xiaomi",
+    "market_name": "Mi 3",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "mi3in",
+          "mi3sold"
+        ],
+        "first": "2014-07-22",
+        "last": "2014-07-22",
+        "market": "IN",
+        "precision": "day"
+      }
+    ]
+  },
+  "xiaomi_mi.mi-4": {
+    "branch": "xiaomi_mi",
+    "brands": [
+      "Xiaomi",
+      "Mi",
+      "Redmi"
+    ],
+    "evidence_ids": [
+      "mi4alt"
+    ],
+    "family_id": "xiaomi_mi.mi",
+    "generation_id": "xiaomi_mi.mi.4",
+    "group": "xiaomi",
+    "market_name": "Mi 4",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "mi4alt"
+        ],
+        "first": "2014-07-29",
+        "last": "2014-07-29",
+        "market": "CN",
+        "precision": "day"
+      }
+    ]
+  },
+  "xiaomi_mi.mi-5": {
+    "branch": "xiaomi_mi",
+    "brands": [
+      "Xiaomi",
+      "Mi",
+      "Redmi"
+    ],
+    "evidence_ids": [
+      "mi5in",
+      "play_list"
+    ],
+    "family_id": "xiaomi_mi.mi",
+    "generation_id": "xiaomi_mi.mi.5",
+    "group": "xiaomi",
+    "market_name": "Mi 5",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "mi5in"
+        ],
+        "first": "2016-04-06",
+        "last": "2016-04-06",
+        "market": "IN",
+        "precision": "day"
+      }
+    ]
+  },
+  "xiaomi_mi.mi-a1": {
+    "branch": "xiaomi_mi",
+    "brands": [
+      "Xiaomi",
+      "Mi",
+      "Redmi"
+    ],
+    "evidence_ids": [
+      "mia1first",
+      "play_list"
+    ],
+    "family_id": "xiaomi_mi.mi-a",
+    "generation_id": "xiaomi_mi.mi-a.1",
+    "group": "xiaomi",
+    "market_name": "Mi A1",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "mia1first"
+        ],
+        "first": "2017-09-12",
+        "last": "2017-09-12",
+        "market": "IN",
+        "precision": "day"
+      }
+    ]
+  },
+  "xiaomi_mi.mi-note": {
+    "branch": "xiaomi_mi",
+    "brands": [
+      "Xiaomi",
+      "Mi"
+    ],
+    "evidence_ids": [
+      "mnote2",
+      "mnote3",
+      "play_list"
+    ],
+    "family_id": "xiaomi_mi.mi-note",
+    "generation_id": "xiaomi_mi.mi-note.first",
+    "group": "xiaomi",
+    "market_name": "Mi Note",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "mnote2",
+          "mnote3"
+        ],
+        "first": "2015-01-27",
+        "last": "2015-01-27",
+        "market": "CN",
+        "precision": "day"
+      }
+    ]
+  },
+  "xiaomi_mi.mi-note-pro": {
+    "branch": "xiaomi_mi",
+    "brands": [
+      "Xiaomi",
+      "Mi"
+    ],
+    "evidence_ids": [
+      "minotecna",
+      "mnpro1",
+      "play_list"
+    ],
+    "family_id": "xiaomi_mi.mi-note",
+    "generation_id": "xiaomi_mi.mi-note.first",
+    "group": "xiaomi",
+    "market_name": "Mi Note Pro",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "minotecna",
+          "mnpro1"
+        ],
+        "first": "2015-05-12",
+        "last": "2015-05-12",
+        "market": "CN",
+        "precision": "day"
+      }
+    ]
+  },
+  "xiaomi_mi.xiaomi-14t": {
+    "branch": "xiaomi_mi",
+    "brands": [
+      "Xiaomi",
+      "Mi",
+      "Redmi"
+    ],
+    "evidence_ids": [
+      "mi14tgb",
+      "play_list"
+    ],
+    "family_id": "xiaomi_mi.xiaomi",
+    "generation_id": "xiaomi_mi.xiaomi.14",
+    "group": "xiaomi",
+    "market_name": "Xiaomi 14T",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "mi14tgb"
+        ],
+        "first": "2024-09-26",
+        "last": "2024-09-26",
+        "market": "GB",
+        "precision": "day"
+      }
+    ]
+  },
+  "xiaomi_mi.xiaomi-14t-pro": {
+    "branch": "xiaomi_mi",
+    "brands": [
+      "Xiaomi",
+      "Mi",
+      "Redmi"
+    ],
+    "evidence_ids": [
+      "mi14tgb",
+      "play_list"
+    ],
+    "family_id": "xiaomi_mi.xiaomi",
+    "generation_id": "xiaomi_mi.xiaomi.14",
+    "group": "xiaomi",
+    "market_name": "Xiaomi 14T Pro",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "mi14tgb"
+        ],
+        "first": "2024-09-26",
+        "last": "2024-09-26",
+        "market": "GB",
+        "precision": "day"
+      }
+    ]
+  },
+  "xiaomi_mi.xiaomi-15": {
+    "branch": "xiaomi_mi",
+    "brands": [
+      "Xiaomi",
+      "Mi",
+      "Redmi"
+    ],
+    "evidence_ids": [
+      "mi15gb",
+      "play_list"
+    ],
+    "family_id": "xiaomi_mi.xiaomi",
+    "generation_id": "xiaomi_mi.xiaomi.15",
+    "group": "xiaomi",
+    "market_name": "Xiaomi 15",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "mi15gb"
+        ],
+        "first": "2025-03-02",
+        "last": "2025-03-02",
+        "market": "GB",
+        "precision": "day"
+      }
+    ]
+  },
+  "xiaomi_mi.xiaomi-15-ultra": {
+    "branch": "xiaomi_mi",
+    "brands": [
+      "Xiaomi",
+      "Mi",
+      "Redmi"
+    ],
+    "evidence_ids": [
+      "mi15gb",
+      "play_list"
+    ],
+    "family_id": "xiaomi_mi.xiaomi",
+    "generation_id": "xiaomi_mi.xiaomi.15",
+    "group": "xiaomi",
+    "market_name": "Xiaomi 15 Ultra",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "mi15gb"
+        ],
+        "first": "2025-03-02",
+        "last": "2025-03-02",
+        "market": "GB",
+        "precision": "day"
+      }
+    ]
+  },
+  "xiaomi_mi.xiaomi-15t": {
+    "branch": "xiaomi_mi",
+    "brands": [
+      "Xiaomi",
+      "Mi",
+      "Redmi"
+    ],
+    "evidence_ids": [
+      "mi15tsg",
+      "play_list"
+    ],
+    "family_id": "xiaomi_mi.xiaomi",
+    "generation_id": "xiaomi_mi.xiaomi.15",
+    "group": "xiaomi",
+    "market_name": "Xiaomi 15T",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "mi15tsg"
+        ],
+        "first": "2025-10-11",
+        "last": "2025-10-11",
+        "market": "SG",
+        "precision": "day"
+      }
+    ]
+  },
+  "xiaomi_mi.xiaomi-15t-pro": {
+    "branch": "xiaomi_mi",
+    "brands": [
+      "Xiaomi",
+      "Mi",
+      "Redmi"
+    ],
+    "evidence_ids": [
+      "mi15tsg",
+      "play_list"
+    ],
+    "family_id": "xiaomi_mi.xiaomi",
+    "generation_id": "xiaomi_mi.xiaomi.15",
+    "group": "xiaomi",
+    "market_name": "Xiaomi 15T Pro",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "mi15tsg"
+        ],
+        "first": "2025-10-11",
+        "last": "2025-10-11",
+        "market": "SG",
+        "precision": "day"
+      }
+    ]
+  },
+  "xiaomi_mi.xiaomi-17": {
+    "branch": "xiaomi_mi",
+    "brands": [
+      "Xiaomi",
+      "Mi",
+      "Redmi"
+    ],
+    "evidence_ids": [
+      "mi17au",
+      "mi17sg",
+      "play_list"
+    ],
+    "family_id": "xiaomi_mi.xiaomi",
+    "generation_id": "xiaomi_mi.xiaomi.17",
+    "group": "xiaomi",
+    "market_name": "Xiaomi 17",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "mi17au"
+        ],
+        "first": "2026-03-01",
+        "last": "2026-03-01",
+        "market": "AU",
+        "precision": "day"
+      },
+      {
+        "evidence_ids": [
+          "mi17sg"
+        ],
+        "first": "2026-02-28",
+        "last": "2026-02-28",
+        "market": "SG",
+        "precision": "day"
+      }
+    ]
+  },
+  "xiaomi_mi.xiaomi-17-ultra": {
+    "branch": "xiaomi_mi",
+    "brands": [
+      "Xiaomi",
+      "Mi",
+      "Redmi"
+    ],
+    "evidence_ids": [
+      "mi17au",
+      "mi17sg",
+      "play_list"
+    ],
+    "family_id": "xiaomi_mi.xiaomi",
+    "generation_id": "xiaomi_mi.xiaomi.17",
+    "group": "xiaomi",
+    "market_name": "Xiaomi 17 Ultra",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "mi17au"
+        ],
+        "first": "2026-03-01",
+        "last": "2026-03-01",
+        "market": "AU",
+        "precision": "day"
+      },
+      {
+        "evidence_ids": [
+          "mi17sg"
+        ],
+        "first": "2026-02-28",
+        "last": "2026-02-28",
+        "market": "SG",
+        "precision": "day"
+      }
+    ]
+  },
+  "xiaomi_mi.xiaomi-17t": {
+    "branch": "xiaomi_mi",
+    "brands": [
+      "Xiaomi",
+      "Mi",
+      "Redmi"
+    ],
+    "evidence_ids": [
+      "mi17tsg",
+      "play_list"
+    ],
+    "family_id": "xiaomi_mi.xiaomi",
+    "generation_id": "xiaomi_mi.xiaomi.17",
+    "group": "xiaomi",
+    "market_name": "Xiaomi 17T",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "mi17tsg"
+        ],
+        "first": "2026-05-28",
+        "last": "2026-05-28",
+        "market": "SG",
+        "precision": "day"
+      }
+    ]
+  },
+  "xiaomi_mi.xiaomi-17t-pro": {
+    "branch": "xiaomi_mi",
+    "brands": [
+      "Xiaomi",
+      "Mi",
+      "Redmi"
+    ],
+    "evidence_ids": [
+      "mi17tsg",
+      "play_list"
+    ],
+    "family_id": "xiaomi_mi.xiaomi",
+    "generation_id": "xiaomi_mi.xiaomi.17",
+    "group": "xiaomi",
+    "market_name": "Xiaomi 17T Pro",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "mi17tsg"
+        ],
+        "first": "2026-05-28",
+        "last": "2026-05-28",
+        "market": "SG",
+        "precision": "day"
+      }
+    ]
+  },
+  "xiaomi_mi.xiaomi-18": {
+    "branch": "xiaomi_mi",
+    "brands": [
+      "Xiaomi",
+      "Mi",
+      "Redmi"
+    ],
+    "evidence_ids": [
+      "cnstore",
+      "mi18cn"
+    ],
+    "family_id": "xiaomi_mi.xiaomi",
+    "generation_id": "xiaomi_mi.xiaomi.18",
+    "group": "xiaomi",
+    "market_name": "Xiaomi 18",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "cnstore",
+          "mi18cn"
+        ],
+        "first": "2026-12-10",
+        "last": "2026-12-10",
+        "market": "CN",
+        "precision": "day"
+      }
+    ]
+  },
+  "xiaomi_mi.xiaomi-18-fold": {
+    "branch": "xiaomi_mi",
+    "brands": [
+      "Xiaomi",
+      "Mi",
+      "Redmi"
+    ],
+    "evidence_ids": [
+      "cnstore",
+      "mi18fold",
+      "play_list"
+    ],
+    "family_id": "xiaomi_mi.xiaomi",
+    "generation_id": "xiaomi_mi.xiaomi.18",
+    "group": "xiaomi",
+    "market_name": "Xiaomi 18 Fold",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "cnstore",
+          "mi18fold"
+        ],
+        "first": "2026-09-10",
+        "last": "2026-09-10",
+        "market": "CN",
+        "precision": "day"
+      }
+    ]
+  },
+  "xiaomi_mi.xiaomi-18-pro": {
+    "branch": "xiaomi_mi",
+    "brands": [
+      "Xiaomi",
+      "Mi",
+      "Redmi"
+    ],
+    "evidence_ids": [
+      "mi18sg",
+      "play_list"
+    ],
+    "family_id": "xiaomi_mi.xiaomi",
+    "generation_id": "xiaomi_mi.xiaomi.18",
+    "group": "xiaomi",
+    "market_name": "Xiaomi 18 Pro",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "mi18sg"
+        ],
+        "first": "2026-11-24",
+        "last": "2026-11-24",
+        "market": "SG",
+        "precision": "day"
+      }
+    ]
+  },
+  "xiaomi_mi.xiaomi-18-pro-max": {
+    "branch": "xiaomi_mi",
+    "brands": [
+      "Xiaomi",
+      "Mi",
+      "Redmi"
+    ],
+    "evidence_ids": [
+      "mi18sg",
+      "play_list"
+    ],
+    "family_id": "xiaomi_mi.xiaomi",
+    "generation_id": "xiaomi_mi.xiaomi.18",
+    "group": "xiaomi",
+    "market_name": "Xiaomi 18 Pro Max",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "mi18sg"
+        ],
+        "first": "2026-11-24",
+        "last": "2026-11-24",
+        "market": "SG",
+        "precision": "day"
+      }
+    ]
+  }
+}
