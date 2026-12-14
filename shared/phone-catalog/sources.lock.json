@@ -49,5 +49,9 @@
         "primary": 41
       }
     }
-  ]
+  ],
+  "classification": {
+    "aliases.json": "70e48753fd86a4275e17694c3e2f1e64bc570fc3bf1ba17d387f6eb7c85371b1",
+    "markets.json": "4639a81d228cfe69c2296acb0a521a26cd827d700cf232e8e32372ae3ccaa802"
+  }
 }

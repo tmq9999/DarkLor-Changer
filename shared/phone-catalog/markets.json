@@ -1,0 +1,14 @@
+[
+  {"countries": ["CA", "MX", "US"], "region": "north_america"},
+  {"countries": ["AR", "BR", "CL", "CO", "PE"], "region": "latin_america"},
+  {"countries": ["AT", "BE", "CH", "CZ", "DE", "DK", "ES", "FI", "FR", "GB", "IE", "IT", "NL", "NO", "PL", "PT", "RO", "RU", "SE", "UA"], "region": "europe"},
+  {"countries": ["AE", "IL", "SA", "TR"], "region": "middle_east"},
+  {"countries": ["EG", "KE", "NG", "ZA"], "region": "africa"},
+  {"countries": ["BD", "IN", "LK", "NP", "PK"], "region": "south_asia"},
+  {"countries": ["CN"], "region": "mainland_china"},
+  {"countries": ["HK", "TW"], "region": "hong_kong_taiwan"},
+  {"countries": ["JP"], "region": "japan"},
+  {"countries": ["KR"], "region": "korea"},
+  {"countries": ["ID", "MY", "PH", "SG", "TH", "VN"], "region": "southeast_asia"},
+  {"countries": ["AU", "NZ"], "region": "oceania"}
+]
