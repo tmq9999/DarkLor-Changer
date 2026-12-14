@@ -1,0 +1,694 @@
+[
+  {
+    "model": "G-2PW4100",
+    "phone_id": "pixel.pixel",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "pixel_us",
+          "pixel_hac",
+          "pixel_fi"
+        ],
+        "first": "2016-10-01",
+        "last": "2016-10-31",
+        "market": "US",
+        "precision": "month"
+      }
+    ],
+    "variant_id": "pixel.g-2pw4100.us"
+  },
+  {
+    "model": "GLBW0",
+    "phone_id": "pixel.pixel-10",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "pixel_us",
+          "pixel_hac",
+          "pixel_specs",
+          "pixel_reg_10"
+        ],
+        "first": "2025-08-01",
+        "last": "2025-08-31",
+        "market": "US",
+        "precision": "month"
+      }
+    ],
+    "variant_id": "pixel.glbw0.us"
+  },
+  {
+    "model": "G4QUR",
+    "phone_id": "pixel.pixel-10-pro",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "pixel_us",
+          "pixel_hac",
+          "pixel_specs",
+          "pixel_compatibility"
+        ],
+        "first": "2025-08-01",
+        "last": "2025-08-31",
+        "market": "US",
+        "precision": "month"
+      }
+    ],
+    "variant_id": "pixel.g4qur.us"
+  },
+  {
+    "model": "GU0NP",
+    "phone_id": "pixel.pixel-10-pro-fold",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "pixel_us",
+          "pixel_hac",
+          "pixel_specs",
+          "pixel_compatibility"
+        ],
+        "first": "2025-10-01",
+        "last": "2025-10-31",
+        "market": "US",
+        "precision": "month"
+      }
+    ],
+    "variant_id": "pixel.gu0np.us"
+  },
+  {
+    "model": "GUL82",
+    "phone_id": "pixel.pixel-10-pro-xl",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "pixel_us",
+          "pixel_hac",
+          "pixel_specs",
+          "pixel_compatibility"
+        ],
+        "first": "2025-08-01",
+        "last": "2025-08-31",
+        "market": "US",
+        "precision": "month"
+      }
+    ],
+    "variant_id": "pixel.gul82.us"
+  },
+  {
+    "model": "GE1GQ",
+    "phone_id": "pixel.pixel-10a",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "pixel_us",
+          "pixel_hac",
+          "pixel_specs",
+          "pixel_compatibility"
+        ],
+        "first": "2026-03-01",
+        "last": "2026-03-31",
+        "market": "US",
+        "precision": "month"
+      }
+    ],
+    "variant_id": "pixel.ge1gq.us"
+  },
+  {
+    "model": "GPQQ7",
+    "phone_id": "pixel.pixel-11",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "pixel_us",
+          "pixel_hac",
+          "pixel_specs",
+          "pixel_compatibility"
+        ],
+        "first": "2026-08-01",
+        "last": "2026-08-31",
+        "market": "US",
+        "precision": "month"
+      }
+    ],
+    "variant_id": "pixel.gpqq7.us"
+  },
+  {
+    "model": "G7SWN",
+    "phone_id": "pixel.pixel-11-pro",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "pixel_us",
+          "pixel_hac",
+          "pixel_specs",
+          "pixel_compatibility"
+        ],
+        "first": "2026-08-01",
+        "last": "2026-08-31",
+        "market": "US",
+        "precision": "month"
+      }
+    ],
+    "variant_id": "pixel.g7swn.us"
+  },
+  {
+    "model": "GZDQ6",
+    "phone_id": "pixel.pixel-11-pro-fold",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "pixel_us",
+          "pixel_hac",
+          "pixel_specs",
+          "pixel_compatibility"
+        ],
+        "first": "2026-08-01",
+        "last": "2026-08-31",
+        "market": "US",
+        "precision": "month"
+      }
+    ],
+    "variant_id": "pixel.gzdq6.us"
+  },
+  {
+    "model": "GBC0H",
+    "phone_id": "pixel.pixel-11-pro-xl",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "pixel_us",
+          "pixel_hac",
+          "pixel_specs",
+          "pixel_compatibility"
+        ],
+        "first": "2026-08-01",
+        "last": "2026-08-31",
+        "market": "US",
+        "precision": "month"
+      }
+    ],
+    "variant_id": "pixel.gbc0h.us"
+  },
+  {
+    "model": "G011A",
+    "phone_id": "pixel.pixel-2",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "pixel_us",
+          "pixel_hac"
+        ],
+        "first": "2017-10-01",
+        "last": "2017-10-31",
+        "market": "US",
+        "precision": "month"
+      }
+    ],
+    "variant_id": "pixel.g011a.us"
+  },
+  {
+    "model": "G011C",
+    "phone_id": "pixel.pixel-2-xl",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "pixel_us",
+          "pixel_hac"
+        ],
+        "first": "2017-10-01",
+        "last": "2017-10-31",
+        "market": "US",
+        "precision": "month"
+      }
+    ],
+    "variant_id": "pixel.g011c.us"
+  },
+  {
+    "model": "G013A",
+    "phone_id": "pixel.pixel-3",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "pixel_us",
+          "pixel_hac"
+        ],
+        "first": "2018-10-01",
+        "last": "2018-10-31",
+        "market": "US",
+        "precision": "month"
+      }
+    ],
+    "variant_id": "pixel.g013a.us"
+  },
+  {
+    "model": "G013C",
+    "phone_id": "pixel.pixel-3-xl",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "pixel_us",
+          "pixel_hac"
+        ],
+        "first": "2018-10-01",
+        "last": "2018-10-31",
+        "market": "US",
+        "precision": "month"
+      }
+    ],
+    "variant_id": "pixel.g013c.us"
+  },
+  {
+    "model": "G020G",
+    "phone_id": "pixel.pixel-3a",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "pixel_us",
+          "pixel_hac",
+          "pixel_earlier"
+        ],
+        "first": "2019-05-01",
+        "last": "2019-05-31",
+        "market": "US",
+        "precision": "month"
+      }
+    ],
+    "variant_id": "pixel.g020g.us"
+  },
+  {
+    "model": "G020C",
+    "phone_id": "pixel.pixel-3a-xl",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "pixel_us",
+          "pixel_hac",
+          "pixel_earlier"
+        ],
+        "first": "2019-05-01",
+        "last": "2019-05-31",
+        "market": "US",
+        "precision": "month"
+      }
+    ],
+    "variant_id": "pixel.g020c.us"
+  },
+  {
+    "model": "G020I",
+    "phone_id": "pixel.pixel-4",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "pixel_us",
+          "pixel_hac",
+          "pixel_earlier"
+        ],
+        "first": "2019-10-01",
+        "last": "2019-10-31",
+        "market": "US",
+        "precision": "month"
+      }
+    ],
+    "variant_id": "pixel.g020i.us"
+  },
+  {
+    "model": "G020J",
+    "phone_id": "pixel.pixel-4-xl",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "pixel_us",
+          "pixel_hac",
+          "pixel_earlier"
+        ],
+        "first": "2019-10-01",
+        "last": "2019-10-31",
+        "market": "US",
+        "precision": "month"
+      }
+    ],
+    "variant_id": "pixel.g020j.us"
+  },
+  {
+    "model": "G025J",
+    "phone_id": "pixel.pixel-4a",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "pixel_us",
+          "pixel_hac",
+          "pixel_earlier"
+        ],
+        "first": "2020-08-01",
+        "last": "2020-08-31",
+        "market": "US",
+        "precision": "month"
+      }
+    ],
+    "variant_id": "pixel.g025j.us"
+  },
+  {
+    "model": "G025E",
+    "phone_id": "pixel.pixel-4a-5g",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "pixel_us",
+          "pixel_hac",
+          "pixel_earlier"
+        ],
+        "first": "2020-10-01",
+        "last": "2020-10-31",
+        "market": "US",
+        "precision": "month"
+      }
+    ],
+    "variant_id": "pixel.g025e.us"
+  },
+  {
+    "model": "GD1YQ",
+    "phone_id": "pixel.pixel-5",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "pixel_us",
+          "pixel_hac",
+          "pixel_earlier"
+        ],
+        "first": "2020-10-01",
+        "last": "2020-10-31",
+        "market": "US",
+        "precision": "month"
+      }
+    ],
+    "variant_id": "pixel.gd1yq.us"
+  },
+  {
+    "model": "G1F8F",
+    "phone_id": "pixel.pixel-5a-5g",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "pixel_us",
+          "pixel_hac",
+          "pixel_earlier"
+        ],
+        "first": "2021-08-01",
+        "last": "2021-08-31",
+        "market": "US",
+        "precision": "month"
+      }
+    ],
+    "variant_id": "pixel.g1f8f.us"
+  },
+  {
+    "model": "GB7N6",
+    "phone_id": "pixel.pixel-6",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "pixel_us",
+          "pixel_hac",
+          "pixel_specs",
+          "pixel_compatibility",
+          "pixel_reg_6"
+        ],
+        "first": "2021-10-01",
+        "last": "2021-10-31",
+        "market": "US",
+        "precision": "month"
+      }
+    ],
+    "variant_id": "pixel.gb7n6.us"
+  },
+  {
+    "model": "G8V0U",
+    "phone_id": "pixel.pixel-6-pro",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "pixel_us",
+          "pixel_hac",
+          "pixel_specs",
+          "pixel_compatibility",
+          "pixel_reg_6"
+        ],
+        "first": "2021-10-01",
+        "last": "2021-10-31",
+        "market": "US",
+        "precision": "month"
+      }
+    ],
+    "variant_id": "pixel.g8v0u.us"
+  },
+  {
+    "model": "GX7AS",
+    "phone_id": "pixel.pixel-6a",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "pixel_us",
+          "pixel_hac",
+          "pixel_specs",
+          "pixel_compatibility"
+        ],
+        "first": "2022-07-01",
+        "last": "2022-07-31",
+        "market": "US",
+        "precision": "month"
+      }
+    ],
+    "variant_id": "pixel.gx7as.us"
+  },
+  {
+    "model": "GE2AE",
+    "phone_id": "pixel.pixel-7-pro",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "pixel_us",
+          "pixel_hac",
+          "pixel_specs",
+          "pixel_compatibility",
+          "pixel_reg_7"
+        ],
+        "first": "2022-10-01",
+        "last": "2022-10-31",
+        "market": "US",
+        "precision": "month"
+      }
+    ],
+    "variant_id": "pixel.ge2ae.us"
+  },
+  {
+    "model": "GWKK3",
+    "phone_id": "pixel.pixel-7a",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "pixel_us",
+          "pixel_hac",
+          "pixel_specs",
+          "pixel_compatibility",
+          "pixel_reg_7a"
+        ],
+        "first": "2023-05-01",
+        "last": "2023-05-31",
+        "market": "US",
+        "precision": "month"
+      }
+    ],
+    "variant_id": "pixel.gwkk3.us"
+  },
+  {
+    "model": "G9BQD",
+    "phone_id": "pixel.pixel-8",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "pixel_us",
+          "pixel_hac",
+          "pixel_specs",
+          "pixel_compatibility",
+          "pixel_reg_8"
+        ],
+        "first": "2023-10-01",
+        "last": "2023-10-31",
+        "market": "US",
+        "precision": "month"
+      }
+    ],
+    "variant_id": "pixel.g9bqd.us"
+  },
+  {
+    "model": "G1MNW",
+    "phone_id": "pixel.pixel-8-pro",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "pixel_us",
+          "pixel_hac",
+          "pixel_specs",
+          "pixel_compatibility",
+          "pixel_reg_8"
+        ],
+        "first": "2023-10-01",
+        "last": "2023-10-31",
+        "market": "US",
+        "precision": "month"
+      }
+    ],
+    "variant_id": "pixel.g1mnw.us"
+  },
+  {
+    "model": "GKV4X",
+    "phone_id": "pixel.pixel-8a",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "pixel_us",
+          "pixel_hac",
+          "pixel_specs",
+          "pixel_compatibility",
+          "pixel_reg_8a"
+        ],
+        "first": "2024-05-01",
+        "last": "2024-05-31",
+        "market": "US",
+        "precision": "month"
+      }
+    ],
+    "variant_id": "pixel.gkv4x.us"
+  },
+  {
+    "model": "G2YBB",
+    "phone_id": "pixel.pixel-9",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "pixel_us",
+          "pixel_hac",
+          "pixel_specs",
+          "pixel_compatibility"
+        ],
+        "first": "2024-08-01",
+        "last": "2024-08-31",
+        "market": "US",
+        "precision": "month"
+      }
+    ],
+    "variant_id": "pixel.g2ybb.us"
+  },
+  {
+    "model": "GR83Y",
+    "phone_id": "pixel.pixel-9-pro",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "pixel_us",
+          "pixel_hac",
+          "pixel_specs",
+          "pixel_compatibility"
+        ],
+        "first": "2024-09-01",
+        "last": "2024-09-30",
+        "market": "US",
+        "precision": "month"
+      }
+    ],
+    "variant_id": "pixel.gr83y.us"
+  },
+  {
+    "model": "GGH2X",
+    "phone_id": "pixel.pixel-9-pro-fold",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "pixel_us",
+          "pixel_hac",
+          "pixel_specs",
+          "pixel_compatibility"
+        ],
+        "first": "2024-09-01",
+        "last": "2024-09-30",
+        "market": "US",
+        "precision": "month"
+      }
+    ],
+    "variant_id": "pixel.ggh2x.us"
+  },
+  {
+    "model": "GGX8B",
+    "phone_id": "pixel.pixel-9-pro-xl",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "pixel_us",
+          "pixel_hac",
+          "pixel_specs",
+          "pixel_compatibility"
+        ],
+        "first": "2024-08-01",
+        "last": "2024-08-31",
+        "market": "US",
+        "precision": "month"
+      }
+    ],
+    "variant_id": "pixel.ggx8b.us"
+  },
+  {
+    "model": "GXQ96",
+    "phone_id": "pixel.pixel-9a",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "pixel_us",
+          "pixel_hac",
+          "pixel_specs",
+          "pixel_compatibility"
+        ],
+        "first": "2025-04-01",
+        "last": "2025-04-30",
+        "market": "US",
+        "precision": "month"
+      }
+    ],
+    "variant_id": "pixel.gxq96.us"
+  },
+  {
+    "model": "G9FPL",
+    "phone_id": "pixel.pixel-fold",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "pixel_us",
+          "pixel_hac",
+          "pixel_specs",
+          "pixel_reg_fold"
+        ],
+        "first": "2023-06-01",
+        "last": "2023-06-30",
+        "market": "US",
+        "precision": "month"
+      }
+    ],
+    "variant_id": "pixel.g9fpl.us"
+  },
+  {
+    "model": "G-2PW2100",
+    "phone_id": "pixel.pixel-xl",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "pixel_us",
+          "pixel_hac",
+          "pixel_fi"
+        ],
+        "first": "2016-10-01",
+        "last": "2016-10-31",
+        "market": "US",
+        "precision": "month"
+      }
+    ],
+    "variant_id": "pixel.g-2pw2100.us"
+  }
+]

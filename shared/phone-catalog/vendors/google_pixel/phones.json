@@ -1,0 +1,1004 @@
+{
+  "pixel.pixel": {
+    "aliases": [
+      "Google Pixel"
+    ],
+    "branch": "pixel",
+    "brands": [
+      "Google"
+    ],
+    "evidence_ids": [
+      "pixel_us"
+    ],
+    "family_id": "pixel.main",
+    "generation_id": "pixel.main.first",
+    "group": "google_pixel",
+    "market_name": "Pixel",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "pixel_us"
+        ],
+        "first": "2016-10-01",
+        "last": "2016-10-31",
+        "market": "US",
+        "precision": "month"
+      }
+    ]
+  },
+  "pixel.pixel-10": {
+    "aliases": [
+      "Google Pixel 10"
+    ],
+    "branch": "pixel",
+    "brands": [
+      "Google"
+    ],
+    "evidence_ids": [
+      "pixel_us"
+    ],
+    "family_id": "pixel.main",
+    "generation_id": "pixel.main.10",
+    "group": "google_pixel",
+    "market_name": "Pixel 10",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "pixel_us"
+        ],
+        "first": "2025-08-01",
+        "last": "2025-08-31",
+        "market": "US",
+        "precision": "month"
+      }
+    ]
+  },
+  "pixel.pixel-10-pro": {
+    "aliases": [
+      "Google Pixel 10 Pro"
+    ],
+    "branch": "pixel",
+    "brands": [
+      "Google"
+    ],
+    "evidence_ids": [
+      "pixel_us"
+    ],
+    "family_id": "pixel.main",
+    "generation_id": "pixel.main.10",
+    "group": "google_pixel",
+    "market_name": "Pixel 10 Pro",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "pixel_us"
+        ],
+        "first": "2025-08-01",
+        "last": "2025-08-31",
+        "market": "US",
+        "precision": "month"
+      }
+    ]
+  },
+  "pixel.pixel-10-pro-fold": {
+    "aliases": [
+      "Google Pixel 10 Pro Fold"
+    ],
+    "branch": "pixel",
+    "brands": [
+      "Google"
+    ],
+    "evidence_ids": [
+      "pixel_us"
+    ],
+    "family_id": "pixel.fold",
+    "generation_id": "pixel.fold.10",
+    "group": "google_pixel",
+    "market_name": "Pixel 10 Pro Fold",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "pixel_us"
+        ],
+        "first": "2025-10-01",
+        "last": "2025-10-31",
+        "market": "US",
+        "precision": "month"
+      }
+    ]
+  },
+  "pixel.pixel-10-pro-xl": {
+    "aliases": [
+      "Google Pixel 10 Pro XL"
+    ],
+    "branch": "pixel",
+    "brands": [
+      "Google"
+    ],
+    "evidence_ids": [
+      "pixel_us"
+    ],
+    "family_id": "pixel.main",
+    "generation_id": "pixel.main.10",
+    "group": "google_pixel",
+    "market_name": "Pixel 10 Pro XL",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "pixel_us"
+        ],
+        "first": "2025-08-01",
+        "last": "2025-08-31",
+        "market": "US",
+        "precision": "month"
+      }
+    ]
+  },
+  "pixel.pixel-10a": {
+    "aliases": [
+      "Google Pixel 10a"
+    ],
+    "branch": "pixel",
+    "brands": [
+      "Google"
+    ],
+    "evidence_ids": [
+      "pixel_us"
+    ],
+    "family_id": "pixel.a",
+    "generation_id": "pixel.a.10",
+    "group": "google_pixel",
+    "market_name": "Pixel 10a",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "pixel_us"
+        ],
+        "first": "2026-03-01",
+        "last": "2026-03-31",
+        "market": "US",
+        "precision": "month"
+      }
+    ]
+  },
+  "pixel.pixel-11": {
+    "aliases": [
+      "Google Pixel 11"
+    ],
+    "branch": "pixel",
+    "brands": [
+      "Google"
+    ],
+    "evidence_ids": [
+      "pixel_us"
+    ],
+    "family_id": "pixel.main",
+    "generation_id": "pixel.main.11",
+    "group": "google_pixel",
+    "market_name": "Pixel 11",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "pixel_us"
+        ],
+        "first": "2026-08-01",
+        "last": "2026-08-31",
+        "market": "US",
+        "precision": "month"
+      }
+    ]
+  },
+  "pixel.pixel-11-pro": {
+    "aliases": [
+      "Google Pixel 11 Pro"
+    ],
+    "branch": "pixel",
+    "brands": [
+      "Google"
+    ],
+    "evidence_ids": [
+      "pixel_us"
+    ],
+    "family_id": "pixel.main",
+    "generation_id": "pixel.main.11",
+    "group": "google_pixel",
+    "market_name": "Pixel 11 Pro",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "pixel_us"
+        ],
+        "first": "2026-08-01",
+        "last": "2026-08-31",
+        "market": "US",
+        "precision": "month"
+      }
+    ]
+  },
+  "pixel.pixel-11-pro-fold": {
+    "aliases": [
+      "Google Pixel 11 Pro Fold"
+    ],
+    "branch": "pixel",
+    "brands": [
+      "Google"
+    ],
+    "evidence_ids": [
+      "pixel_us"
+    ],
+    "family_id": "pixel.fold",
+    "generation_id": "pixel.fold.11",
+    "group": "google_pixel",
+    "market_name": "Pixel 11 Pro Fold",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "pixel_us"
+        ],
+        "first": "2026-08-01",
+        "last": "2026-08-31",
+        "market": "US",
+        "precision": "month"
+      }
+    ]
+  },
+  "pixel.pixel-11-pro-xl": {
+    "aliases": [
+      "Google Pixel 11 Pro XL"
+    ],
+    "branch": "pixel",
+    "brands": [
+      "Google"
+    ],
+    "evidence_ids": [
+      "pixel_us"
+    ],
+    "family_id": "pixel.main",
+    "generation_id": "pixel.main.11",
+    "group": "google_pixel",
+    "market_name": "Pixel 11 Pro XL",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "pixel_us"
+        ],
+        "first": "2026-08-01",
+        "last": "2026-08-31",
+        "market": "US",
+        "precision": "month"
+      }
+    ]
+  },
+  "pixel.pixel-2": {
+    "aliases": [
+      "Google Pixel 2"
+    ],
+    "branch": "pixel",
+    "brands": [
+      "Google"
+    ],
+    "evidence_ids": [
+      "pixel_us"
+    ],
+    "family_id": "pixel.main",
+    "generation_id": "pixel.main.2",
+    "group": "google_pixel",
+    "market_name": "Pixel 2",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "pixel_us"
+        ],
+        "first": "2017-10-01",
+        "last": "2017-10-31",
+        "market": "US",
+        "precision": "month"
+      }
+    ]
+  },
+  "pixel.pixel-2-xl": {
+    "aliases": [
+      "Google Pixel 2 XL"
+    ],
+    "branch": "pixel",
+    "brands": [
+      "Google"
+    ],
+    "evidence_ids": [
+      "pixel_us"
+    ],
+    "family_id": "pixel.main",
+    "generation_id": "pixel.main.2",
+    "group": "google_pixel",
+    "market_name": "Pixel 2 XL",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "pixel_us"
+        ],
+        "first": "2017-10-01",
+        "last": "2017-10-31",
+        "market": "US",
+        "precision": "month"
+      }
+    ]
+  },
+  "pixel.pixel-3": {
+    "aliases": [
+      "Google Pixel 3"
+    ],
+    "branch": "pixel",
+    "brands": [
+      "Google"
+    ],
+    "evidence_ids": [
+      "pixel_us"
+    ],
+    "family_id": "pixel.main",
+    "generation_id": "pixel.main.3",
+    "group": "google_pixel",
+    "market_name": "Pixel 3",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "pixel_us"
+        ],
+        "first": "2018-10-01",
+        "last": "2018-10-31",
+        "market": "US",
+        "precision": "month"
+      }
+    ]
+  },
+  "pixel.pixel-3-xl": {
+    "aliases": [
+      "Google Pixel 3 XL"
+    ],
+    "branch": "pixel",
+    "brands": [
+      "Google"
+    ],
+    "evidence_ids": [
+      "pixel_us"
+    ],
+    "family_id": "pixel.main",
+    "generation_id": "pixel.main.3",
+    "group": "google_pixel",
+    "market_name": "Pixel 3 XL",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "pixel_us"
+        ],
+        "first": "2018-10-01",
+        "last": "2018-10-31",
+        "market": "US",
+        "precision": "month"
+      }
+    ]
+  },
+  "pixel.pixel-3a": {
+    "aliases": [
+      "Google Pixel 3a"
+    ],
+    "branch": "pixel",
+    "brands": [
+      "Google"
+    ],
+    "evidence_ids": [
+      "pixel_us"
+    ],
+    "family_id": "pixel.a",
+    "generation_id": "pixel.a.3",
+    "group": "google_pixel",
+    "market_name": "Pixel 3a",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "pixel_us"
+        ],
+        "first": "2019-05-01",
+        "last": "2019-05-31",
+        "market": "US",
+        "precision": "month"
+      }
+    ]
+  },
+  "pixel.pixel-3a-xl": {
+    "aliases": [
+      "Google Pixel 3a XL"
+    ],
+    "branch": "pixel",
+    "brands": [
+      "Google"
+    ],
+    "evidence_ids": [
+      "pixel_us"
+    ],
+    "family_id": "pixel.a",
+    "generation_id": "pixel.a.3",
+    "group": "google_pixel",
+    "market_name": "Pixel 3a XL",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "pixel_us"
+        ],
+        "first": "2019-05-01",
+        "last": "2019-05-31",
+        "market": "US",
+        "precision": "month"
+      }
+    ]
+  },
+  "pixel.pixel-4": {
+    "aliases": [
+      "Google Pixel 4"
+    ],
+    "branch": "pixel",
+    "brands": [
+      "Google"
+    ],
+    "evidence_ids": [
+      "pixel_us"
+    ],
+    "family_id": "pixel.main",
+    "generation_id": "pixel.main.4",
+    "group": "google_pixel",
+    "market_name": "Pixel 4",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "pixel_us"
+        ],
+        "first": "2019-10-01",
+        "last": "2019-10-31",
+        "market": "US",
+        "precision": "month"
+      }
+    ]
+  },
+  "pixel.pixel-4-xl": {
+    "aliases": [
+      "Google Pixel 4 XL"
+    ],
+    "branch": "pixel",
+    "brands": [
+      "Google"
+    ],
+    "evidence_ids": [
+      "pixel_us"
+    ],
+    "family_id": "pixel.main",
+    "generation_id": "pixel.main.4",
+    "group": "google_pixel",
+    "market_name": "Pixel 4 XL",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "pixel_us"
+        ],
+        "first": "2019-10-01",
+        "last": "2019-10-31",
+        "market": "US",
+        "precision": "month"
+      }
+    ]
+  },
+  "pixel.pixel-4a": {
+    "aliases": [
+      "Google Pixel 4a"
+    ],
+    "branch": "pixel",
+    "brands": [
+      "Google"
+    ],
+    "evidence_ids": [
+      "pixel_us"
+    ],
+    "family_id": "pixel.a",
+    "generation_id": "pixel.a.4",
+    "group": "google_pixel",
+    "market_name": "Pixel 4a",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "pixel_us"
+        ],
+        "first": "2020-08-01",
+        "last": "2020-08-31",
+        "market": "US",
+        "precision": "month"
+      }
+    ]
+  },
+  "pixel.pixel-4a-5g": {
+    "aliases": [
+      "Google Pixel 4a (5G)",
+      "Pixel 4a 5G"
+    ],
+    "branch": "pixel",
+    "brands": [
+      "Google"
+    ],
+    "evidence_ids": [
+      "pixel_us"
+    ],
+    "family_id": "pixel.a",
+    "generation_id": "pixel.a.4",
+    "group": "google_pixel",
+    "market_name": "Pixel 4a (5G)",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "pixel_us"
+        ],
+        "first": "2020-10-01",
+        "last": "2020-10-31",
+        "market": "US",
+        "precision": "month"
+      }
+    ]
+  },
+  "pixel.pixel-5": {
+    "aliases": [
+      "Google Pixel 5"
+    ],
+    "branch": "pixel",
+    "brands": [
+      "Google"
+    ],
+    "evidence_ids": [
+      "pixel_us"
+    ],
+    "family_id": "pixel.main",
+    "generation_id": "pixel.main.5",
+    "group": "google_pixel",
+    "market_name": "Pixel 5",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "pixel_us"
+        ],
+        "first": "2020-10-01",
+        "last": "2020-10-31",
+        "market": "US",
+        "precision": "month"
+      }
+    ]
+  },
+  "pixel.pixel-5a-5g": {
+    "aliases": [
+      "Google Pixel 5a 5G",
+      "Pixel 5a with 5G",
+      "Pixel 5a"
+    ],
+    "branch": "pixel",
+    "brands": [
+      "Google"
+    ],
+    "evidence_ids": [
+      "pixel_us"
+    ],
+    "family_id": "pixel.a",
+    "generation_id": "pixel.a.5",
+    "group": "google_pixel",
+    "market_name": "Pixel 5a 5G",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "pixel_us"
+        ],
+        "first": "2021-08-01",
+        "last": "2021-08-31",
+        "market": "US",
+        "precision": "month"
+      }
+    ]
+  },
+  "pixel.pixel-6": {
+    "aliases": [
+      "Google Pixel 6"
+    ],
+    "branch": "pixel",
+    "brands": [
+      "Google"
+    ],
+    "evidence_ids": [
+      "pixel_us"
+    ],
+    "family_id": "pixel.main",
+    "generation_id": "pixel.main.6",
+    "group": "google_pixel",
+    "market_name": "Pixel 6",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "pixel_us"
+        ],
+        "first": "2021-10-01",
+        "last": "2021-10-31",
+        "market": "US",
+        "precision": "month"
+      }
+    ]
+  },
+  "pixel.pixel-6-pro": {
+    "aliases": [
+      "Google Pixel 6 Pro"
+    ],
+    "branch": "pixel",
+    "brands": [
+      "Google"
+    ],
+    "evidence_ids": [
+      "pixel_us"
+    ],
+    "family_id": "pixel.main",
+    "generation_id": "pixel.main.6",
+    "group": "google_pixel",
+    "market_name": "Pixel 6 Pro",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "pixel_us"
+        ],
+        "first": "2021-10-01",
+        "last": "2021-10-31",
+        "market": "US",
+        "precision": "month"
+      }
+    ]
+  },
+  "pixel.pixel-6a": {
+    "aliases": [
+      "Google Pixel 6a"
+    ],
+    "branch": "pixel",
+    "brands": [
+      "Google"
+    ],
+    "evidence_ids": [
+      "pixel_us"
+    ],
+    "family_id": "pixel.a",
+    "generation_id": "pixel.a.6",
+    "group": "google_pixel",
+    "market_name": "Pixel 6a",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "pixel_us"
+        ],
+        "first": "2022-07-01",
+        "last": "2022-07-31",
+        "market": "US",
+        "precision": "month"
+      }
+    ]
+  },
+  "pixel.pixel-7-pro": {
+    "aliases": [
+      "Google Pixel 7 Pro"
+    ],
+    "branch": "pixel",
+    "brands": [
+      "Google"
+    ],
+    "evidence_ids": [
+      "pixel_us"
+    ],
+    "family_id": "pixel.main",
+    "generation_id": "pixel.main.7",
+    "group": "google_pixel",
+    "market_name": "Pixel 7 Pro",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "pixel_us"
+        ],
+        "first": "2022-10-01",
+        "last": "2022-10-31",
+        "market": "US",
+        "precision": "month"
+      }
+    ]
+  },
+  "pixel.pixel-7a": {
+    "aliases": [
+      "Google Pixel 7a"
+    ],
+    "branch": "pixel",
+    "brands": [
+      "Google"
+    ],
+    "evidence_ids": [
+      "pixel_us"
+    ],
+    "family_id": "pixel.a",
+    "generation_id": "pixel.a.7",
+    "group": "google_pixel",
+    "market_name": "Pixel 7a",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "pixel_us"
+        ],
+        "first": "2023-05-01",
+        "last": "2023-05-31",
+        "market": "US",
+        "precision": "month"
+      }
+    ]
+  },
+  "pixel.pixel-8": {
+    "aliases": [
+      "Google Pixel 8"
+    ],
+    "branch": "pixel",
+    "brands": [
+      "Google"
+    ],
+    "evidence_ids": [
+      "pixel_us"
+    ],
+    "family_id": "pixel.main",
+    "generation_id": "pixel.main.8",
+    "group": "google_pixel",
+    "market_name": "Pixel 8",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "pixel_us"
+        ],
+        "first": "2023-10-01",
+        "last": "2023-10-31",
+        "market": "US",
+        "precision": "month"
+      }
+    ]
+  },
+  "pixel.pixel-8-pro": {
+    "aliases": [
+      "Google Pixel 8 Pro"
+    ],
+    "branch": "pixel",
+    "brands": [
+      "Google"
+    ],
+    "evidence_ids": [
+      "pixel_us"
+    ],
+    "family_id": "pixel.main",
+    "generation_id": "pixel.main.8",
+    "group": "google_pixel",
+    "market_name": "Pixel 8 Pro",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "pixel_us"
+        ],
+        "first": "2023-10-01",
+        "last": "2023-10-31",
+        "market": "US",
+        "precision": "month"
+      }
+    ]
+  },
+  "pixel.pixel-8a": {
+    "aliases": [
+      "Google Pixel 8a"
+    ],
+    "branch": "pixel",
+    "brands": [
+      "Google"
+    ],
+    "evidence_ids": [
+      "pixel_us"
+    ],
+    "family_id": "pixel.a",
+    "generation_id": "pixel.a.8",
+    "group": "google_pixel",
+    "market_name": "Pixel 8a",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "pixel_us"
+        ],
+        "first": "2024-05-01",
+        "last": "2024-05-31",
+        "market": "US",
+        "precision": "month"
+      }
+    ]
+  },
+  "pixel.pixel-9": {
+    "aliases": [
+      "Google Pixel 9"
+    ],
+    "branch": "pixel",
+    "brands": [
+      "Google"
+    ],
+    "evidence_ids": [
+      "pixel_us"
+    ],
+    "family_id": "pixel.main",
+    "generation_id": "pixel.main.9",
+    "group": "google_pixel",
+    "market_name": "Pixel 9",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "pixel_us"
+        ],
+        "first": "2024-08-01",
+        "last": "2024-08-31",
+        "market": "US",
+        "precision": "month"
+      }
+    ]
+  },
+  "pixel.pixel-9-pro": {
+    "aliases": [
+      "Google Pixel 9 Pro"
+    ],
+    "branch": "pixel",
+    "brands": [
+      "Google"
+    ],
+    "evidence_ids": [
+      "pixel_us"
+    ],
+    "family_id": "pixel.main",
+    "generation_id": "pixel.main.9",
+    "group": "google_pixel",
+    "market_name": "Pixel 9 Pro",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "pixel_us"
+        ],
+        "first": "2024-09-01",
+        "last": "2024-09-30",
+        "market": "US",
+        "precision": "month"
+      }
+    ]
+  },
+  "pixel.pixel-9-pro-fold": {
+    "aliases": [
+      "Google Pixel 9 Pro Fold"
+    ],
+    "branch": "pixel",
+    "brands": [
+      "Google"
+    ],
+    "evidence_ids": [
+      "pixel_us"
+    ],
+    "family_id": "pixel.fold",
+    "generation_id": "pixel.fold.9",
+    "group": "google_pixel",
+    "market_name": "Pixel 9 Pro Fold",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "pixel_us"
+        ],
+        "first": "2024-09-01",
+        "last": "2024-09-30",
+        "market": "US",
+        "precision": "month"
+      }
+    ]
+  },
+  "pixel.pixel-9-pro-xl": {
+    "aliases": [
+      "Google Pixel 9 Pro XL"
+    ],
+    "branch": "pixel",
+    "brands": [
+      "Google"
+    ],
+    "evidence_ids": [
+      "pixel_us"
+    ],
+    "family_id": "pixel.main",
+    "generation_id": "pixel.main.9",
+    "group": "google_pixel",
+    "market_name": "Pixel 9 Pro XL",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "pixel_us"
+        ],
+        "first": "2024-08-01",
+        "last": "2024-08-31",
+        "market": "US",
+        "precision": "month"
+      }
+    ]
+  },
+  "pixel.pixel-9a": {
+    "aliases": [
+      "Google Pixel 9a"
+    ],
+    "branch": "pixel",
+    "brands": [
+      "Google"
+    ],
+    "evidence_ids": [
+      "pixel_us"
+    ],
+    "family_id": "pixel.a",
+    "generation_id": "pixel.a.9",
+    "group": "google_pixel",
+    "market_name": "Pixel 9a",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "pixel_us"
+        ],
+        "first": "2025-04-01",
+        "last": "2025-04-30",
+        "market": "US",
+        "precision": "month"
+      }
+    ]
+  },
+  "pixel.pixel-fold": {
+    "aliases": [
+      "Google Pixel Fold"
+    ],
+    "branch": "pixel",
+    "brands": [
+      "Google"
+    ],
+    "evidence_ids": [
+      "pixel_us"
+    ],
+    "family_id": "pixel.fold",
+    "generation_id": "pixel.fold.first",
+    "group": "google_pixel",
+    "market_name": "Pixel Fold",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "pixel_us"
+        ],
+        "first": "2023-06-01",
+        "last": "2023-06-30",
+        "market": "US",
+        "precision": "month"
+      }
+    ]
+  },
+  "pixel.pixel-xl": {
+    "aliases": [
+      "Google Pixel XL"
+    ],
+    "branch": "pixel",
+    "brands": [
+      "Google"
+    ],
+    "evidence_ids": [
+      "pixel_us"
+    ],
+    "family_id": "pixel.main",
+    "generation_id": "pixel.main.first",
+    "group": "google_pixel",
+    "market_name": "Pixel XL",
+    "sale_windows": [
+      {
+        "evidence_ids": [
+          "pixel_us"
+        ],
+        "first": "2016-10-01",
+        "last": "2016-10-31",
+        "market": "US",
+        "precision": "month"
+      }
+    ]
+  }
+}
