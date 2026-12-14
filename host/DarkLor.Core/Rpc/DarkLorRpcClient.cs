@@ -77,7 +77,7 @@ public sealed class DarkLorRpcClient : IAsyncDisposable
         _authenticated = true;
     }
 
-    public async Task ApplyAndRebootAsync(ProfileV1 profile, WipeSpec wipe, ProxyAction proxyAction, ProxySpec? proxySpec, TimeSpan bootTimeout, CancellationToken ct)
+    public async Task ApplyAndRebootAsync(ProfileV1 profile, WipeSpec wipe, ProxyAction proxyAction, ProxySpec? proxySpec, TimeSpan bootTimeout, CancellationToken ct, Action<string, string>? onStage = null)
     {
         EnsureAuth();
         RequireValid(profile);
@@ -158,26 +158,32 @@ public sealed class DarkLorRpcClient : IAsyncDisposable
         await CloseConnectionAsync(ct);
         _authenticated = false;
         var secret = CurrentSecret ?? throw new InvalidOperationException("secret unavailable");
+        onStage?.Invoke("rebooting", "0");
         if (IsDirectTcp)
         {
-            await WaitForDirectRebootAndReconnectAsync(secret, bootTimeout, ct);
+            await WaitForDirectRebootAndReconnectAsync(secret, bootTimeout, ct, onStage);
         }
         else
         {
+            onStage?.Invoke("booting", "0");
             var state = await _transport!.WaitForRebootAsync(_hwSerial, preRebootBootId, bootTimeout, ct);
             if (state != "device") throw new TimeoutException("Device did not return online");
+            onStage?.Invoke("booted_preparing", "0");
             await ConnectAndAuthenticateAsync(secret, ct);
         }
     }
 
-    private async Task WaitForDirectRebootAndReconnectAsync(string secretHex, TimeSpan bootTimeout, CancellationToken ct)
+    private async Task WaitForDirectRebootAndReconnectAsync(string secretHex, TimeSpan bootTimeout, CancellationToken ct, Action<string, string>? onStage = null)
     {
-        var deadline = DateTimeOffset.UtcNow + bootTimeout;
+        var started = DateTimeOffset.UtcNow;
+        var deadline = started + bootTimeout;
         // Wait briefly so we don't accidentally reconnect before the kernel tears down TCP during shutdown.
         await Task.Delay(TimeSpan.FromSeconds(5), ct);
         Exception? lastErr = null;
         while (DateTimeOffset.UtcNow < deadline && !ct.IsCancellationRequested)
         {
+            var elapsed = Math.Max(1, (int)(DateTimeOffset.UtcNow - started).TotalSeconds);
+            onStage?.Invoke("booting", elapsed.ToString());
             try
             {
                 if (_reconnectResolver != null)
@@ -192,6 +198,7 @@ public sealed class DarkLorRpcClient : IAsyncDisposable
                 using var attemptCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 attemptCts.CancelAfter(TimeSpan.FromSeconds(3));
                 await ConnectAndAuthenticateAsync(secretHex, attemptCts.Token);
+                onStage?.Invoke("booted_preparing", elapsed.ToString());
                 return;
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)

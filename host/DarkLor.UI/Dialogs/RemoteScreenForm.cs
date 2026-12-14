@@ -16,16 +16,21 @@ public class RemoteScreenForm : Form
     private const int KeyAppSwitch = 187;
     private const int KeyPower = 26;
 
-    private readonly ScrcpyDeviceSession _session;
+    private ScrcpyDeviceSession _session;
+    private readonly Func<CancellationToken, Task<ScrcpyDeviceSession>>? _sessionFactory;
     private readonly ScrcpyVideoControl _video;
     private readonly Label _statusOverlay;
     private readonly CancellationTokenSource _decodeCts = new();
     private Task? _decodeTask;
     private int _firstFrameSeen;
 
-    public RemoteScreenForm(ScrcpyDeviceSession session, string? titleLabel = null)
+    public RemoteScreenForm(
+        ScrcpyDeviceSession session,
+        string? titleLabel = null,
+        Func<CancellationToken, Task<ScrcpyDeviceSession>>? sessionFactory = null)
     {
         _session = session ?? throw new ArgumentNullException(nameof(session));
+        _sessionFactory = sessionFactory;
         var displayTitle = !string.IsNullOrWhiteSpace(titleLabel)
             ? $"{titleLabel} [{session.Serial}]"
             : $"{session.DeviceName} [{session.Serial}]";
@@ -67,7 +72,17 @@ public class RemoteScreenForm : Form
         Controls.Add(videoHost);
         Controls.Add(navBar);
 
-        _session.DeviceClipboardReceived = text =>
+        AttachClipboardHandler(_session);
+        Shown += (_, _) =>
+        {
+            _video.Focus();
+            StartDecodeLoop();
+        };
+    }
+
+    private void AttachClipboardHandler(ScrcpyDeviceSession session)
+    {
+        session.DeviceClipboardReceived = text =>
         {
             if (string.IsNullOrEmpty(text) || IsDisposed) return;
             try
@@ -77,8 +92,6 @@ public class RemoteScreenForm : Form
             }
             catch { }
         };
-
-        Shown += (_, _) => StartDecodeLoop();
     }
 
     public ScrcpyVideoControl Video => _video;
@@ -130,42 +143,94 @@ public class RemoteScreenForm : Form
         var ct = _decodeCts.Token;
         _decodeTask = Task.Run(async () =>
         {
-            using var decoder = new H264Decoder();
-            try
+            while (!ct.IsCancellationRequested)
             {
-                decoder.Open();
-                await foreach (var packet in _session.StreamFramesAsync(ct))
+                var current = _session;
+                try
                 {
-                    if (ct.IsCancellationRequested) break;
-                    decoder.DecodeAndDrain(packet.Payload, packet.PtsMicros, frame =>
+                    using var decoder = new H264Decoder();
+                    decoder.Open();
+                    await foreach (var packet in current.StreamFramesAsync(ct))
                     {
-                        _video.PushFrame(frame);
-                        if (Interlocked.Exchange(ref _firstFrameSeen, 1) == 0 && !IsDisposed && IsHandleCreated)
+                        if (ct.IsCancellationRequested) break;
+                        decoder.DecodeAndDrain(packet.Payload, packet.PtsMicros, frame =>
                         {
-                            try
+                            _video.PushFrame(frame);
+                            if (Interlocked.Exchange(ref _firstFrameSeen, 1) == 0 && !IsDisposed && IsHandleCreated)
                             {
-                                BeginInvoke(new Action(() =>
+                                try
                                 {
-                                    if (!IsDisposed) _statusOverlay.Visible = false;
-                                }));
+                                    BeginInvoke(new Action(() =>
+                                    {
+                                        if (!IsDisposed) _statusOverlay.Visible = false;
+                                    }));
+                                }
+                                catch { }
                             }
-                            catch { }
-                        }
-                    });
+                        });
+                    }
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    break;
+                }
+                catch
+                {
+                    // Stream dropped (reboot/change/USB reset) — fall through to auto-reconnect below.
                 }
 
-                if (!ct.IsCancellationRequested && Volatile.Read(ref _firstFrameSeen) == 0)
+                if (ct.IsCancellationRequested) break;
+
+                if (_sessionFactory == null)
                 {
-                    ShowOverlayMessage("Luồng Scrcpy đã đóng mà chưa nhận được khung hình.", isError: true);
+                    var isVi = Strings.CurrentCulture.StartsWith("vi", StringComparison.OrdinalIgnoreCase);
+                    ShowOverlayMessage(
+                        isVi ? "Luồng Scrcpy đã đóng." : "Scrcpy stream closed.",
+                        isError: true);
+                    break;
                 }
-            }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested)
-            {
-                // Normal window shutdown
-            }
-            catch (Exception ex)
-            {
-                ShowOverlayMessage($"Lỗi giải mã Scrcpy: {ex.Message}", isError: true);
+
+                // Auto-reconnect loop: keep window alive while device reboots and reconnect automatically!
+                _video.DetachSession();
+                try { await current.DisposeAsync(); } catch { }
+                Interlocked.Exchange(ref _firstFrameSeen, 0);
+
+                var waitStart = DateTimeOffset.UtcNow;
+                ScrcpyDeviceSession? reconnected = null;
+                while (!ct.IsCancellationRequested && reconnected == null)
+                {
+                    var sec = Math.Max(1, (int)(DateTimeOffset.UtcNow - waitStart).TotalSeconds);
+                    var isVi = Strings.CurrentCulture.StartsWith("vi", StringComparison.OrdinalIgnoreCase);
+                    ShowOverlayMessage(
+                        isVi
+                            ? $"Thiết bị đang khởi động lại — chờ kết nối lại ({sec}s)..."
+                            : $"Device rebooting — waiting to reconnect ({sec}s)...",
+                        isError: false);
+                    try
+                    {
+                        await Task.Delay(TimeSpan.FromSeconds(2), ct);
+                        var next = await _sessionFactory(ct);
+                        reconnected = next;
+                    }
+                    catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                    {
+                        break;
+                    }
+                    catch
+                    {
+                        // Still booting — keep waiting cleanly until device comes back online.
+                    }
+                }
+
+                if (reconnected == null || ct.IsCancellationRequested) break;
+
+                _session = reconnected;
+                AttachClipboardHandler(reconnected);
+                _video.AttachSession(reconnected);
+                var vi = Strings.CurrentCulture.StartsWith("vi", StringComparison.OrdinalIgnoreCase);
+                ShowOverlayMessage(
+                    vi ? "Thiết bị đã lên nguồn — đang khôi phục màn hình..." : "Device back online — restoring display...",
+                    isError: false);
             }
         }, ct);
     }
@@ -269,6 +334,7 @@ public class RemoteScreenForm : Form
     {
         try { _decodeCts.Cancel(); } catch { }
         _video.DetachSession();
+        try { _ = _session.DisposeAsync(); } catch { }
         base.OnFormClosing(e);
     }
 

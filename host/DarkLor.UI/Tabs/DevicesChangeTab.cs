@@ -1216,12 +1216,13 @@ public sealed class DevicesChangeTab : UserControl
                     }
                 }
 
+                _fleet.SetRowMessage(serial, IsVi ? "Đang tạo hồ sơ & chuẩn bị đổi danh tính..." : "Generating profile & preparing...", IsVi ? "Đang chuẩn bị" : "Preparing");
                 var progress = new Progress<ChangeStepProgress>(p =>
                 {
-                    var line = $"{p.Step}:{p.Message}";
-                    _progressLog.Add(line);
-                    _fleet.SetRowMessage(serial, line);
-                    _fleet.SetStatus($"[{serial}] {p.Step}...", DarkLorTheme.AccentBlue);
+                    _progressLog.Add($"{p.Step}:{p.Message}");
+                    var (friendly, connBadge) = FormatChangeStage(p.Step, p.Message);
+                    _fleet.SetRowMessage(serial, friendly, connBadge);
+                    _fleet.SetStatus($"[{serial}] {friendly}", DarkLorTheme.AccentBlue);
                 });
 
                 var wipeSpec = new WipeSpec
@@ -1599,6 +1600,30 @@ public sealed class DevicesChangeTab : UserControl
         OperationOutcome.Unverified => DarkLorTheme.AccentAmber,
         _ => DarkLorTheme.AccentRed,
     };
+
+    private static bool IsVi => Strings.CurrentCulture.StartsWith("vi", StringComparison.OrdinalIgnoreCase);
+
+    private static (string Message, string? ConnectionBadge) FormatChangeStage(string step, string detail)
+    {
+        var vi = IsVi;
+        return step switch
+        {
+            "connect" => (vi ? "Đang kết nối thiết bị..." : "Connecting to device...", vi ? "Đang kết nối" : "Connecting"),
+            "apply_reboot" => (vi ? "Đang ghi hồ sơ mới & khởi động lại thiết bị..." : "Writing new profile & rebooting device...", vi ? "Đang gửi" : "Applying"),
+            "rebooting" => (vi ? "Thiết bị đang tắt nguồn để khởi động lại..." : "Device shutting down to reboot...", vi ? "Đang reboot" : "Rebooting"),
+            "booting" => (
+                int.TryParse(detail, out var sec) && sec > 0
+                    ? (vi ? $"Thiết bị đang khởi động ({sec}s)..." : $"Device booting ({sec}s)...")
+                    : (vi ? "Thiết bị đang khởi động..." : "Device booting..."),
+                vi ? "Đang boot" : "Booting"),
+            "booted_preparing" => (vi ? "Thiết bị đã lên nguồn, đang chuẩn bị dịch vụ..." : "Device booted, preparing services...", vi ? "Đã lên nguồn" : "Preparing"),
+            "verify_status" => (vi ? "Thiết bị đã lên nguồn, đang kiểm tra trạng thái..." : "Device online, checking status...", vi ? "Đang kiểm tra" : "Checking"),
+            "verify_early_init" => (vi ? "Đang đồng bộ danh tính phần cứng (kernel)..." : "Syncing hardware identity (kernel)...", vi ? "Đang đồng bộ" : "Syncing"),
+            "verify_identity" => (vi ? "Đang đối chiếu danh tính thiết bị mới..." : "Verifying new device identity...", vi ? "Đang xác minh" : "Verifying"),
+            "verified" => (vi ? "Sẵn sàng" : "Ready", vi ? "Sẵn sàng" : "Ready"),
+            _ => (string.IsNullOrWhiteSpace(detail) ? step : detail, null),
+        };
+    }
 
     private static string FormatOutcome(OperationResult r) => r.Outcome switch
     {

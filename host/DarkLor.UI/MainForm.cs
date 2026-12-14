@@ -252,25 +252,33 @@ public sealed class MainForm : Form
             {
                 _fleet.SetRowMessage(serial, $"Đang kết nối Scrcpy ({ep.TransportLabel})...");
                 var jarPath = DarkLorTheme.ResolveAssetPath("scrcpy-server.jar");
-                var session = new DarkLor.Scrcpy.ScrcpyDeviceSession(
-                    ct => _services.Backend.ConnectAsync(serial, ct),
-                    serial,
-                    new DarkLor.Scrcpy.ScrcpyServerOptions
-                    {
-                        TunnelForward = true,
-                        MaxSize = 960,
-                        MaxFps = 60,
-                        VideoBitRate = 6_000_000,
-                    },
-                    jarPath);
-                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-                await session.ConnectAsync(cts.Token);
-                var form = new DarkLor.UI.Dialogs.RemoteScreenForm(session);
+                async Task<DarkLor.Scrcpy.ScrcpyDeviceSession> ConnectScrcpySessionAsync(CancellationToken token)
+                {
+                    // Re-discover USB-Direct / LAN endpoints on reconnect so IP changes after reboot are picked up seamlessly.
+                    try { await _services.DeviceManager.ScanDevicesAsync(token); } catch { }
+                    var s = new DarkLor.Scrcpy.ScrcpyDeviceSession(
+                        ct => _services.Backend.ConnectAsync(serial, ct),
+                        serial,
+                        new DarkLor.Scrcpy.ScrcpyServerOptions
+                        {
+                            TunnelForward = true,
+                            MaxSize = 960,
+                            MaxFps = 60,
+                            VideoBitRate = 6_000_000,
+                        },
+                        jarPath);
+                    using var attemptCts = CancellationTokenSource.CreateLinkedTokenSource(token);
+                    attemptCts.CancelAfter(TimeSpan.FromSeconds(15));
+                    await s.ConnectAsync(attemptCts.Token);
+                    return s;
+                }
+
+                var session = await ConnectScrcpySessionAsync(CancellationToken.None);
+                var form = new DarkLor.UI.Dialogs.RemoteScreenForm(session, sessionFactory: ConnectScrcpySessionAsync);
                 _openViewers[serial] = form;
-                form.FormClosed += async (_, _) =>
+                form.FormClosed += (_, _) =>
                 {
                     _openViewers.Remove(serial);
-                    await session.DisposeAsync();
                     if (!IsDisposed) _fleet.SetRowMessage(serial, $"Scrcpy ({ep.TransportLabel}) đã đóng");
                 };
                 form.Show(this);

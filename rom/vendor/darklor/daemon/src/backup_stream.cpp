@@ -9,9 +9,7 @@
 #include <cerrno>
 #include <cstring>
 #include <fcntl.h>
-#include <fstream>
 #include <set>
-#include <sstream>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -68,6 +66,59 @@ bool PathExists(const std::string& p) {
     return ::lstat(p.c_str(), &st) == 0;
 }
 
+bool ReadSmallTextFile(const std::string& path, std::string* out) {
+    const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return false;
+    std::string body;
+    char buf[4096];
+    for (;;) {
+        const ssize_t n = ::read(fd, buf, sizeof(buf));
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            ::close(fd);
+            return false;
+        }
+        if (n == 0) break;
+        if (body.size() + static_cast<size_t>(n) > 8U * 1024U * 1024U) {
+            ::close(fd);
+            return false;
+        }
+        body.append(buf, static_cast<size_t>(n));
+    }
+    ::close(fd);
+    *out = std::move(body);
+    return true;
+}
+
+bool ParsePackagesListLine(std::string_view line, std::string* pkg, int* uid, std::string* data_dir) {
+    size_t pos = 0;
+    auto next_tok = [&](std::string_view* tok) -> bool {
+        while (pos < line.size() && (line[pos] == ' ' || line[pos] == '\t' || line[pos] == '\r')) ++pos;
+        if (pos >= line.size()) return false;
+        const size_t start = pos;
+        while (pos < line.size() && line[pos] != ' ' && line[pos] != '\t' && line[pos] != '\r') ++pos;
+        *tok = line.substr(start, pos - start);
+        return true;
+    };
+    std::string_view t_pkg, t_uid, t_dbg, t_dir;
+    if (!next_tok(&t_pkg) || !next_tok(&t_uid)) return false;
+    int parsed_uid = 0;
+    for (char c : t_uid) {
+        if (c < '0' || c > '9') return false;
+        parsed_uid = parsed_uid * 10 + (c - '0');
+    }
+    *pkg = std::string(t_pkg);
+    *uid = parsed_uid;
+    if (data_dir != nullptr) {
+        if (next_tok(&t_dbg) && next_tok(&t_dir)) {
+            *data_dir = std::string(t_dir);
+        } else {
+            data_dir->clear();
+        }
+    }
+    return true;
+}
+
 std::vector<std::string> ResolveBackupPackages(std::string_view packages_csv) {
     std::vector<std::string> out;
     if (packages_csv.empty()) return out;
@@ -90,20 +141,26 @@ std::vector<std::string> ResolveBackupPackages(std::string_view packages_csv) {
     }
 
     if (all_user) {
-        std::ifstream plist("/data/system/packages.list");
-        std::string line;
-        while (std::getline(plist, line)) {
-            std::istringstream iss(line);
-            std::string pkg;
-            int uid = 0;
-            int debug = 0;
-            std::string data_dir;
-            if (!(iss >> pkg >> uid >> debug >> data_dir)) continue;
-            if (uid < 10000) continue;
-            if (!IsSafePackageName(pkg) || IsExcludedFromAutoBackup(pkg)) continue;
-            if (data_dir.rfind("/data/user/0/", 0) != 0 && data_dir.rfind("/data/data/", 0) != 0) continue;
-            if (seen.insert(pkg).second) {
-                out.push_back(std::move(pkg));
+        std::string plist;
+        if (ReadSmallTextFile("/data/system/packages.list", &plist)) {
+            size_t pos = 0;
+            while (pos < plist.size()) {
+                const size_t nl = plist.find('\n', pos);
+                const std::string_view line = nl == std::string_view::npos
+                    ? std::string_view(plist).substr(pos)
+                    : std::string_view(plist).substr(pos, nl - pos);
+                std::string pkg;
+                int uid = 0;
+                std::string data_dir;
+                if (ParsePackagesListLine(line, &pkg, &uid, &data_dir) && uid >= 10000 &&
+                    IsSafePackageName(pkg) && !IsExcludedFromAutoBackup(pkg) &&
+                    (data_dir.rfind("/data/user/0/", 0) == 0 || data_dir.rfind("/data/data/", 0) == 0)) {
+                    if (seen.insert(pkg).second) {
+                        out.push_back(std::move(pkg));
+                    }
+                }
+                if (nl == std::string_view::npos) break;
+                pos = nl + 1;
             }
         }
     }
@@ -111,15 +168,21 @@ std::vector<std::string> ResolveBackupPackages(std::string_view packages_csv) {
 }
 
 int LookupPackageUid(std::string_view target_pkg) {
-    std::ifstream plist("/data/system/packages.list");
-    std::string line;
-    while (std::getline(plist, line)) {
-        std::istringstream iss(line);
+    std::string plist;
+    if (!ReadSmallTextFile("/data/system/packages.list", &plist)) return -1;
+    size_t pos = 0;
+    while (pos < plist.size()) {
+        const size_t nl = plist.find('\n', pos);
+        const std::string_view line = nl == std::string_view::npos
+            ? std::string_view(plist).substr(pos)
+            : std::string_view(plist).substr(pos, nl - pos);
         std::string pkg;
         int uid = 0;
-        if ((iss >> pkg >> uid) && pkg == target_pkg && uid >= 10000) {
+        if (ParsePackagesListLine(line, &pkg, &uid, nullptr) && pkg == target_pkg && uid >= 10000) {
             return uid;
         }
+        if (nl == std::string_view::npos) break;
+        pos = nl + 1;
     }
     return -1;
 }
@@ -467,24 +530,31 @@ bool BackupStream::RestoreDirectory(const std::string& cache_dir,
             (void)RunArgvWithTimeout({"/system/bin/tar", "-xzf", tmp_tar, "-C", "/"}, 120000, false, 0);
             (void)::unlink(tmp_tar.c_str());
 
-            std::istringstream iss(restored_packages_txt);
-            std::string pkg;
-            while (std::getline(iss, pkg)) {
-                if (!IsSafePackageName(pkg)) continue;
-                const int uid = LookupPackageUid(pkg);
-                if (uid >= 10000) {
-                    const std::string owner = LongToString(uid) + ":" + LongToString(uid);
-                    const std::string ce = "/data/user/0/" + pkg;
-                    const std::string de = "/data/user_de/0/" + pkg;
-                    if (PathExists(ce)) {
-                        (void)RunArgvWithTimeout({"/system/bin/chown", "-R", owner, ce}, 15000, false, 0);
-                        (void)RunArgvWithTimeout({"/system/bin/restorecon", "-R", ce}, 15000, false, 0);
-                    }
-                    if (PathExists(de)) {
-                        (void)RunArgvWithTimeout({"/system/bin/chown", "-R", owner, de}, 15000, false, 0);
-                        (void)RunArgvWithTimeout({"/system/bin/restorecon", "-R", de}, 15000, false, 0);
+            size_t ppos = 0;
+            while (ppos < restored_packages_txt.size()) {
+                const size_t nl = restored_packages_txt.find('\n', ppos);
+                const std::string_view raw_pkg = nl == std::string_view::npos
+                    ? std::string_view(restored_packages_txt).substr(ppos)
+                    : std::string_view(restored_packages_txt).substr(ppos, nl - ppos);
+                const std::string pkg(raw_pkg);
+                if (IsSafePackageName(pkg)) {
+                    const int uid = LookupPackageUid(pkg);
+                    if (uid >= 10000) {
+                        const std::string owner = LongToString(uid) + ":" + LongToString(uid);
+                        const std::string ce = "/data/user/0/" + pkg;
+                        const std::string de = "/data/user_de/0/" + pkg;
+                        if (PathExists(ce)) {
+                            (void)RunArgvWithTimeout({"/system/bin/chown", "-R", owner, ce}, 15000, false, 0);
+                            (void)RunArgvWithTimeout({"/system/bin/restorecon", "-R", ce}, 15000, false, 0);
+                        }
+                        if (PathExists(de)) {
+                            (void)RunArgvWithTimeout({"/system/bin/chown", "-R", owner, de}, 15000, false, 0);
+                            (void)RunArgvWithTimeout({"/system/bin/restorecon", "-R", de}, 15000, false, 0);
+                        }
                     }
                 }
+                if (nl == std::string_view::npos) break;
+                ppos = nl + 1;
             }
         }
     }
