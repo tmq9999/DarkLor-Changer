@@ -199,19 +199,20 @@ class InventoryTests(unittest.TestCase):
     def test_cli_real_data_and_locked_rules(self):
         lock = BUILDER.parents[1] / "shared/phone-catalog/sources.lock.json"
         root = Path(os.environ["PHONE_CATALOG_ROOT"])
-        r3 = root.name.endswith("-r3")
-        if r3:
-            lock = lock.with_name("sources.r3.lock.json")
+        revision = root.name.rsplit("-",1)[-1]
+        revised = revision in {"r3","r4"}
+        if revised:
+            lock = lock.with_name(f"sources.{revision}.lock.json")
         with tempfile.TemporaryDirectory() as folder:
             out = Path(folder) / "inventory"
             write_inventory(lock, root, out)
             report = json.loads((out / "inventory.json").read_bytes())
-            self.assertEqual(sum(report["counts"].values()), 6490 if r3 else 6461)
-            self.assertEqual(len(report["decisions"]), 5095 if r3 else 5076)
+            self.assertEqual(sum(report["counts"].values()), 6490 if revised else 6461)
+            self.assertEqual(len(report["decisions"]), 5095 if revised else 5076)
             self.assertTrue(all(not d["variant_ids"] for d in report["decisions"]
                                 if d["model"] == "23127PN0CG"))
             included = sum(p["scope"] == "include" for p in report["phones"])
-            if r3:
+            if revised:
                 self.assertGreaterEqual(included, 167)
             else:
                 self.assertEqual(included, 48)
@@ -221,7 +222,7 @@ class InventoryTests(unittest.TestCase):
             with (out / "review.csv").open(encoding="utf-8-sig", newline="") as stream:
                 pending = list(csv.DictReader(stream))
             self.assertEqual(sum(int(d["occurrences"]) for d in pending), report["counts"]["review"])
-            self.assertEqual(sum(d["reason"] == "missing_name" for d in pending), 39 if r3 else 47)
+            self.assertEqual(sum(d["reason"] == "missing_name" for d in pending), 39 if revised else 47)
             self.assertTrue(all(d["action"] == "review" for d in report["decisions"]
                                 if d["raw_brand"] in {"Haier", "Lava", "Meitu", "Radger"}))
             self.assertEqual({p["group"] for p in report["phones"]},

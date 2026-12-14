@@ -24,7 +24,8 @@ class VendorTests(unittest.TestCase):
     @unittest.skipUnless(os.getenv("PHONE_CATALOG_ROOT"),"set PHONE_CATALOG_ROOT")
     def test_snapshot_accounting(self):
         root = Path(os.environ["PHONE_CATALOG_ROOT"])
-        name = "sources.r3.lock.json" if root.name.endswith("-r3") else "sources.lock.json"
+        rev = root.name.rsplit("-",1)[-1]
+        name = f"sources.{rev}.lock.json" if rev in {"r3","r4"} else "sources.lock.json"
         inv, _, _, _ = load_snapshot(RULES/name,root)
         self.assertEqual(len(inv["years"]),68)
         self.assertEqual(len({(r["branch"],r["year"]) for r in inv["years"]}),68)

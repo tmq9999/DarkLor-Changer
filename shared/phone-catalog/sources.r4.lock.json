@@ -1,0 +1,89 @@
+{
+  "classification": {
+    "aliases.json": "70e48753fd86a4275e17694c3e2f1e64bc570fc3bf1ba17d387f6eb7c85371b1",
+    "markets.json": "4639a81d228cfe69c2296acb0a521a26cd827d700cf232e8e32372ae3ccaa802"
+  },
+  "cutoff_date": "2026-12-14",
+  "inputs": {
+    "android-apis.json": "77837a33e9e6cad476d83efe85eb131245a83eca0732b01f88620365a6806eca",
+    "supplements/2026-12-14-r4.json": "561d15a26b49beae7ad8e34083dc8b58809947ca09ca6d2f6269de45f41fadd0",
+    "vendors/google_pixel/decisions.json": "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570",
+    "vendors/google_pixel/evidence.json": "54f1aa495c33dd210a1d0675d4dc762611a789c10264c58fd803a91351b773d9",
+    "vendors/google_pixel/observations.json": "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570",
+    "vendors/google_pixel/phones.json": "7409ff0f0403d51adc5c919e3a072b17fc2a9222a145a3097983528dd0684773",
+    "vendors/google_pixel/variants.json": "9f2a8145823236ba8286e2d2a2e409f3efcfb8551cebd8ea97c1b3dce4260eeb",
+    "vendors/poco/decisions.json": "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570",
+    "vendors/poco/evidence.json": "e752b5175fe3cd3d4d8925b9452990b43fdf979504b04a19b579cdfed99bc9ff",
+    "vendors/poco/observations.json": "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570",
+    "vendors/poco/phones.json": "688dc1d68964b16c2c05938cf61d13f9a7a2185d82798f44d32c7b888731c245",
+    "vendors/poco/variants.json": "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570",
+    "vendors/samsung/decisions.json": "038cce975251c45d86f1c439cad2c8a83b740f300fa5fa0e81000cbf53867f9b",
+    "vendors/samsung/evidence.json": "5da363ad2d69c3e70dfbc7853c09d078368ac29f3096e01c936cdda94f871e0a",
+    "vendors/samsung/observations.json": "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570",
+    "vendors/samsung/phones.json": "eba105d3c6581eceac1a909609a739812b0aee5f9d1a13e14c7b0721faee0ba5",
+    "vendors/samsung/variants.json": "a4370f6b300e26cae2723b86fbbfa7f1a4c6c6a0ab2a1e3b994c2c90b7e80654",
+    "vendors/xiaomi/decisions.json": "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570",
+    "vendors/xiaomi/evidence.json": "f212e11db8f833de7910f8cfc92a99e5de1b97a3457277b942cb5419b4a7f3c2",
+    "vendors/xiaomi/observations.json": "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570",
+    "vendors/xiaomi/phones.json": "64116704191ea821ed017f8fabc01342e22b866dc5c14b78786d3286451c72b4",
+    "vendors/xiaomi/variants.json": "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570",
+    "year-review.csv": "0fd79497f379e3acc732b1cdcc2f74ae2b04f47e3efb4336c6ae307e4c4a0cf2"
+  },
+  "snapshot": "2026-12-14-r4",
+  "sources": [
+    {
+      "captured_on": "2026-12-14",
+      "expected": {
+        "blank_samsung_names": 47,
+        "name_review": 13,
+        "primary": 4407,
+        "primary_by_brand": {
+          "Google": 131,
+          "Mi": 1,
+          "POCO": 101,
+          "Redmi": 371,
+          "Samsung": 3437,
+          "Xiaomi": 366
+        },
+        "rows": 55097
+      },
+      "id": "google_play",
+      "kind": "play_csv",
+      "path": "supported_devices.csv",
+      "sha256": "0b763aa2f59530f84705018e1b65fc2f3c6b43190a27a4233e0162a3c245fff0",
+      "updated_on": "2026-12-13",
+      "url": "https://storage.googleapis.com/play_public/supported_devices.csv"
+    },
+    {
+      "captured_on": "2026-12-14",
+      "expected": {
+        "primary": 2010,
+        "rows": 4122
+      },
+      "id": "legacy",
+      "kind": "catalog_json",
+      "path": "device-profiles.json",
+      "sha256": "fb7a94f7c4bc8edb5b580406a8038f7fc6ddbd0b3c00535d787004d0be42d07e",
+      "url": "local:shared/catalogs/device-profiles.json"
+    },
+    {
+      "captured_on": "2026-12-14",
+      "expected": {
+        "primary": 60,
+        "rows": 60
+      },
+      "id": "audited",
+      "kind": "catalog_json",
+      "path": "audited-profiles.json",
+      "sha256": "79948b6b4adfa2fe0615035516b5b2bba640ffb065becae0dcdde451838bcf94",
+      "url": "local:shared/catalogs/audited-profiles.json"
+    }
+  ],
+  "supplement": "supplements/2026-12-14-r4.json",
+  "vendors": [
+    "google_pixel",
+    "poco",
+    "samsung",
+    "xiaomi"
+  ]
+}

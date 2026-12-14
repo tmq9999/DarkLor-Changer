@@ -14,6 +14,7 @@ import tempfile
 from .coverage import GAP_FIELDS, YEAR_FIELDS, measure
 from .offline import load_snapshot
 from .props import check_evidence, validate_builds
+from .updates import check_pending_links, notice_gaps
 
 
 DECISION_FIELDS = ("row_id", "source_id", "occurrences", "raw_brand", "raw_name", "model",
@@ -62,6 +63,9 @@ def _counts(catalog, report):
     counts.update({k:len(report[k]) for k in ("partial", "conflicts", "gaps")})
     counts["occurrences"] = sum(inv["counts"].values())
     counts["inventory_evidence"] = len(inv["evidence"])
+    for key in ("updates", "pending_links"):
+        if key in inv:
+            counts[key] = len(inv[key])
     return counts
 
 
@@ -72,8 +76,9 @@ def _csv_files(catalog, report):
 
 
 def _report(inv, builds):
-    report = measure(inv, builds)
-    report.update(partial=builds["partial"], conflicts=builds["conflicts"])
+    partial = [*builds["partial"], *notice_gaps(inv)]
+    report = measure(inv, {**builds, "partial":partial})
+    report.update(partial=partial, conflicts=builds["conflicts"])
     return report
 
 
@@ -121,13 +126,18 @@ def _check_contents(manifest, catalog, report):
             or manifest["counts"] != _counts(catalog, report)):
         raise ValueError("invalid metadata or counts")
     _check_refs(inv)
+    check_pending_links(inv)
+    levels = _read(API_FILE)["levels"]
+    if any(row["release"] not in levels for row in inv.get("updates", [])):
+        raise ValueError("unrecognized OS version")
     check_evidence(catalog["evidence"])
     builds = validate_builds(inv, catalog["stable"] + catalog["beta"], catalog["evidence"],
-                             _read(API_FILE)["levels"])
+                             levels)
     if (builds["conflicts"] or builds["partial"] or builds["stable"] != catalog["stable"]
             or builds["beta"] != catalog["beta"]):
         raise ValueError("unvalidated build")
-    builds.update(partial=report["partial"], conflicts=report["conflicts"])
+    other = [item for item in report["partial"] if "carrier_notice_only" not in item["reasons"]]
+    builds.update(partial=other, conflicts=report["conflicts"])
     if _report(inv, builds) != report:
         raise ValueError("coverage does not reconcile")
 
@@ -213,6 +223,9 @@ def _entities(folder):
         for key, item in report[table].items():
             entities[table+"/"+key] = item
     catalog = _read(folder/"catalog.json")
+    for row in catalog["inventory"].get("updates", []):
+        key = (row["variant_id"], row["market"], row["release"], row["released_on"])
+        entities["updates/"+"/".join(key)] = row
     for row in catalog["stable"] + catalog["beta"]:
         entities["builds/"+_json(row["build_key"]).decode().strip()] = row
     for row in catalog["inventory"]["decisions"]:

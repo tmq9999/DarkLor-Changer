@@ -10,6 +10,7 @@ from pathlib import Path
 from .inventory import GROUPS, load_rules, resolve_inventory
 from .props import check_evidence
 from .sources import inventory
+from .updates import add_supplement, check_pending_links, notice_gaps
 
 
 def _read(folder, name, digest):
@@ -107,6 +108,11 @@ def load_snapshot(lock: Path, root: Path, imported=None):
         raise ValueError("incomplete vendor set")
     for group in sorted(vendors):
         _add_vendor(group, load, root, aliases, decisions, evidence, observations)
+    supplement = config.get("supplement")
+    updates, pending = [], []
+    if supplement:
+        updates, pending = add_supplement(
+            aliases, decisions, load(supplement), lambda name, sha: _read(root, name, sha))
     if "observations.json" in files:
         observations.extend(load("observations.json"))
         for key, info in load("evidence.json").items():
@@ -114,10 +120,19 @@ def load_snapshot(lock: Path, root: Path, imported=None):
                 raise ValueError("duplicate evidence id")
             _read(root, info["path"], info["sha256"])
             evidence[key] = info
+    if aliases["evidence"].keys() & evidence.keys():
+        raise ValueError("overlapping release and inventory evidence")
     check_evidence(evidence)
     inv = resolve_inventory(candidates, aliases, markets, decisions)
     inv.update(snapshot=summary["snapshot"], source_ids=sorted(summary["sources"]),
                years=_year_rows(read("year-review.csv")))
+    if pending:
+        inv["pending_links"] = sorted(pending, key=lambda x: (x["variant_id"], x["market"]))
+        check_pending_links(inv)
+    if updates:
+        inv["updates"] = sorted(updates, key=lambda x: (x["variant_id"], x["released_on"],
+                                                       x["market"], x["release"]))
+        notice_gaps(inv)
     _review(inv, aliases, markets)
     if (sum(inv["counts"].values()) != summary["candidate_occurrences"] or
             len(inv["decisions"]) != summary["candidate_records"]):
@@ -126,4 +141,6 @@ def load_snapshot(lock: Path, root: Path, imported=None):
     if any(not isinstance(v,list) or not v or any(type(i) is not int or i <= 0 for i in v)
            for v in levels.values()):
         raise ValueError("invalid API mapping")
+    if any(item["release"] not in levels for item in updates):
+        raise ValueError("unrecognized OS version")
     return inv, observations, evidence, levels

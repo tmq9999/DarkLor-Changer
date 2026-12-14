@@ -163,16 +163,17 @@ class SourceTests(unittest.TestCase):
     def test_pinned_snapshot(self):
         lock = BUILDER.parents[1] / "shared/phone-catalog/sources.lock.json"
         root = Path(os.environ["PHONE_CATALOG_ROOT"])
-        r3 = root.name.endswith("-r3")
-        if r3:
-            lock = lock.with_name("sources.r3.lock.json")
+        revision = root.name.rsplit("-",1)[-1]
+        revised = revision in {"r3","r4"}
+        if revised:
+            lock = lock.with_name(f"sources.{revision}.lock.json")
         rows = read_sources(lock, root)
         counts = source_counts(rows)
         play = counts["google_play"]
         self.assertEqual((play["rows"], play["primary"], play["blank_samsung_names"]),
                          (55097, 4407, 47))
         self.assertEqual(play["name_review"], 13)
-        self.assertEqual((counts["legacy"]["rows"], counts["audited"]["rows"]), (4122, 60) if r3 else (4112, 41))
+        self.assertEqual((counts["legacy"]["rows"], counts["audited"]["rows"]), (4122, 60) if revised else (4112, 41))
 
 
 if __name__ == "__main__":
