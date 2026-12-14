@@ -83,8 +83,10 @@ def test_darklord_te_grants_tproxy_audit_and_storage_symlink_rules():
         "netlink_route_socket",
         "nlmsg_write",
         "darklord_exec:file rx_file_perms",
+        "domain_auto_trans(darklord, netutils_wrapper_exec, netutils_wrapper)",
+        "allow netutils_wrapper darklord:fd use;",
         "activity_service:service_manager find",
-        "allow system_server darklord:fifo_file { getattr write };",
+        "allow system_server darklord:fifo_file { getattr read write };",
         "allow darklord { storage_file mnt_user_file }:lnk_file r_file_perms;",
         "proc_net:file { open read getattr }",
         "dontaudit darklord kmsg_device:chr_file write;",
@@ -190,11 +192,19 @@ def test_failclosed_script_defaults_fail_open_and_only_arms_for_configured_proxy
     assert _run_failclosed_script(tmp_path / "fc_zero", "host=198.51.100.7\nport=1080\nfail_closed=0\n") == []
     assert _run_failclosed_script(tmp_path / "fc_omitted", "host=198.51.100.7\nport=1080\n") == []
 
-    # 4. proxy.conf with non-empty host= AND fail_closed=1|true|yes -> arms DARKLOR_FAILCLOSED for v4 & v6.
+    # 4. proxy.conf with non-empty host= AND fail_closed=1|true|yes -> arms oem_darklor_fc for v4 & v6.
     for val in ("1", "true", "yes"):
         calls = _run_failclosed_script(
             tmp_path / f"fc_{val}",
             f"scheme=socks5\nhost= 198.51.100.7 \r\nport=1080\nfail_closed={val}\r\n",
         )
-        assert any("iptables -A DARKLOR_FAILCLOSED -p tcp -j REJECT" in c for c in calls), calls
-        assert any("ip6tables -A DARKLOR_FAILCLOSED -j DROP" in c for c in calls), calls
+        assert any("iptables -w -A oem_darklor_fc -p tcp -j REJECT" in c for c in calls), calls
+        assert any("ip6tables -w -A oem_darklor_fc -j DROP" in c for c in calls), calls
+
+
+def test_boot_screen_disables_auto_rotate_by_default():
+    boot_sh = (BASE / "init/darklor_boot_screen.sh").read_text(encoding="utf-8")
+    assert "put system accelerometer_rotation 0" in boot_sh
+    assert "put system user_rotation 0" in boot_sh
+    assert "user-rotation lock 0" in boot_sh
+    assert "\r\n" not in (BASE / "init/darklor_boot_screen.sh").read_bytes().decode("latin1")

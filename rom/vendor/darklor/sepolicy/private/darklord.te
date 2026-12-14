@@ -30,11 +30,16 @@ allow darklord self:global_capability_class_set { dac_override dac_read_search c
 # /cache/darklor lives under the cache partition root — daemon must traverse it
 allow darklord cache_file:dir { search read getattr };
 
-# Execute /system/bin/hev-socks5-tproxy (darklord_exec), /system/bin/{cmd,pm,am,iptables,ip6tables,ip} (system_file), sh, toybox
+# Execute /system/bin/hev-socks5-tproxy (darklord_exec), /system/bin/{cmd,pm,am,ip} (system_file),
+# and transition /system/bin/ip{,6}tables-wrapper-1.0 -> u:r:netutils_wrapper:s0 (AOSP CTS-blessed xt_bpf domain)
 allow darklord darklord_exec:file rx_file_perms;
 allow darklord system_file:file rx_file_perms;
+allow darklord system_file:lnk_file r_file_perms;
 allow darklord shell_exec:file rx_file_perms;
 allow darklord toolbox_exec:file rx_file_perms;
+domain_auto_trans(darklord, netutils_wrapper_exec, netutils_wrapper)
+allow netutils_wrapper darklord:fd use;
+allow netutils_wrapper darklord:fifo_file { getattr read write };
 binder_use(darklord)
 binder_call(darklord, system_server)
 # system_server calls back into cmd's BnResultReceiver (IResultReceiver.send) over Binder

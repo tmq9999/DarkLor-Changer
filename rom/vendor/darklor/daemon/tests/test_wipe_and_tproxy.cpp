@@ -506,15 +506,16 @@ void TestTproxyRulesBlockIpv6AndSwapFailClosedAtomic() {
     spec.pass = "p";
     spec.fail_closed = true;
     const auto rules = darklor::BuildTproxyRules(spec, 12345);
-    Check(Contains(rules, "TPROXY --on-ip 127.0.0.1 --on-port 12345 --tproxy-mark 0x1/0x1"), "TPROXY rule uses local port/mark");
-    Check(Contains(rules, "ip rule add fwmark 1 lookup 100"), "fwmark routes table 100");
-    Check(Contains(rules, "--uid-owner 10000-99999"), "TPROXY scoped to app UIDs");
+    Check(Contains(rules, "-t nat -A oem_darklor_nat -p tcp -j REDIRECT --to-ports 12345"), "NAT REDIRECT TCP rule uses local port");
+    Check(Contains(rules, "-t nat -A oem_darklor_nat -p udp --dport 53 -j REDIRECT --to-ports 12345"), "NAT REDIRECT DNS UDP 53 rule uses local port");
+    Check(Contains(rules, "-A oem_darklor_udp -p udp -j REJECT --reject-with icmp-port-unreachable"), "QUIC/WebRTC UDP rejected fast");
+    Check(Contains(rules, "--uid-owner 10000-99999"), "proxy chains scoped to app UIDs");
     Check(Contains(rules, "127.0.0.0/8"), "loopback bypassed");
     Check(Contains(rules, "10.0.0.0/8") && Contains(rules, "192.168.0.0/16"), "LAN bypassed");
-    Check(Contains(rules, "ip6tables") && Contains(rules, "DROP"), "IPv6 app traffic dropped");
-    const auto failclosed = std::find_if(rules.begin(), rules.end(), [](const std::string& s) { return s.find("DARKLOR_FAILCLOSED") != std::string::npos && s.find("-F") != std::string::npos; });
-    const auto tproxy = std::find_if(rules.begin(), rules.end(), [](const std::string& s) { return s.find("TPROXY") != std::string::npos; });
-    Check(tproxy != rules.end() && failclosed != rules.end() && failclosed > tproxy, "fail-closed chain flushed only after TPROXY active");
+    Check(Contains(rules, "ip6tables-wrapper-1.0") && Contains(rules, "DROP"), "IPv6 app traffic dropped via wrapper");
+    const auto failclosed = std::find_if(rules.begin(), rules.end(), [](const std::string& s) { return s.find("oem_darklor_fc") != std::string::npos && s.find("-F") != std::string::npos; });
+    const auto redirect_rule = std::find_if(rules.begin(), rules.end(), [](const std::string& s) { return s.find("REDIRECT --to-ports 12345") != std::string::npos; });
+    Check(redirect_rule != rules.end() && failclosed != rules.end() && failclosed > redirect_rule, "fail-closed chain flushed only after proxy chains active");
     Check(!ContainsForbiddenPath(rules), "TPROXY rules contain no forbidden targets");
 }
 

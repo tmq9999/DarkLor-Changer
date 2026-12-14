@@ -272,15 +272,19 @@ void TestSetProxyAndClearProxyLifecycleAndRollback() {
                                                              "--port", "12345"}),
           "exact hev-socks5-tproxy argv passed without shell");
 
-    const int tproxy_idx = mock.FindCallIndex("-j TPROXY --on-ip 127.0.0.1 --on-port 12345 --tproxy-mark 0x1/0x1");
-    const int mark_idx = mock.FindCallIndex("-m owner --uid-owner 10000-99999 -j MARK --set-mark 0x1/0x1");
-    const int route_idx = mock.FindCallIndex("/system/bin/ip route replace local 0.0.0.0/0 dev lo table 100");
-    const int v6_idx = mock.FindCallIndex("/system/bin/ip6tables -A DARKLOR_V6_DROP -j DROP");
-    const int disarm_idx = mock.FindCallIndex("/system/bin/iptables -X DARKLOR_FAILCLOSED");
-    Check(tproxy_idx >= 0 && mark_idx > tproxy_idx && route_idx > mark_idx && v6_idx > route_idx && disarm_idx > v6_idx,
-          "TPROXY/MARK/route/IPv6 applied in order before disarming fail-closed");
+    const int nat_idx = mock.FindCallIndex("-t nat -A oem_darklor_nat -p tcp -j REDIRECT --to-ports 12345");
+    const int nat_out_idx = mock.FindCallIndex("-t nat -I OUTPUT 1 -m owner --uid-owner 10000-99999 -j oem_darklor_nat");
+    const int udp_idx = mock.FindCallIndex("-I OUTPUT 1 -p udp -m owner --uid-owner 10000-99999 -j oem_darklor_udp");
+    const int v6_idx = mock.FindCallIndex("/system/bin/ip6tables-wrapper-1.0 -w -A oem_darklor_v6 -j DROP");
+    const int disarm_idx = mock.FindCallIndex("/system/bin/iptables-wrapper-1.0 -w -X oem_darklor_fc");
+    Check(nat_idx >= 0 && nat_out_idx > nat_idx && udp_idx > nat_out_idx && v6_idx > udp_idx && disarm_idx > v6_idx,
+          "NAT/UDP/IPv6 chains applied via netutils-wrapper in order before disarming fail-closed");
 
-    // STATUS reflects live proxy_active=true.
+    // STATUS reflects live proxy_active=true, and ParseProxyConfig round-trips proxy.conf.
+    const auto parsed_conf = darklor::ParseProxyConfig(ReadTextFile(dir + "/proxy.conf"));
+    Check(parsed_conf.has_value() && parsed_conf->host == "198.51.100.7" && parsed_conf->port == 1080 &&
+              parsed_conf->user == "usr1" && parsed_conf->pass == "pwd1" && parsed_conf->fail_closed,
+          "ParseProxyConfig round-trips persisted proxy.conf for boot restore");
     darklor::RpcRequest st_req{"s1", "STATUS", {}, {}};
     const auto st1 = session.Dispatch(st_req);
     Check(st1.ok && st1.data.at("proxy_active") == "true", "STATUS reports proxy_active=true");
@@ -296,7 +300,7 @@ void TestSetProxyAndClearProxyLifecycleAndRollback() {
     // 3. Error rollback when iptables rule fails: kills newly spawned PID, tears down TPROXY, keeps fail-closed armed.
     mock.ran_argvs.clear();
     mock.stopped_pids.clear();
-    mock.fail_on_substring = "route replace";
+    mock.fail_on_substring = "oem_darklor_v6 -j DROP";
     set_req.id = "p3";
     set_req.payload["host"] = "198.51.100.9";
     const auto r3 = session.Dispatch(set_req);
@@ -305,7 +309,7 @@ void TestSetProxyAndClearProxyLifecycleAndRollback() {
     Check(r3.data.at("fail_closed_armed") == "true", "failed SET_PROXY keeps fail_closed armed");
     Check(std::find(mock.stopped_pids.begin(), mock.stopped_pids.end(), 41002) != mock.stopped_pids.end(),
           "rollback stops newly spawned PID");
-    Check(mock.FindCallIndex("-t mangle -X DARKLOR_TPROXY") >= 0, "rollback tears down DARKLOR_TPROXY");
+    Check(mock.FindCallIndex("-t nat -X oem_darklor_nat") >= 0, "rollback tears down oem_darklor_nat");
     Check(!PathExists(dir + "/hev-socks5-tproxy.pid"), "rollback removes pidfile");
     Check(!PathExists(dir + "/hev-socks5-tproxy.yml"), "rollback removes yaml");
     Check(!PathExists(dir + "/proxy.conf"), "rollback removes proxy.conf");
@@ -318,7 +322,7 @@ void TestSetProxyAndClearProxyLifecycleAndRollback() {
     const auto r3b = session.Dispatch(set_req);
     Check(!r3b.ok && r3b.error_code == "ERR_PROXY_FAILED" && r3b.data.at("failed_step") == "tproxy_exited",
           "early tproxy exit triggers rollback");
-    Check(mock.FindCallIndex("/system/bin/iptables -X DARKLOR_FAILCLOSED") < 0,
+    Check(mock.FindCallIndex("/system/bin/iptables-wrapper-1.0 -w -X oem_darklor_fc") < 0,
           "fail-closed never disarmed when tproxy exits early");
     mock.kill_on_alive_check = false;
 
@@ -338,8 +342,8 @@ void TestSetProxyAndClearProxyLifecycleAndRollback() {
     Check(rc1.data.at("stopped_pid") == darklor::LongToString(static_cast<long>(active_pid)), "CLEAR_PROXY reports stopped PID");
     Check(std::find(mock.stopped_pids.begin(), mock.stopped_pids.end(), active_pid) != mock.stopped_pids.end(),
           "CLEAR_PROXY stops tracked PID");
-    Check(mock.FindCallIndex("/system/bin/iptables -X DARKLOR_FAILCLOSED") >= 0, "CLEAR_PROXY default disarms DARKLOR_FAILCLOSED");
-    Check(mock.FindCallIndex("/system/bin/iptables -t mangle -X DARKLOR_TPROXY") >= 0, "CLEAR_PROXY tears down DARKLOR_TPROXY");
+    Check(mock.FindCallIndex("/system/bin/iptables-wrapper-1.0 -w -X oem_darklor_fc") >= 0, "CLEAR_PROXY default disarms oem_darklor_fc");
+    Check(mock.FindCallIndex("/system/bin/iptables-wrapper-1.0 -w -t nat -X oem_darklor_nat") >= 0, "CLEAR_PROXY tears down oem_darklor_nat");
     Check(!PathExists(dir + "/hev-socks5-tproxy.pid"), "CLEAR_PROXY removes pidfile");
     Check(!PathExists(dir + "/proxy.conf"), "CLEAR_PROXY removes proxy.conf");
 
@@ -351,8 +355,8 @@ void TestSetProxyAndClearProxyLifecycleAndRollback() {
     clear_req.payload["fail_closed"] = "1";
     const auto rc2 = session.Dispatch(clear_req);
     Check(rc2.ok && rc2.data.at("fail_closed_armed") == "true", "CLEAR_PROXY fail_closed=1 keeps fail-closed armed");
-    const int arm_idx = mock.FindCallIndex("/system/bin/iptables -A DARKLOR_FAILCLOSED -j DROP");
-    const int tear_idx = mock.FindCallIndex("/system/bin/iptables -t mangle -X DARKLOR_TPROXY");
+    const int arm_idx = mock.FindCallIndex("/system/bin/iptables-wrapper-1.0 -w -A oem_darklor_fc -j DROP");
+    const int tear_idx = mock.FindCallIndex("/system/bin/iptables-wrapper-1.0 -w -t nat -X oem_darklor_nat");
     Check(arm_idx >= 0 && tear_idx > arm_idx, "CLEAR_PROXY fail_closed=1 arms fail-closed before tearing down TPROXY");
     Check(!PathExists(dir + "/proxy.conf"), "CLEAR_PROXY fail_closed=1 removes proxy.conf");
 

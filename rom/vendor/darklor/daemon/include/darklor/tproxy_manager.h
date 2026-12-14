@@ -4,7 +4,9 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <sys/types.h>
 #include <vector>
 
@@ -37,6 +39,7 @@ struct TproxyResult {
 bool ValidateProxySpec(const ProxySpec& spec);
 std::vector<std::string> BuildTproxyRules(const ProxySpec& spec, uint16_t local_port = 12345);
 std::string SerializeProxyConfig(const ProxySpec& spec);
+std::optional<ProxySpec> ParseProxyConfig(std::string_view raw);
 std::string GenerateHevSocks5Yaml(const ProxySpec& spec, uint16_t local_port = 12345);
 
 std::vector<RuleStep> BuildTproxyApplySteps(uint16_t local_port = 12345);

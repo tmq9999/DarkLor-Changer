@@ -10,10 +10,13 @@ PROFILE_KV="${DARKLOR_PROFILE_KV:-/cache/darklor/profile.kv}"
 
 "$SETTINGS_BIN" put system screen_off_timeout 2147483647 >/dev/null 2>&1 || true
 "$SETTINGS_BIN" put system dim_screen 0 >/dev/null 2>&1 || true
+"$SETTINGS_BIN" put system accelerometer_rotation 0 >/dev/null 2>&1 || true
+"$SETTINGS_BIN" put system user_rotation 0 >/dev/null 2>&1 || true
 "$SETTINGS_BIN" put global stay_on_while_plugged_in 7 >/dev/null 2>&1 || true
 "$SETTINGS_BIN" put secure screensaver_enabled 0 >/dev/null 2>&1 || true
 "$SVC_BIN" power stayon true >/dev/null 2>&1 || true
 "$LOCKSETTINGS_BIN" set-disabled true >/dev/null 2>&1 || true
+"$WM_BIN" user-rotation lock 0 >/dev/null 2>&1 || true
 "$WM_BIN" dismiss-keyguard >/dev/null 2>&1 || true
 
 is_safe_label() {
