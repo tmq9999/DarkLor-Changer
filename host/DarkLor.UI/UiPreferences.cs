@@ -12,6 +12,8 @@ public sealed class UiPreferences
     public string KeyboxSource { get; set; } = string.Empty;
     public bool AutoApplyKeyboxOnChange { get; set; } = true;
     public bool AutoApplyPifOnChange { get; set; } = true;
+    // When Keybox is active, align gms.unstable and Play Store with profile.kv instead of Pixel Beta split.
+    public bool UseUnifiedIdentityWithKeybox { get; set; } = true;
 
     // Local / VPS Profile & Props Builder Server (audited real OTA catalog + auto Pixel Beta PIF + active Keybox).
     public string ProfileServerUrl { get; set; } = string.Empty;

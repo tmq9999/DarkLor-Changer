@@ -15,10 +15,19 @@ public sealed record ProfileFilter
     public double? Lat { get; init; }
     public double? Lon { get; init; }
     public string? Timezone { get; init; }
+    public IReadOnlyList<string>? NativeSdkPropPackages { get; init; }
+    public IReadOnlyList<string>? JavaSdkAllowlist { get; init; }
+    public string? IntegrityIdentityMode { get; init; }
 }
 
 public sealed class ProfileCoherenceGenerator
 {
+    public static readonly IReadOnlyList<string> DefaultUpwardNativeSdkPropPackages =
+    [
+        "com.google.android.gms.unstable",
+        "com.google.android.apps.subscriptions.red",
+        "com.darklor.audit",
+    ];
     // Real TAC prefixes per brand (first 8 digits of IMEI).
     private static readonly Dictionary<string, string[]> TacTable = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -91,6 +100,26 @@ public sealed class ProfileCoherenceGenerator
         _ => "strict_match",
     };
 
+    // Shared deterministic MCC/MNC -> AOSP Carrier ID table matching DarkLorProfileCache.simCarrierId().
+    public static int ResolveCarrierId(string? operatorNumeric)
+    {
+        if (string.IsNullOrWhiteSpace(operatorNumeric)) return 0;
+        return operatorNumeric.Trim() switch
+        {
+            "45204" => 1989, // Viettel (VN)
+            "45202" => 1990, // Vinaphone (VN)
+            "45201" => 1991, // Mobifone (VN)
+            "311480" or "311284" => 1839, // Verizon (US)
+            "310260" => 1187, // T-Mobile (US)
+            "310410" => 1,    // AT&T (US)
+            "23415" => 29,    // Vodafone (GB)
+            "26201" => 3,     // Telekom (DE)
+            "44010" => 1506,  // NTT Docomo (JP)
+            "45005" => 1892,  // SK Telecom (KR)
+            _ => 1839,
+        };
+    }
+
     public ProfileV1 Generate(ProfileFilter filter, Random? rng = null)
     {
         rng ??= Random.Shared;
@@ -128,10 +157,20 @@ public sealed class ProfileCoherenceGenerator
         var lat = filter.Lat ?? geo.Lat + (rng.NextDouble() - 0.5) * 0.2;
         var lon = filter.Lon ?? geo.Lon + (rng.NextDouble() - 0.5) * 0.2;
         var tz = filter.Timezone ?? geo.Tz;
+        var deviceName = !string.IsNullOrWhiteSpace(d.MarketName) ? d.MarketName : d.Model;
+        IReadOnlyList<string> nativeSdkPropPackages = filter.NativeSdkPropPackages != null
+            ? filter.NativeSdkPropPackages
+            : (sdk > 33 ? DefaultUpwardNativeSdkPropPackages : []);
+        var javaSdkAllowlist = filter.JavaSdkAllowlist ?? [];
+        // On our Android 13 (SDK 33) base ROM, only SDK 33 profiles default to unified mode;
+        // SDK != 33 profiles default to pif_split so gms.unstable/vending never hit SDK_INT=33 vs :16/ mismatches.
+        var integrityIdentityMode = !string.IsNullOrWhiteSpace(filter.IntegrityIdentityMode)
+            ? filter.IntegrityIdentityMode.Trim().ToLowerInvariant()
+            : (sdk == 33 ? "unified" : "pif_split");
         return new ProfileV1
         {
             Meta = new ProfileMeta { SchemaVersion = 1, ProfileId = Guid.NewGuid().ToString(), CreatedUtc = DateTimeOffset.UtcNow.ToString("O"), PresetName = d.MarketName, WidevineSeed = RandomHex(rng, 64), BootId = Guid.NewGuid().ToString(), VerifiedBootHash = RandomHex(rng, 64) },
-            Build = new BuildInfo { Brand = d.Brand, Manufacturer = d.Manufacturer, Model = d.Model, MarketName = d.MarketName, Device = d.Device, Product = d.Product, Board = d.Board, Hardware = d.Hardware, Platform = d.Platform, SocManufacturer = d.SocManufacturer, SocModel = d.SocModel, Bootloader = d.Bootloader, Baseband = d.Baseband, Release = release, Sdk = sdk, SdkSpoofMode = mode, FirstApiLevel = d.FirstApiLevel, SecurityPatch = d.SecurityPatch, BuildId = d.BuildId, DisplayId = d.DisplayId, Incremental = d.Incremental, Description = description, Flavor = d.Flavor, Host = d.Host, Date = d.Date, DateUtc = d.DateUtc, Fingerprint = fingerprint },
+            Build = new BuildInfo { Brand = d.Brand, Manufacturer = d.Manufacturer, Model = d.Model, MarketName = d.MarketName, Device = d.Device, Product = d.Product, Board = d.Board, Hardware = d.Hardware, Platform = d.Platform, SocManufacturer = d.SocManufacturer, SocModel = d.SocModel, Bootloader = d.Bootloader, Baseband = d.Baseband, Release = release, Sdk = sdk, SdkSpoofMode = mode, NativeSdkPropPackages = nativeSdkPropPackages, JavaSdkAllowlist = javaSdkAllowlist, FirstApiLevel = d.FirstApiLevel, SecurityPatch = d.SecurityPatch, BuildId = d.BuildId, DisplayId = d.DisplayId, Incremental = d.Incremental, Description = description, Flavor = d.Flavor, Host = d.Host, Date = d.Date, DateUtc = d.DateUtc, Fingerprint = fingerprint },
             Hardware = new HardwareInfo
             {
                 SerialNo = serial, CpuHardware = d.CpuHardware, CpuModelName = d.CpuModelName,
@@ -146,10 +185,10 @@ public sealed class ProfileCoherenceGenerator
                 HwGralloc = d.HwGralloc, HwKeystore = d.HwKeystore,
                 SensorDefaultVendor = d.SensorDefaultVendor, SensorVendorMap = d.SensorVendorMap
             },
-            Telephony = new TelephonyInfo { Enabled = true, SimCount = 1, Imei0 = imei, Imsi = imsi, Iccid = iccid, PhoneNumber = "+" + carrier.CountryCode + RandomDigits(rng, 10), SimCountryIso = carrier.CountryIso, SimOperatorNumeric = carrier.OperatorNumeric, SimOperatorName = carrier.CarrierName, NetCountryIso = carrier.CountryIso, NetOperatorNumeric = carrier.OperatorNumeric, NetOperatorName = carrier.CarrierName, NetworkType = "LTE", RilImpl = d.RilImpl },
-            Network = new NetworkInfo { WifiMac = RandomMac(rng), WifiSsid = "HomeWifi", WifiBssid = RandomMac(rng), WifiScanSynthetic = [], BtMac = RandomMac(rng), BtName = d.MarketName },
+            Telephony = new TelephonyInfo { Enabled = true, SimCount = 1, Imei0 = imei, Imsi = imsi, Iccid = iccid, PhoneNumber = "+" + carrier.CountryCode + RandomDigits(rng, 10), SimCountryIso = carrier.CountryIso, SimOperatorNumeric = carrier.OperatorNumeric, SimOperatorName = carrier.CarrierName, NetCountryIso = carrier.CountryIso, NetOperatorNumeric = carrier.OperatorNumeric, NetOperatorName = carrier.CarrierName, NetworkType = "LTE", RilImpl = d.RilImpl, CarrierId = ResolveCarrierId(carrier.OperatorNumeric) },
+            Network = new NetworkInfo { WifiMac = RandomMac(rng), WifiSsid = "HomeWifi", WifiBssid = RandomMac(rng), WifiScanSynthetic = [], BtMac = RandomMac(rng), BtName = deviceName },
             Location = new LocationInfo { Enabled = true, Latitude = lat, Longitude = lon, Altitude = 100, AccuracyM = 5, JitterM = 2, GnssSatellites = 10, Timezone = tz, Locale = geo.Locale },
-            Identifiers = new IdentifierInfo { AndroidIdMode = "per_package_hmac", AndroidIdSeed = RandomHex(rng, 16), DeviceName = d.MarketName, HideAdb = true, HideDevOptions = true, HidePackages = [] },
+            Identifiers = new IdentifierInfo { AndroidIdMode = "per_package_hmac", AndroidIdSeed = RandomHex(rng, 16), DeviceName = deviceName, IntegrityIdentityMode = integrityIdentityMode, HideAdb = true, HideDevOptions = true, HidePackages = [] },
             Battery = new BatteryInfo { SpoofEnabled = true, HideUsbCharging = true, LevelStart = 65, DrainPctPerHour = 4, TempDecidegc = 300, VoltageMv = 4050 }
         };
     }

@@ -25,6 +25,8 @@ public sealed class MockDarkLordServer : IAsyncDisposable
     public string? LastCommand { get; private set; }
     public string? LastProfileKv { get; private set; }
     public string? LastWipeMode { get; private set; }
+    public string? LastPifJson { get; private set; }
+    public bool StatusKeyboxPresent { get; set; }
     public string? FailNextCommandWith { get; set; }
     public string? FailSpecificCommand { get; set; }
     public string? FailSpecificCommandWith { get; set; }
@@ -124,6 +126,11 @@ public sealed class MockDarkLordServer : IAsyncDisposable
                         LastWipeMode = modeProp.GetString();
                     }
                 }
+                if (cmd == "SET_PIF" && header.RootElement.TryGetProperty("payload", out var pifPayload) &&
+                    pifPayload.TryGetProperty("pif_json", out var pifProp))
+                {
+                    LastPifJson = pifProp.GetString();
+                }
 
                 if (DelayCommand != null && cmd == DelayCommand && DelayDuration > TimeSpan.Zero)
                 {
@@ -189,6 +196,7 @@ public sealed class MockDarkLordServer : IAsyncDisposable
                             ["version"] = "1",
                             ["authenticated"] = "true",
                             ["profile_loaded"] = loaded ? "true" : "false",
+                            ["keybox_present"] = StatusKeyboxPresent ? "true" : "false",
                         };
                         if (loaded && StatusIncludeIdentity)
                         {

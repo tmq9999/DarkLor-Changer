@@ -97,6 +97,14 @@ public sealed class DevicesChangeTab : UserControl
     public string LastStatusText { get; private set; } = string.Empty;
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public TimeSpan BootTimeout { get; set; } = TimeSpan.FromSeconds(120);
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public bool ApplyProxyOnChange
+    {
+        get => _chkProxyOnChange.Checked;
+        set => _chkProxyOnChange.Checked = value;
+    }
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public Func<string, TimeSpan, CancellationToken, Task<ProxyProbeResult>>? ProxyProbeOverride { get; set; }
 
     public string? SelectedSerial => _fleet.SelectedSerial;
 
@@ -938,6 +946,37 @@ public sealed class DevicesChangeTab : UserControl
         foreach (var serial in serials)
         {
             var filter = BuildCurrentFilter(ignoreModel: randomFresh);
+
+            // Resolve row proxy and probe exit IP BEFORE profile generation so Carrier
+            // (MCC/MNC/IMSI/ICCID/Phone), GPS, and Timezone match the proxy's exit country.
+            var rowProxy = _fleet.GetProxyForSerial(serial);
+            var proxyAction = ProxyAction.Keep;
+            ProxySpec? proxySpec = null;
+            if (_chkProxyOnChange.Checked && !string.IsNullOrWhiteSpace(rowProxy) &&
+                TryParseProxy(rowProxy, out var pt, out var ph, out var pp, out var pu, out var pw))
+            {
+                proxyAction = ProxyAction.Replace;
+                proxySpec = new ProxySpec { Scheme = pt, Host = ph, Port = pp, User = pu, Pass = pw, FailClosed = _chkProxyFailClosed.Checked };
+                try
+                {
+                    var probeSpec = $"{pt}://{ph}:{pp}";
+                    var probeFn = ProxyProbeOverride ?? ((spec, timeout, token) => new ProxyGeoService().ProbeAndResolveAsync(spec, timeout, token));
+                    var probe = await probeFn(probeSpec, TimeSpan.FromSeconds(4), CancellationToken.None);
+                    if (probe.Reachable)
+                    {
+                        filter = ProxyGeoService.ApplyProbeToFilter(filter, probe, _catalog);
+                        if (!string.IsNullOrWhiteSpace(probe.CountryIso) || !string.IsNullOrWhiteSpace(probe.Timezone))
+                        {
+                            Log($"Proxy Geo [{serial}]: exit={probe.ExitIp ?? "ok"} country={probe.CountryIso ?? filter.CountryIso} tz={probe.Timezone ?? filter.Timezone ?? "?"}");
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Log($"Proxy Geo [{serial}] bỏ qua (dùng cấu hình hiện tại): {ex.Message}");
+                }
+            }
+
             ProfileV1 profile;
             try
             {
@@ -949,12 +988,16 @@ public sealed class DevicesChangeTab : UserControl
                 return null;
             }
 
+            var initialIntegrityMode = (_prefs.UseUnifiedIdentityWithKeybox && profile.Build.Sdk == 33)
+                ? "unified"
+                : "pif_split";
             profile = profile with
             {
                 Identifiers = profile.Identifiers with
                 {
                     HideDevOptions = _chkHideDevOptions.Checked,
                     HideAdb = _chkHideDevOptions.Checked,
+                    IntegrityIdentityMode = initialIntegrityMode,
                 },
                 Battery = profile.Battery with
                 {
@@ -974,13 +1017,29 @@ public sealed class DevicesChangeTab : UserControl
             var wantKeybox = _prefs.AutoApplyKeyboxOnChange &&
                 (!string.IsNullOrWhiteSpace(_prefs.KeyboxSource) || !string.IsNullOrWhiteSpace(_prefs.ProfileServerUrl));
             var wantPif = _prefs.AutoApplyPifOnChange &&
-                (!string.IsNullOrWhiteSpace(_prefs.ProfileServerUrl) || IntegrityProvisioner.HasBundledPif());
+                (!string.IsNullOrWhiteSpace(_prefs.ProfileServerUrl) ||
+                 IntegrityProvisioner.HasBundledPif() ||
+                 !string.IsNullOrWhiteSpace(_prefs.KeyboxSource));
             if (wantKeybox || wantPif)
             {
                 try
                 {
-                    var (applied, msg) = await IntegrityProvisioner.ApplyConfiguredIntegrityAsync(_services, _prefs, serial);
-                    if (applied) Log($"Auto Integrity [{serial}]: {msg}");
+                    var provRes = await IntegrityProvisioner.ApplyConfiguredIntegrityDetailedAsync(_services, _prefs, serial, profile);
+                    if (provRes.Applied) Log($"Auto Integrity [{serial}]: {provRes.Message}");
+                    else if (!string.IsNullOrWhiteSpace(provRes.RejectedKeyboxReason)) Log($"Auto Integrity [{serial}] cảnh báo: {provRes.Message}");
+
+                    // Synchronize INTEGRITY_IDENTITY_MODE in profile.kv with actual eligible keybox + SDK 33 state.
+                    var finalMode = (_prefs.UseUnifiedIdentityWithKeybox && profile.Build.Sdk == 33 && provRes.KeyboxActive)
+                        ? "unified"
+                        : "pif_split";
+                    if (!string.Equals(profile.Identifiers.IntegrityIdentityMode, finalMode, StringComparison.Ordinal))
+                    {
+                        profile = profile with
+                        {
+                            Identifiers = profile.Identifiers with { IntegrityIdentityMode = finalMode },
+                        };
+                        LastGeneratedProfile = profile;
+                    }
                 }
                 catch (Exception ex)
                 {
@@ -1002,16 +1061,6 @@ public sealed class DevicesChangeTab : UserControl
                 WipePackages = _prefs.WipePackages.ToArray(),
                 UninstallPackages = _prefs.UninstallPackages.ToArray(),
             };
-
-            var rowProxy = _fleet.GetProxyForSerial(serial);
-            var proxyAction = ProxyAction.Keep;
-            ProxySpec? proxySpec = null;
-            if (_chkProxyOnChange.Checked && !string.IsNullOrWhiteSpace(rowProxy) &&
-                TryParseProxy(rowProxy, out var pt, out var ph, out var pp, out var pu, out var pw))
-            {
-                proxyAction = ProxyAction.Replace;
-                proxySpec = new ProxySpec { Scheme = pt, Host = ph, Port = pp, User = pu, Pass = pw, FailClosed = _chkProxyFailClosed.Checked };
-            }
 
             var res = await _services.Backend.ChangeAndVerifyAsync(
                 serial,

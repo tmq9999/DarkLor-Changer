@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using DarkLor.Core;
 using DarkLor.Core.Adb;
 using DarkLor.Core.Devices;
@@ -380,7 +382,7 @@ public class UiWiringTests
         var dir = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString());
         Directory.CreateDirectory(dir);
         var kbFile = Path.Combine(dir, "admin-keybox.xml");
-        await File.WriteAllTextAsync(kbFile, "<AndroidAttestation><NumberOfKeyboxes>1</NumberOfKeyboxes></AndroidAttestation>");
+        await File.WriteAllTextAsync(kbFile, BuildValidTestKeyboxXml());
 
         await using var daemon = new MockDarkLordServer(Secret) { CloseOnApplyAndReboot = true };
         await daemon.StartAsync();
@@ -402,6 +404,37 @@ public class UiWiringTests
         Assert.NotNull(res);
         Assert.Equal(OperationOutcome.Verified, res!.Outcome);
         Assert.True(daemon.CountCommands("SET_KEYBOX") >= 1);
+    }
+
+    private static string BuildValidTestKeyboxXml()
+    {
+        var now = DateTimeOffset.UtcNow;
+        using var rootKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var rootReq = new CertificateRequest("CN=Droid CA3, O=Google LLC", rootKey, HashAlgorithmName.SHA256);
+        rootReq.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
+        using var rootCert = rootReq.CreateSelfSigned(now.AddDays(-5), now.AddDays(30));
+
+        using var leafKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var leafReq = new CertificateRequest("CN=admin-kb-leaf, O=TEE", leafKey, HashAlgorithmName.SHA256);
+        leafReq.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, true, 0, true));
+        using var leafCert = leafReq.Create(rootCert, now.AddDays(-1), now.AddDays(10), [0x10, 0x20, 0x30, 0x40]);
+
+        return $"""
+            <?xml version="1.0"?>
+            <AndroidAttestation>
+              <NumberOfKeyboxes>1</NumberOfKeyboxes>
+              <Keybox DeviceID="admin-test">
+                <Key algorithm="ecdsa">
+                  <PrivateKey format="pem">{leafKey.ExportECPrivateKeyPem()}</PrivateKey>
+                  <CertificateChain>
+                    <NumberOfCertificates>2</NumberOfCertificates>
+                    <Certificate format="pem">{leafCert.ExportCertificatePem()}</Certificate>
+                    <Certificate format="pem">{rootCert.ExportCertificatePem()}</Certificate>
+                  </CertificateChain>
+                </Key>
+              </Keybox>
+            </AndroidAttestation>
+            """;
     }
 
     private sealed class FakeAdb : IAdbTransport

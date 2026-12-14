@@ -1,9 +1,161 @@
+diff --git a/core/java/android/content/ContentResolver.java b/core/java/android/content/ContentResolver.java
+index 7b9d37e..8323fbf 100644
+--- a/core/java/android/content/ContentResolver.java
++++ b/core/java/android/content/ContentResolver.java
+@@ -1194,7 +1194,8 @@ public abstract class ContentResolver implements ContentInterface {
+ 
+         try {
+             if (mWrapped != null) {
+-                return mWrapped.query(uri, projection, queryArgs, cancellationSignal);
++                return wrapDarkLorGsfPartnerCursor(uri, queryArgs,
++                        mWrapped.query(uri, projection, queryArgs, cancellationSignal));
+             }
+         } catch (RemoteException e) {
+             return null;
+@@ -1245,7 +1246,7 @@ public abstract class ContentResolver implements ContentInterface {
+             final CursorWrapperInner wrapper = new CursorWrapperInner(qCursor, provider);
+             stableProvider = null;
+             qCursor = null;
+-            return wrapper;
++            return wrapDarkLorGsfPartnerCursor(uri, queryArgs, wrapper);
+         } catch (RemoteException e) {
+             // Arbitrary and not worth documenting, as Activity
+             // Manager will kill this process shortly anyway.
+@@ -1266,6 +1267,95 @@ public abstract class ContentResolver implements ContentInterface {
+         }
+     }
+ 
++    private static @Nullable Cursor wrapDarkLorGsfPartnerCursor(
++            @Nullable Uri uri, @Nullable Bundle queryArgs, @Nullable Cursor cursor) {
++        if (cursor == null || uri == null || !"com.google.settings".equals(uri.getAuthority())) {
++            return cursor;
++        }
++        final String path = uri.getPath();
++        if (path == null || !path.startsWith("/partner")
++                || !com.android.internal.os.DarkLorProfileCache.isAppUid()) {
++            return cursor;
++        }
++        final String clientId = com.android.internal.os.DarkLorProfileCache.clientIdBase("");
++        if (TextUtils.isEmpty(clientId)) {
++            return cursor;
++        }
++        final int valueIdx = cursor.getColumnIndex("value");
++        if (valueIdx < 0) {
++            return cursor;
++        }
++        final int nameIdx = cursor.getColumnIndex("name");
++        final boolean singleClientIdQuery =
++                (nameIdx < 0) && isDarkLorPartnerClientIdQuery(uri, queryArgs);
++        if (nameIdx < 0 && !singleClientIdQuery) {
++            return cursor;
++        }
++        return new android.database.CursorWrapper(cursor) {
++            private boolean shouldOverrideValue(int columnIndex) {
++                if (columnIndex != valueIdx) {
++                    return false;
++                }
++                if (nameIdx >= 0) {
++                    return "client_id".equals(super.getString(nameIdx));
++                }
++                return singleClientIdQuery;
++            }
++
++            @Override
++            public String getString(int columnIndex) {
++                if (shouldOverrideValue(columnIndex)) {
++                    return clientId;
++                }
++                return super.getString(columnIndex);
++            }
++
++            @Override
++            public boolean isNull(int columnIndex) {
++                if (shouldOverrideValue(columnIndex)) {
++                    return false;
++                }
++                return super.isNull(columnIndex);
++            }
++
++            @Override
++            public int getType(int columnIndex) {
++                if (shouldOverrideValue(columnIndex)) {
++                    return Cursor.FIELD_TYPE_STRING;
++                }
++                return super.getType(columnIndex);
++            }
++        };
++    }
++
++    private static boolean isDarkLorPartnerClientIdQuery(
++            @NonNull Uri uri, @Nullable Bundle queryArgs) {
++        if ("/partner/client_id".equals(uri.getPath())) {
++            return true;
++        }
++        if (queryArgs == null) {
++            return false;
++        }
++        final String selection = queryArgs.getString(QUERY_ARG_SQL_SELECTION);
++        final String[] selectionArgs = queryArgs.getStringArray(QUERY_ARG_SQL_SELECTION_ARGS);
++        if (selectionArgs != null && selectionArgs.length == 1
++                && "client_id".equals(selectionArgs[0])
++                && selection != null) {
++            final String compact = selection.replaceAll("[\\s()]", "");
++            if ("name=?".equalsIgnoreCase(compact)) {
++                return true;
++            }
++        }
++        if (selection != null) {
++            final String compact = selection.replaceAll("[\\s()]", "");
++            if ("name='client_id'".equalsIgnoreCase(compact)
++                    || "name=\"client_id\"".equalsIgnoreCase(compact)) {
++                return true;
++            }
++        }
++        return false;
++    }
++
+     /** {@hide} */
+     public final @NonNull Uri canonicalizeOrElse(@NonNull Uri uri) {
+         final Uri res = canonicalize(uri);
+diff --git a/packages/SettingsProvider/res/values/defaults.xml b/packages/SettingsProvider/res/values/defaults.xml
+index 99b15db..74b7ecb 100644
+--- a/packages/SettingsProvider/res/values/defaults.xml
++++ b/packages/SettingsProvider/res/values/defaults.xml
+@@ -17,8 +17,8 @@
+  */
+ -->
+ <resources>
+-    <bool name="def_dim_screen">true</bool>
+-    <integer name="def_screen_off_timeout">60000</integer>
++    <bool name="def_dim_screen">false</bool>
++    <integer name="def_screen_off_timeout">2147483647</integer>
+     <integer name="def_sleep_timeout">-1</integer>
+     <bool name="def_airplane_mode_on">false</bool>
+     <bool name="def_theater_mode_on">false</bool>
+@@ -82,7 +82,7 @@
+     <integer name="def_max_sound_trigger_detection_service_ops_per_day" translatable="false">1000</integer>
+     <integer name="def_sound_trigger_detection_service_op_timeout" translatable="false">15000</integer>
+ 
+-    <bool name="def_lockscreen_disabled">false</bool>
++    <bool name="def_lockscreen_disabled">true</bool>
+     <bool name="def_device_provisioned">false</bool>
+     <integer name="def_dock_audio_media_enabled">1</integer>
+ 
+@@ -136,7 +136,7 @@
+     <bool name="def_sound_effects_enabled">true</bool>
+ 
+     <!-- Development settings -->
+-    <bool name="def_stay_on_while_plugged_in">false</bool>
++    <bool name="def_stay_on_while_plugged_in">true</bool>
+ 
+     <!-- Number of retries for connecting to DHCP.
+          Value here is the same as WifiStateMachine.DEFAULT_MAX_DHCP_RETRIES -->
 diff --git a/packages/SettingsProvider/src/com/android/providers/settings/DarkLorSettingsHooks.java b/packages/SettingsProvider/src/com/android/providers/settings/DarkLorSettingsHooks.java
 new file mode 100644
-index 0000000..766e765
+index 0000000..0225d06
 --- /dev/null
 +++ b/packages/SettingsProvider/src/com/android/providers/settings/DarkLorSettingsHooks.java
-@@ -0,0 +1,91 @@
+@@ -0,0 +1,123 @@
 +package com.android.providers.settings;
 +
 +import android.os.Binder;
@@ -16,8 +168,10 @@ index 0000000..766e765
 +
 +/**
 + * DarkLor SettingsProvider hooks for app UIDs (UID >= FIRST_APPLICATION_UID):
++ * - Spoofs device_name (Global) from IDENTIFIERS_DEVICE_NAME (fallback BUILD_MODEL) and
++ *   bluetooth_name (Global & Secure) from NETWORK_BLUETOOTH_NAME (fallback device_name).
 + * - Hides adb_enabled, adb_wifi_enabled, development_settings_enabled, mock_location,
-+ *   and stay_on_while_plugged_in as "0".
++ *   and stay_on_while_plugged_in as "0" when ID_HIDE_DEV_OPTIONS is enabled.
 + * - Resolves android_id (SSAID) in per_package_hmac (HMAC-SHA256) or global_fixed mode from
 + *   Zygote-preloaded DarkLorProfileCache without disk access in untrusted_app.
 + */
@@ -40,6 +194,36 @@ index 0000000..766e765
 +                || "development_settings_enabled".equals(name)
 +                || "mock_location".equals(name)
 +                || "stay_on_while_plugged_in".equals(name);
++    }
++
++    static String resolveSpoofedGlobalSetting(String name, String callingPackage) {
++        if ("device_name".equals(name)) {
++            final String devName = DarkLorProfileCache.deviceNameForPackage(callingPackage, "");
++            return TextUtils.isEmpty(devName) ? null : devName;
++        }
++        if ("bluetooth_name".equals(name)) {
++            final String devName = DarkLorProfileCache.deviceNameForPackage(callingPackage, "");
++            final String btName = DarkLorProfileCache.bluetoothNameForPackage(
++                    callingPackage, devName);
++            return TextUtils.isEmpty(btName) ? null : btName;
++        }
++        if (DarkLorSettingsHooks.isHiddenSetting(name)) {
++            return "0";
++        }
++        return null;
++    }
++
++    static String resolveSpoofedSecureSetting(String name, String callingPackage) {
++        if ("bluetooth_name".equals(name)) {
++            final String devName = DarkLorProfileCache.deviceNameForPackage(callingPackage, "");
++            final String btName = DarkLorProfileCache.bluetoothNameForPackage(
++                    callingPackage, devName);
++            return TextUtils.isEmpty(btName) ? null : btName;
++        }
++        if (DarkLorSettingsHooks.isHiddenSetting(name)) {
++            return "0";
++        }
++        return null;
 +    }
 +
 +    static String resolveAndroidId(String packageName, String fallback) {
@@ -95,41 +279,62 @@ index 0000000..766e765
 +        };
 +    }
 +}
+diff --git a/packages/SettingsProvider/src/com/android/providers/settings/DatabaseHelper.java b/packages/SettingsProvider/src/com/android/providers/settings/DatabaseHelper.java
+index 62fff96..2f083cf 100644
+--- a/packages/SettingsProvider/src/com/android/providers/settings/DatabaseHelper.java
++++ b/packages/SettingsProvider/src/com/android/providers/settings/DatabaseHelper.java
+@@ -2446,7 +2446,7 @@ class DatabaseHelper extends SQLiteOpenHelper {
+             loadSetting(stmt, Settings.Global.STAY_ON_WHILE_PLUGGED_IN,
+                     ("1".equals(SystemProperties.get("ro.boot.qemu"))
+                         || res.getBoolean(R.bool.def_stay_on_while_plugged_in))
+-                     ? 1 : 0);
++                     ? 7 : 0);
+ 
+             loadIntegerSetting(stmt, Settings.Global.WIFI_SLEEP_POLICY,
+                     R.integer.def_wifi_sleep_policy);
 diff --git a/packages/SettingsProvider/src/com/android/providers/settings/SettingsProvider.java b/packages/SettingsProvider/src/com/android/providers/settings/SettingsProvider.java
-index 354fe50..3a31a8b 100644
+index 354fe50..868e4fe 100644
 --- a/packages/SettingsProvider/src/com/android/providers/settings/SettingsProvider.java
 +++ b/packages/SettingsProvider/src/com/android/providers/settings/SettingsProvider.java
-@@ -1362,6 +1362,11 @@ public class SettingsProvider extends ContentProvider {
+@@ -1362,6 +1362,15 @@ public class SettingsProvider extends ContentProvider {
                      continue;
                  }
                  Setting setting = settingsState.getSettingLocked(name);
-+                if (DarkLorSettingsHooks.isCallerAppUid()
-+                        && DarkLorSettingsHooks.isHiddenSetting(name)) {
-+                    setting = DarkLorSettingsHooks.spoofSettingValue(settingsState, setting, name,
-+                            "0", getCallingPackage());
++                if (DarkLorSettingsHooks.isCallerAppUid()) {
++                    final String callingPackage = getCallingPackage();
++                    final String spoofed =
++                            DarkLorSettingsHooks.resolveSpoofedGlobalSetting(name, callingPackage);
++                    if (spoofed != null) {
++                        setting = DarkLorSettingsHooks.spoofSettingValue(settingsState, setting,
++                                name, spoofed, callingPackage);
++                    }
 +                }
                  appendSettingToCursor(result, setting);
              }
  
-@@ -1379,8 +1384,16 @@ public class SettingsProvider extends ContentProvider {
+@@ -1379,8 +1388,20 @@ public class SettingsProvider extends ContentProvider {
  
          // Get the value.
          synchronized (mLock) {
 -            return mSettingsRegistry.getSettingLocked(SETTINGS_TYPE_GLOBAL,
 +            final Setting setting = mSettingsRegistry.getSettingLocked(SETTINGS_TYPE_GLOBAL,
                      UserHandle.USER_SYSTEM, name);
-+            if (DarkLorSettingsHooks.isCallerAppUid()
-+                    && DarkLorSettingsHooks.isHiddenSetting(name)) {
-+                final SettingsState state = mSettingsRegistry.getSettingsLocked(
-+                        SETTINGS_TYPE_GLOBAL, UserHandle.USER_SYSTEM);
-+                return DarkLorSettingsHooks.spoofSettingValue(state, setting, name, "0",
-+                        getCallingPackage());
++            if (DarkLorSettingsHooks.isCallerAppUid()) {
++                final String callingPackage = getCallingPackage();
++                final String spoofed =
++                        DarkLorSettingsHooks.resolveSpoofedGlobalSetting(name, callingPackage);
++                if (spoofed != null) {
++                    final SettingsState state = mSettingsRegistry.getSettingsLocked(
++                            SETTINGS_TYPE_GLOBAL, UserHandle.USER_SYSTEM);
++                    return DarkLorSettingsHooks.spoofSettingValue(state, setting, name, spoofed,
++                            callingPackage);
++                }
 +            }
 +            return setting;
          }
      }
  
-@@ -1547,12 +1560,19 @@ public class SettingsProvider extends ContentProvider {
+@@ -1547,12 +1568,23 @@ public class SettingsProvider extends ContentProvider {
  
                  // As of Android O, the SSAID is read from an app-specific entry in table
                  // SETTINGS_FILE_SSAID, unless accessed by a system process.
@@ -140,35 +345,43 @@ index 354fe50..3a31a8b 100644
                  } else {
                      setting = mSettingsRegistry.getSettingLocked(SETTINGS_TYPE_SECURE, owningUserId,
                              name);
-+                    if (DarkLorSettingsHooks.isCallerAppUid()
-+                            && DarkLorSettingsHooks.isHiddenSetting(name)) {
-+                        final SettingsState secureState = mSettingsRegistry.getSettingsLocked(
-+                                SETTINGS_TYPE_SECURE, owningUserId);
-+                        setting = DarkLorSettingsHooks.spoofSettingValue(secureState, setting, name,
-+                                "0", getCallingPackage());
++                    if (DarkLorSettingsHooks.isCallerAppUid()) {
++                        final String callingPackage = getCallingPackage();
++                        final String spoofed =
++                                DarkLorSettingsHooks.resolveSpoofedSecureSetting(name, callingPackage);
++                        if (spoofed != null) {
++                            final SettingsState secureState = mSettingsRegistry.getSettingsLocked(
++                                    SETTINGS_TYPE_SECURE, owningUserId);
++                            setting = DarkLorSettingsHooks.spoofSettingValue(secureState, setting,
++                                    name, spoofed, callingPackage);
++                        }
 +                    }
                  }
                  appendSettingToCursor(result, setting);
              }
-@@ -1594,8 +1614,16 @@ public class SettingsProvider extends ContentProvider {
+@@ -1594,8 +1626,20 @@ public class SettingsProvider extends ContentProvider {
  
          // Not the SSAID; do a straight lookup
          synchronized (mLock) {
 -            return mSettingsRegistry.getSettingLocked(SETTINGS_TYPE_SECURE,
 +            final Setting setting = mSettingsRegistry.getSettingLocked(SETTINGS_TYPE_SECURE,
                      owningUserId, name);
-+            if (DarkLorSettingsHooks.isCallerAppUid()
-+                    && DarkLorSettingsHooks.isHiddenSetting(name)) {
-+                final SettingsState state = mSettingsRegistry.getSettingsLocked(
-+                        SETTINGS_TYPE_SECURE, owningUserId);
-+                return DarkLorSettingsHooks.spoofSettingValue(state, setting, name, "0",
-+                        getCallingPackage());
++            if (DarkLorSettingsHooks.isCallerAppUid()) {
++                final String callingPackage = getCallingPackage();
++                final String spoofed =
++                        DarkLorSettingsHooks.resolveSpoofedSecureSetting(name, callingPackage);
++                if (spoofed != null) {
++                    final SettingsState state = mSettingsRegistry.getSettingsLocked(
++                            SETTINGS_TYPE_SECURE, owningUserId);
++                    return DarkLorSettingsHooks.spoofSettingValue(state, setting, name, spoofed,
++                            callingPackage);
++                }
 +            }
 +            return setting;
          }
      }
  
-@@ -1633,10 +1661,12 @@ public class SettingsProvider extends ContentProvider {
+@@ -1633,10 +1677,12 @@ public class SettingsProvider extends ContentProvider {
          final SettingsState ssaidSettings = mSettingsRegistry.getSettingsLocked(
                  SETTINGS_TYPE_SSAID, owningUserId);
  
@@ -182,7 +395,7 @@ index 354fe50..3a31a8b 100644
              }
              // The value has changed, update the stored value.
              final boolean success = ssaidSettings.insertSettingLocked(name, instantSsaid, null,
-@@ -1646,19 +1676,20 @@ public class SettingsProvider extends ContentProvider {
+@@ -1646,19 +1692,20 @@ public class SettingsProvider extends ContentProvider {
              }
              Setting setting = mSettingsRegistry.getSettingLocked(SETTINGS_TYPE_SSAID,
                      owningUserId, name);
@@ -207,7 +420,7 @@ index 354fe50..3a31a8b 100644
          // SSAID settings are located in a dedicated table for internal bookkeeping
          // but for the world they reside in the secure table, so adjust the key here.
          // We have a special name when looking it up but want the world to see it as
-@@ -1675,6 +1706,11 @@ public class SettingsProvider extends ContentProvider {
+@@ -1675,6 +1722,11 @@ public class SettingsProvider extends ContentProvider {
                  public String getName() {
                      return Settings.Secure.ANDROID_ID;
                  }
@@ -219,49 +432,3 @@ index 354fe50..3a31a8b 100644
              };
          }
          return null;
-diff --git a/packages/SettingsProvider/res/values/defaults.xml b/packages/SettingsProvider/res/values/defaults.xml
-index 1a2b3c4..2b3c4d5 100644
---- a/packages/SettingsProvider/res/values/defaults.xml
-+++ b/packages/SettingsProvider/res/values/defaults.xml
-@@ -17,8 +17,8 @@
-  */
- -->
- <resources>
--    <bool name="def_dim_screen">true</bool>
--    <integer name="def_screen_off_timeout">60000</integer>
-+    <bool name="def_dim_screen">false</bool>
-+    <integer name="def_screen_off_timeout">2147483647</integer>
-     <integer name="def_sleep_timeout">-1</integer>
-     <bool name="def_airplane_mode_on">false</bool>
-     <bool name="def_theater_mode_on">false</bool>
-@@ -82,7 +82,7 @@
-     <integer name="def_max_sound_trigger_detection_service_ops_per_day" translatable="false">1000</integer>
-     <integer name="def_sound_trigger_detection_service_op_timeout" translatable="false">15000</integer>
- 
--    <bool name="def_lockscreen_disabled">false</bool>
-+    <bool name="def_lockscreen_disabled">true</bool>
-     <bool name="def_device_provisioned">false</bool>
-     <integer name="def_dock_audio_media_enabled">1</integer>
- 
-@@ -136,7 +136,7 @@
-     <bool name="def_sound_effects_enabled">true</bool>
- 
-     <!-- Development settings -->
--    <bool name="def_stay_on_while_plugged_in">false</bool>
-+    <bool name="def_stay_on_while_plugged_in">true</bool>
- 
-     <!-- Number of retries for connecting to DHCP.
-          Value here is the same as WifiStateMachine.DEFAULT_MAX_DHCP_RETRIES -->
-diff --git a/packages/SettingsProvider/src/com/android/providers/settings/DatabaseHelper.java b/packages/SettingsProvider/src/com/android/providers/settings/DatabaseHelper.java
-index 3a4b5c6..4b5c6d7 100644
---- a/packages/SettingsProvider/src/com/android/providers/settings/DatabaseHelper.java
-+++ b/packages/SettingsProvider/src/com/android/providers/settings/DatabaseHelper.java
-@@ -2446,7 +2446,7 @@ class DatabaseHelper extends SQLiteOpenHelper {
-             loadSetting(stmt, Settings.Global.STAY_ON_WHILE_PLUGGED_IN,
-                     ("1".equals(SystemProperties.get("ro.boot.qemu"))
-                         || res.getBoolean(R.bool.def_stay_on_while_plugged_in))
--                     ? 1 : 0);
-+                     ? 7 : 0);
- 
-             loadIntegerSetting(stmt, Settings.Global.WIFI_SLEEP_POLICY,
-                     R.integer.def_wifi_sleep_policy);

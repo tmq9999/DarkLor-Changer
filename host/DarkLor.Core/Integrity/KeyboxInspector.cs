@@ -12,6 +12,7 @@ namespace DarkLor.Core.Integrity;
 public enum KeyboxVerdict
 {
     ValidHardware,
+    UnlockedBootloader,
     Revoked,
     Expired,
     NotYetValid,
@@ -43,7 +44,14 @@ public sealed record RkpProvisioningReport(
     string? FormFactor,
     string? Brand,
     string? Product,
-    string? Device);
+    string? Device,
+    string? BootStateColor = null);
+
+public sealed record AttestationRootOfTrustReport(
+    bool Present,
+    bool? DeviceLocked,
+    int? VerifiedBootState,
+    string? VerifiedBootHash);
 
 public sealed record KeyboxCertReport(
     int Index,
@@ -61,7 +69,8 @@ public sealed record KeyboxCertReport(
     bool Revoked,
     string? RevocationStatus,
     string? RevocationReason,
-    RkpProvisioningReport? Provisioning);
+    RkpProvisioningReport? Provisioning,
+    AttestationRootOfTrustReport? AttestationRootOfTrust = null);
 
 public sealed record KeyboxKeyReport(
     string Algorithm,
@@ -81,7 +90,10 @@ public sealed record KeyboxKeyReport(
     KeyboxVerdict Verdict,
     IReadOnlyList<KeyboxCertReport> Certs,
     RkpProvisioningReport? Provisioning,
-    string? Error);
+    string? Error,
+    bool IsBootloaderUnlocked = false,
+    string? RkpStatus = null,
+    string? BootState = null);
 
 public sealed record KeyboxInspectionReport(
     bool Ok,
@@ -97,7 +109,23 @@ public sealed record KeyboxInspectionReport(
     DateTimeOffset? EarliestNotAfterUtc,
     IReadOnlyList<KeyboxKeyReport> Keys,
     string? Error,
-    string Summary);
+    string Summary,
+    bool IsBootloaderUnlocked = false,
+    string? RkpStatus = null,
+    string? BootState = null)
+{
+    public bool IsEligibleForPlayIntegrity =>
+        Ok &&
+        !IsBootloaderUnlocked &&
+        Verdict is not (KeyboxVerdict.UnlockedBootloader
+            or KeyboxVerdict.Revoked
+            or KeyboxVerdict.Expired
+            or KeyboxVerdict.NotYetValid
+            or KeyboxVerdict.KeyMismatch
+            or KeyboxVerdict.InvalidChain
+            or KeyboxVerdict.SoftwareRoot
+            or KeyboxVerdict.Malformed);
+}
 
 /// <summary>
 /// Read-only inspector for Android Key Attestation keybox.xml files.
@@ -107,6 +135,7 @@ public sealed record KeyboxInspectionReport(
 /// </summary>
 public sealed class KeyboxInspector : IDisposable
 {
+    public const string KeyAttestationOid = "1.3.6.1.4.1.11129.2.1.17";
     public const string RkpProvisioningOid = "1.3.6.1.4.1.11129.2.1.30";
     public const string GoogleRevocationUrl = "https://android.googleapis.com/attestation/status";
     private const int MaxKeyboxBytes = 256 * 1024;
@@ -258,8 +287,11 @@ public sealed class KeyboxInspector : IDisposable
         var earliestExpiry = reports.SelectMany(r => r.Certs).Select(c => (DateTimeOffset?)c.NotAfterUtc).Min();
         var revChecked = crl != null;
         var anyRevoked = reports.Any(r => r.AnyRevoked);
+        var isBootloaderUnlocked = reports.Any(r => r.IsBootloaderUnlocked);
+        var rkpStatus = reports.Select(r => r.RkpStatus).FirstOrDefault(s => !string.IsNullOrEmpty(s));
+        var bootState = reports.Select(r => r.BootState).FirstOrDefault(s => !string.IsNullOrEmpty(s));
 
-        var summary = BuildSummary(overallVerdict, isRkp, secLevel, rootAuth, revChecked, anyRevoked, vbh, earliestExpiry);
+        var summary = BuildSummary(overallVerdict, isRkp, secLevel, rootAuth, revChecked, anyRevoked, vbh, earliestExpiry, isBootloaderUnlocked, rkpStatus, bootState);
         return new KeyboxInspectionReport(
             Ok: true,
             DeviceId: deviceId,
@@ -274,7 +306,10 @@ public sealed class KeyboxInspector : IDisposable
             EarliestNotAfterUtc: earliestExpiry,
             Keys: reports,
             Error: null,
-            Summary: summary);
+            Summary: summary,
+            IsBootloaderUnlocked: isBootloaderUnlocked,
+            RkpStatus: rkpStatus,
+            BootState: bootState);
     }
 
     private KeyboxKeyReport InspectKeyElement(
@@ -337,6 +372,8 @@ public sealed class KeyboxInspector : IDisposable
             var anyExpired = false;
             var anyNotYetValid = false;
             var anyRevoked = false;
+            var isBootloaderUnlocked = false;
+            string? bootState = null;
             RkpProvisioningReport? rkpProv = null;
 
             for (var i = 0; i < parsedCerts.Count; i++)
@@ -378,6 +415,40 @@ public sealed class KeyboxInspector : IDisposable
 
                 var prov = DecodeRkpProvisioning(cert);
                 if (rkpProv == null && prov != null) rkpProv = prov;
+                if (prov != null)
+                {
+                    if (!string.IsNullOrWhiteSpace(prov.BootStateColor))
+                    {
+                        var color = prov.BootStateColor.Trim().ToLowerInvariant();
+                        if (IsUnlockedBootColor(color))
+                        {
+                            isBootloaderUnlocked = true;
+                            bootState = color;
+                        }
+                        else
+                        {
+                            bootState ??= color;
+                        }
+                    }
+                    if (IsUnlockedBootColor(prov.VerifiedBootVerdict))
+                    {
+                        isBootloaderUnlocked = true;
+                        bootState ??= prov.VerifiedBootVerdict!.Trim().ToLowerInvariant();
+                    }
+                }
+
+                var rot = DecodeAttestationRootOfTrust(cert);
+                if (rot is { DeviceLocked: false } or { VerifiedBootState: > 0 })
+                {
+                    isBootloaderUnlocked = true;
+                    bootState ??= rot.VerifiedBootState switch
+                    {
+                        1 => "yellow",
+                        2 => "orange",
+                        3 => "red",
+                        _ => "unlocked",
+                    };
+                }
 
                 var (keyAlgo, keyBits) = ReadKeyInfo(cert);
                 certReports.Add(new KeyboxCertReport(
@@ -396,18 +467,20 @@ public sealed class KeyboxInspector : IDisposable
                     Revoked: revoked,
                     RevocationStatus: revStatus,
                     RevocationReason: revReason,
-                    Provisioning: prov));
+                    Provisioning: prov,
+                    AttestationRootOfTrust: rot));
             }
 
             var leaf = parsedCerts[0];
             bool? matchesLeaf = privPresent ? VerifyPrivateKeyMatchesLeaf(privText!, leaf) : null;
             var rootAuthority = ClassifyRoot(parsedCerts[^1]);
-            var isRkp = rkpProv != null || leaf.Issuer.Contains("Droid CA", StringComparison.OrdinalIgnoreCase);
-            var secLevel = DetectSecurityLevel(leaf, rkpProv);
+            var isRkp = rkpProv != null || parsedCerts.Any(c => c.Issuer.Contains("Droid CA", StringComparison.OrdinalIgnoreCase));
+            var secLevel = DetectSecurityLevel(parsedCerts, rkpProv);
+            var rkpStatus = ResolveRkpStatus(rkpProv);
 
             var verdict = ClassifyKeyVerdict(
                 privPresent, matchesLeaf, chainLinkageValid, chainSigsValid,
-                anyRevoked, anyExpired, anyNotYetValid, rootAuthority);
+                anyRevoked, anyExpired, anyNotYetValid, isBootloaderUnlocked, rootAuthority);
 
             return new KeyboxKeyReport(
                 Algorithm: algo,
@@ -427,7 +500,10 @@ public sealed class KeyboxInspector : IDisposable
                 Verdict: verdict,
                 Certs: certReports,
                 Provisioning: rkpProv,
-                Error: null);
+                Error: null,
+                IsBootloaderUnlocked: isBootloaderUnlocked,
+                RkpStatus: rkpStatus,
+                BootState: bootState);
         }
         finally
         {
@@ -477,13 +553,14 @@ public sealed class KeyboxInspector : IDisposable
 
     private static KeyboxVerdict ClassifyKeyVerdict(
         bool privPresent, bool? matchesLeaf, bool linkage, bool sigs,
-        bool revoked, bool expired, bool notYetValid, KeyboxRootAuthority root)
+        bool revoked, bool expired, bool notYetValid, bool bootloaderUnlocked, KeyboxRootAuthority root)
     {
         if (!privPresent || matchesLeaf == false) return KeyboxVerdict.KeyMismatch;
         if (!linkage || !sigs) return KeyboxVerdict.InvalidChain;
         if (revoked) return KeyboxVerdict.Revoked;
         if (expired) return KeyboxVerdict.Expired;
         if (notYetValid) return KeyboxVerdict.NotYetValid;
+        if (bootloaderUnlocked) return KeyboxVerdict.UnlockedBootloader;
         return root switch
         {
             KeyboxRootAuthority.Google => KeyboxVerdict.ValidHardware,
@@ -495,23 +572,50 @@ public sealed class KeyboxInspector : IDisposable
     private static KeyboxVerdict ChooseOverallVerdict(IReadOnlyList<KeyboxKeyReport> keys)
     {
         if (keys.Any(k => k.Verdict == KeyboxVerdict.ValidHardware)) return KeyboxVerdict.ValidHardware;
+        if (keys.Any(k => k.Verdict == KeyboxVerdict.UnlockedBootloader)) return KeyboxVerdict.UnlockedBootloader;
         return keys[0].Verdict;
     }
 
-    private static string DetectSecurityLevel(X509Certificate2 leaf, RkpProvisioningReport? rkp)
+    private static bool IsUnlockedBootColor(string? value)
     {
-        var subj = leaf.Subject;
-        if (subj.Contains("StrongBox", StringComparison.OrdinalIgnoreCase)) return "StrongBox";
+        if (string.IsNullOrWhiteSpace(value)) return false;
+        return value.Trim().ToLowerInvariant() is "orange" or "yellow" or "red";
+    }
+
+    private static string? ResolveRkpStatus(RkpProvisioningReport? rkp)
+    {
+        if (rkp == null) return null;
+        if (string.Equals(rkp.VerifiedBootVerdict, "NOT_APPROVED", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(rkp.BuildVerdict, "NOT_APPROVED", StringComparison.OrdinalIgnoreCase))
+            return "NOT_APPROVED";
+        if (string.Equals(rkp.VerifiedBootVerdict, "APPROVED", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(rkp.BuildVerdict, "APPROVED", StringComparison.OrdinalIgnoreCase))
+            return "APPROVED";
+        return rkp.VerifiedBootVerdict ?? rkp.BuildVerdict;
+    }
+
+    private static string DetectSecurityLevel(IReadOnlyList<X509Certificate2> certs, RkpProvisioningReport? rkp)
+    {
         if (rkp?.ValidatedEntity?.Contains("STRONG_BOX", StringComparison.OrdinalIgnoreCase) == true ||
             rkp?.ValidatedEntity?.Contains("STRONGBOX", StringComparison.OrdinalIgnoreCase) == true)
             return "StrongBox";
-        // Also inspect OID 2.5.4.12 (TITLE) directly from raw X500Name DER in case platform formatter prints OID number.
-        if (ContainsTitleToken(leaf.SubjectName.RawData, "StrongBox")) return "StrongBox";
-        if (subj.Contains("O=TEE", StringComparison.OrdinalIgnoreCase) ||
-            subj.Contains("T=TEE", StringComparison.OrdinalIgnoreCase) ||
-            ContainsTitleToken(leaf.SubjectName.RawData, "TEE") ||
-            string.Equals(rkp?.ValidatedEntity, "TEE", StringComparison.OrdinalIgnoreCase))
+        foreach (var cert in certs)
+        {
+            var subj = cert.Subject;
+            if (subj.Contains("StrongBox", StringComparison.OrdinalIgnoreCase) ||
+                ContainsTitleToken(cert.SubjectName.RawData, "StrongBox"))
+                return "StrongBox";
+        }
+        if (string.Equals(rkp?.ValidatedEntity, "TEE", StringComparison.OrdinalIgnoreCase))
             return "TEE";
+        foreach (var cert in certs)
+        {
+            var subj = cert.Subject;
+            if (subj.Contains("O=TEE", StringComparison.OrdinalIgnoreCase) ||
+                subj.Contains("T=TEE", StringComparison.OrdinalIgnoreCase) ||
+                ContainsTitleToken(cert.SubjectName.RawData, "TEE"))
+                return "TEE";
+        }
         return "Unknown";
     }
 
@@ -626,6 +730,80 @@ public sealed class KeyboxInspector : IDisposable
         return (cert.PublicKey.Oid.FriendlyName ?? cert.PublicKey.Oid.Value ?? "?", 0);
     }
 
+    public static AttestationRootOfTrustReport? DecodeAttestationRootOfTrust(X509Certificate2 cert)
+    {
+        var ext = cert.Extensions[KeyAttestationOid];
+        if (ext == null || ext.RawData.Length == 0) return null;
+        return DecodeAttestationRootOfTrustBytes(ext.RawData);
+    }
+
+    public static AttestationRootOfTrustReport? DecodeAttestationRootOfTrustBytes(byte[] raw)
+    {
+        if (raw.Length == 0) return null;
+        try
+        {
+            var reader = new AsnReader(raw, AsnEncodingRules.DER);
+            if (reader.PeekTag().HasSameClassAndValue(Asn1Tag.PrimitiveOctetString))
+            {
+                var inner = reader.ReadOctetString();
+                reader = new AsnReader(inner, AsnEncodingRules.DER);
+            }
+            var kd = reader.ReadSequence();
+            _ = kd.ReadInteger();         // attestationVersion
+            _ = kd.ReadEnumeratedBytes(); // attestationSecurityLevel
+            _ = kd.ReadInteger();         // keyMintVersion
+            _ = kd.ReadEnumeratedBytes(); // keyMintSecurityLevel
+            _ = kd.ReadOctetString();     // attestationChallenge
+            _ = kd.ReadOctetString();     // uniqueId
+
+            AttestationRootOfTrustReport? swRot = null;
+            AttestationRootOfTrustReport? hwRot = null;
+            if (kd.HasData)
+                swRot = ReadRootOfTrustFromAuthList(kd.ReadSequence());
+            if (kd.HasData)
+                hwRot = ReadRootOfTrustFromAuthList(kd.ReadSequence());
+            return hwRot ?? swRot ?? new AttestationRootOfTrustReport(true, null, null, null);
+        }
+        catch
+        {
+            return new AttestationRootOfTrustReport(true, null, null, null);
+        }
+    }
+
+    private static AttestationRootOfTrustReport? ReadRootOfTrustFromAuthList(AsnReader authList)
+    {
+        var rotTag = new Asn1Tag(TagClass.ContextSpecific, 704, isConstructed: true);
+        while (authList.HasData)
+        {
+            var tag = authList.PeekTag();
+            if (tag == rotTag)
+            {
+                var explicitWrap = authList.ReadSequence(rotTag);
+                var rotSeq = explicitWrap.ReadSequence();
+                _ = rotSeq.ReadOctetString(); // verifiedBootKey
+                bool? locked = rotSeq.HasData ? rotSeq.ReadBoolean() : null;
+                int? vbState = null;
+                if (rotSeq.HasData)
+                {
+                    var enumBytes = rotSeq.ReadEnumeratedBytes();
+                    int val = 0;
+                    foreach (var b in enumBytes.Span) val = (val << 8) | b;
+                    vbState = val;
+                }
+                string? vbHash = null;
+                if (rotSeq.HasData && rotSeq.PeekTag().HasSameClassAndValue(Asn1Tag.PrimitiveOctetString))
+                {
+                    var hashBytes = rotSeq.ReadOctetString();
+                    var hex = Convert.ToHexString(hashBytes).ToLowerInvariant();
+                    if (IsNonZeroHex64(hex)) vbHash = hex;
+                }
+                return new AttestationRootOfTrustReport(true, locked, vbState, vbHash);
+            }
+            _ = authList.ReadEncodedValue();
+        }
+        return null;
+    }
+
     public static RkpProvisioningReport? DecodeRkpProvisioning(X509Certificate2 cert)
     {
         var ext = cert.Extensions[RkpProvisioningOid];
@@ -661,44 +839,42 @@ public sealed class KeyboxInspector : IDisposable
         string? buildVerdict = null;
         string? fingerprint = null;
         string? formFactor = null;
+        string? bootStateColor = null;
 
         for (ulong i = 0; i < count; i++)
         {
-            if (!cbor.TryPeekMajor(out var km)) break;
-            if (km != 0)
-            {
-                if (!cbor.SkipItem() || !cbor.SkipItem()) break;
-                continue;
-            }
-            if (!cbor.TryReadHead(out _, out var key)) break;
+            if (!cbor.TryReadMapKey(out var keyInt, out var keyText)) break;
             if (!cbor.TryPeekMajor(out var vm)) break;
-            if (key == 1 && vm == 0 && cbor.TryReadHead(out _, out var c30))
+            if (keyInt == 1 && vm == 0 && cbor.TryReadHead(out _, out var c30))
                 certs30d = (long)c30;
-            else if (key == 3 && vm == 3 && cbor.TryReadText(out var mfr))
+            else if (keyInt == 3 && vm == 3 && cbor.TryReadText(out var mfr))
                 manufacturer = mfr.Trim();
-            else if (key == 4 && vm == 3 && cbor.TryReadText(out var ent))
+            else if (keyInt == 4 && vm == 3 && cbor.TryReadText(out var ent))
                 entity = ent.Trim();
-            else if (key == 5 && vm == 5 && cbor.TryReadHead(out _, out var subCount) && subCount <= 64)
+            else if ((keyInt == 8 || keyText == "8") && vm == 3 && cbor.TryReadText(out var topColor))
+                bootStateColor = topColor.Trim().ToLowerInvariant();
+            else if (keyInt == 5 && vm == 5 && cbor.TryReadHead(out _, out var subCount) && subCount <= 64)
             {
                 for (ulong j = 0; j < subCount; j++)
                 {
-                    if (!cbor.TryPeekMajor(out var skm)) break;
-                    if (skm != 0)
-                    {
-                        if (!cbor.SkipItem() || !cbor.SkipItem()) break;
-                        continue;
-                    }
-                    if (!cbor.TryReadHead(out _, out var sk)) break;
+                    if (!cbor.TryReadMapKey(out var skInt, out var skText)) break;
                     if (!cbor.TryPeekMajor(out var svm)) break;
-                    if (sk == 1 && svm == 3 && cbor.TryReadText(out var vv)) vbVerdict = vv.Trim();
-                    else if (sk == 2 && svm == 3 && cbor.TryReadText(out var vh))
+                    if (skInt == 1 && svm == 3 && cbor.TryReadText(out var vv)) vbVerdict = vv.Trim();
+                    else if (skInt == 2 && svm == 3 && cbor.TryReadText(out var vh))
                     {
                         var trimmed = vh.Trim().ToLowerInvariant();
                         if (IsNonZeroHex64(trimmed)) vbHash = trimmed;
                     }
-                    else if (sk == 3 && svm == 3 && cbor.TryReadText(out var bv)) buildVerdict = bv.Trim();
-                    else if (sk == 4 && svm == 3 && cbor.TryReadText(out var bf)) fingerprint = bf.Trim();
-                    else if (sk == 6 && svm == 3 && cbor.TryReadText(out var ff)) formFactor = ff.Trim();
+                    else if (skInt == 2 && svm == 2 && cbor.TryReadBytes(out var vhBytes))
+                    {
+                        var hex = Convert.ToHexString(vhBytes).ToLowerInvariant();
+                        if (IsNonZeroHex64(hex)) vbHash = hex;
+                    }
+                    else if (skInt == 3 && svm == 3 && cbor.TryReadText(out var bv)) buildVerdict = bv.Trim();
+                    else if (skInt == 4 && svm == 3 && cbor.TryReadText(out var bf)) fingerprint = bf.Trim();
+                    else if (skInt == 6 && svm == 3 && cbor.TryReadText(out var ff)) formFactor = ff.Trim();
+                    else if ((skInt == 8 || skText == "8") && svm == 3 && cbor.TryReadText(out var subColor))
+                        bootStateColor = subColor.Trim().ToLowerInvariant();
                     else if (!cbor.SkipItem()) break;
                 }
             }
@@ -729,7 +905,8 @@ public sealed class KeyboxInspector : IDisposable
             FormFactor: formFactor,
             Brand: brand,
             Product: product,
-            Device: device);
+            Device: device,
+            BootStateColor: bootStateColor);
     }
 
     private static bool IsNonZeroHex64(string s)
@@ -819,7 +996,8 @@ public sealed class KeyboxInspector : IDisposable
 
     private static string BuildSummary(
         KeyboxVerdict verdict, bool isRkp, string secLevel, KeyboxRootAuthority root,
-        bool revChecked, bool anyRevoked, string? vbh, DateTimeOffset? earliestExpiry)
+        bool revChecked, bool anyRevoked, string? vbh, DateTimeOffset? earliestExpiry,
+        bool isBootloaderUnlocked = false, string? rkpStatus = null, string? bootState = null)
     {
         var parts = new List<string>
         {
@@ -829,6 +1007,10 @@ public sealed class KeyboxInspector : IDisposable
             $"Root={root}",
             revChecked ? (anyRevoked ? "CRL=REVOKED" : "CRL=CLEAN") : "CRL=OFFLINE",
         };
+        if (isBootloaderUnlocked)
+            parts.Add(string.IsNullOrEmpty(bootState) ? "BOOT=UNLOCKED" : $"BOOT=UNLOCKED({bootState})");
+        if (!string.IsNullOrEmpty(rkpStatus))
+            parts.Add($"RKP={rkpStatus}");
         if (earliestExpiry.HasValue)
             parts.Add($"Exp={earliestExpiry.Value:yyyy-MM-dd}");
         if (!string.IsNullOrEmpty(vbh))
@@ -880,6 +1062,36 @@ public sealed class KeyboxInspector : IDisposable
             ulong v = 0;
             for (var i = 0; i < n; i++) v = (v << 8) | _data[_pos++];
             arg = v;
+            return true;
+        }
+
+        public bool TryReadMapKey(out ulong? intKey, out string? textKey)
+        {
+            intKey = null;
+            textKey = null;
+            if (!TryPeekMajor(out var major)) return false;
+            if (major == 0)
+            {
+                if (!TryReadHead(out _, out var v)) return false;
+                intKey = v;
+                return true;
+            }
+            if (major == 3)
+            {
+                if (!TryReadText(out var s)) return false;
+                textKey = s;
+                return true;
+            }
+            return SkipItem();
+        }
+
+        public bool TryReadBytes(out byte[] bytes)
+        {
+            bytes = [];
+            if (!TryReadHead(out var major, out var len) || major != 2 || len > 2048 || (int)len > _data.Length - _pos)
+                return false;
+            bytes = _data.Slice(_pos, (int)len).ToArray();
+            _pos += (int)len;
             return true;
         }
 

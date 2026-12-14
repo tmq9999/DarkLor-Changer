@@ -71,6 +71,14 @@ public static class ProfileKvEncoder
         return string.Join(',', valid);
     }
 
+    private static string NormalizeIntegrityIdentityMode(string? mode)
+    {
+        if (string.IsNullOrWhiteSpace(mode)) return "unified";
+        var normalized = mode.Trim().ToLowerInvariant();
+        if (normalized is "unified" or "unified_strict" or "pif_split") return normalized;
+        throw new ArgumentException($"Invalid IntegrityIdentityMode '{mode}'. Expected 'unified', 'unified_strict', or 'pif_split'.");
+    }
+
     public static string Encode(ProfileV1 profile)
     {
         var kv = new SortedDictionary<string, string>(StringComparer.Ordinal)
@@ -132,6 +140,7 @@ public static class ProfileKvEncoder
             ["IDENTIFIERS_ANDROID_ID_MODE"] = profile.Identifiers.AndroidIdMode,
             ["IDENTIFIERS_ANDROID_ID_SEED"] = profile.Identifiers.AndroidIdSeed,
             ["ID_HIDE_DEV_OPTIONS"] = profile.Identifiers.HideDevOptions ? "1" : "0",
+            ["INTEGRITY_IDENTITY_MODE"] = NormalizeIntegrityIdentityMode(profile.Identifiers.IntegrityIdentityMode),
 
             // Kernel-tier state — consumed by darklord --early-init and pushed into
             // /dev/darklor_ctl. The kernel substitutes these in /proc/cmdline,
@@ -149,6 +158,7 @@ public static class ProfileKvEncoder
             ["META_PROFILE_ID"] = profile.Meta.ProfileId,
             ["META_WIDEVINE_SEED"] = profile.Meta.WidevineSeed,
         };
+        AddIfNotEmpty(kv, "META_VERIFIED_BOOT_HASH", profile.Meta.VerifiedBootHash);
         AddIfNotEmpty(kv, "LOCATION_TIMEZONE", profile.Location.Timezone);
         AddIfNotEmpty(kv, "LOCATION_LOCALE", profile.Location.Locale);
         AddIfNotEmpty(kv, "BUILD_ID", profile.Build.BuildId);
@@ -176,7 +186,14 @@ public static class ProfileKvEncoder
         AddIfNotEmpty(kv, "HARDWARE_KEYSTORE", profile.Hardware.HwKeystore);
         AddIfNotEmpty(kv, "HARDWARE_SENSOR_DEFAULT_VENDOR", profile.Hardware.SensorDefaultVendor);
         AddIfNotEmpty(kv, "TELEPHONY_RIL_IMPL", profile.Telephony.RilImpl);
+        if (profile.Telephony.CarrierId > 0)
+            AddIfNotEmpty(kv, "TELEPHONY_CARRIER_ID", profile.Telephony.CarrierId.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        var deviceName = !string.IsNullOrEmpty(profile.Identifiers.DeviceName)
+            ? profile.Identifiers.DeviceName
+            : (!string.IsNullOrEmpty(profile.Build.MarketName) ? profile.Build.MarketName : profile.Build.Model);
+        AddIfNotEmpty(kv, "IDENTIFIERS_DEVICE_NAME", deviceName);
         AddIfNotEmpty(kv, "BUILD_NATIVE_SDK_PROP_PACKAGES", EncodeNativeSdkPropPackages(profile.Build.NativeSdkPropPackages));
+        AddIfNotEmpty(kv, "BUILD_JAVA_SDK_ALLOWLIST", EncodeNativeSdkPropPackages(profile.Build.JavaSdkAllowlist));
         var bodyBuilder = new StringBuilder();
         foreach (var (key, value) in kv)
         {

@@ -250,10 +250,10 @@ index 0b956f8..57486a5 100755
      @UnsupportedAppUsage
 diff --git a/core/java/com/android/internal/os/DarkLorProfileCache.java b/core/java/com/android/internal/os/DarkLorProfileCache.java
 new file mode 100644
-index 0000000..b4838b3
+index 0000000..fb4de07
 --- /dev/null
 +++ b/core/java/com/android/internal/os/DarkLorProfileCache.java
-@@ -0,0 +1,858 @@
+@@ -0,0 +1,1037 @@
 +/*
 + * Copyright (C) 2026 The DarkLor Project
 + *
@@ -299,11 +299,13 @@ index 0000000..b4838b3
 +    private static final Object LOCK = new Object();
 +    private static volatile Map<String, String> sProfile;
 +    private static volatile Map<String, String> sPreloadedPif;
++    private static volatile String sPifModel = "";
 +    private static volatile boolean sZygotePreloaded;
 +    private static volatile boolean sHasKeybox;
 +    // Tri-state from pif.json: -1 unset, 0 explicit false, 1 explicit true.
 +    private static volatile int sPifSpoofVendingSdk = -1;
 +    private static volatile boolean sPifSpoofVendingFinger;
++    private static volatile boolean sPifForceWithKeybox;
 +    private static volatile boolean sBuildTouched;
 +    private static volatile boolean sAllowBuildSpoof;
 +    private static volatile boolean sAllowSdkOverride;
@@ -345,35 +347,26 @@ index 0000000..b4838b3
 +            final boolean isPlayStore = PLAY_STORE.equals(sProcessName)
 +                    || sProcessName.startsWith(PLAY_STORE + ":");
 +            final boolean isGmsProcess = sProcessName.startsWith(GMS_PREFIX);
-+            final boolean vendingSdk32 = isVendingSdk32Active();
++            final boolean usePifSplit = shouldUsePifSplitLocked();
++            final boolean vendingSdk32 = usePifSplit && isVendingSdk32Active();
 +            final Map<String, String> pifToApply = sPreloadedPif;
 +
-+            // PIF is scoped strictly to com.google.android.gms.unstable (and optional
-+            // spoofVendingFinger for com.android.vending) using the map preloaded in Zygote.
-+            // Never feed uncertified synthetic profile.kv fingerprints to DroidGuard: use
-+            // sPreloadedPif when present, or the certified stock star2ltexx fallback when
-+            // pif.json is absent. Zero runtime file opens occur in untrusted_app.
-+            if (isGmsUnstable) {
-+                final Map<String, String> certified = buildGmsUnstablePifMap(pifToApply);
-+                sProfile = Collections.unmodifiableMap(certified);
-+            } else if (isPlayStore && pifToApply != null && !pifToApply.isEmpty()) {
-+                if (!sHasKeybox || sPifSpoofVendingFinger) {
++            // Cross-layer identity unification contract:
++            // - Unified mode (!usePifSplit: keybox.xml present + valid :user/release-keys
++            //   BUILD_FINGERPRINT + mode != "pif_split" + !forcePifWithKeybox): BOTH
++            //   com.google.android.gms.unstable and com.android.vending keep sProfile (profile.kv)
++            //   directly, even if spoofVendingFinger=true was left in pif.json.
++            // - PIF split mode (usePifSplit: keyboxless fallback or explicit pif_split):
++            //   use sPreloadedPif (or certified stock star2ltexx fallback) without leaking
++            //   profile.kv SoC/hardware fields. Zero runtime file opens occur in untrusted_app.
++            if (usePifSplit) {
++                if (isGmsUnstable) {
++                    final Map<String, String> certified = buildGmsUnstablePifMap(pifToApply);
++                    sProfile = Collections.unmodifiableMap(certified);
++                } else if (isPlayStore && pifToApply != null && !pifToApply.isEmpty()
++                        && (!sHasKeybox || sPifSpoofVendingFinger)) {
 +                    final Map<String, String> vendingCertified = buildGmsUnstablePifMap(pifToApply);
 +                    sProfile = Collections.unmodifiableMap(vendingCertified);
-+                } else {
-+                    // With keybox active, keep profile identity while locking security_patch &
-+                    // first_api_level to pif.json/KeyMint so all 4 layers stay strictly consistent.
-+                    final Map<String, String> synced = new HashMap<>(sProfile);
-+                    final String pifPatch = pifToApply.get("BUILD_SECURITY_PATCH");
-+                    if (!TextUtils.isEmpty(pifPatch)) {
-+                        synced.put("BUILD_SECURITY_PATCH", pifPatch);
-+                    }
-+                    final String pifFirstApi = pifToApply.get("PROP_RO_PRODUCT_FIRST_API_LEVEL");
-+                    if (!TextUtils.isEmpty(pifFirstApi)) {
-+                        synced.put("PROP_RO_PRODUCT_FIRST_API_LEVEL", pifFirstApi);
-+                        synced.put("BUILD_FIRST_API_LEVEL", pifFirstApi);
-+                    }
-+                    sProfile = Collections.unmodifiableMap(synced);
 +                }
 +            }
 +            sPreloadedPif = Collections.emptyMap();
@@ -397,8 +390,8 @@ index 0000000..b4838b3
 +                allowSdkOverride = false;
 +                fixedSdkToApply = 0;
 +            } else if (isGmsUnstable) {
-+                // DroidGuard / Play Integrity process always gets certified PIF (or certified
-+                // stock fallback) with Build.VERSION.SDK_INT pinned to 33.
++                // DroidGuard / Play Integrity process gets unified profile.kv (when keybox active)
++                // or certified PIF fallback (when keyboxless/pif_split), with SDK_INT pinned to 33.
 +                sAllowBuildSpoof = true;
 +                sAllowSdkOverride = false;
 +                sFixedSdkOverride = 0;
@@ -456,6 +449,47 @@ index 0000000..b4838b3
 +        configureProcess(processName, false);
 +    }
 +
++    private static boolean hasValidReleaseFingerprint(Map<String, String> values) {
++        if (values == null || values.isEmpty()) {
++            return false;
++        }
++        final String fp = values.get("BUILD_FINGERPRINT");
++        if (TextUtils.isEmpty(fp)) {
++            return false;
++        }
++        return fp.endsWith(":user/release-keys") && fp.indexOf('/') > 0 && fp.indexOf(':') > 0;
++    }
++
++    /**
++     * Cross-layer unified vs PIF-split decision (mirrors bionic darklor_use_pif_split() and
++     * keystore2 darklor_keybox.h): returns false (unified mode) when keybox.xml is present,
++     * profile.kv carries a valid :user/release-keys BUILD_FINGERPRINT, INTEGRITY_IDENTITY_MODE
++     * is not "pif_split", pif.json does not set forcePifWithKeybox=true, and either
++     * INTEGRITY_IDENTITY_MODE is "unified_strict" or BUILD_SDK == 33.
++     */
++    private static boolean shouldUsePifSplitLocked() {
++        if (!sHasKeybox || sPifForceWithKeybox) {
++            return true;
++        }
++        if (!hasValidReleaseFingerprint(sProfile)) {
++            return true;
++        }
++        final String mode = sProfile != null ? sProfile.get("INTEGRITY_IDENTITY_MODE") : "";
++        final String trimmedMode = mode != null ? mode.trim() : "";
++        if ("pif_split".equalsIgnoreCase(trimmedMode)) {
++            return true;
++        }
++        if ("unified_strict".equalsIgnoreCase(trimmedMode)) {
++            return false;
++        }
++        final String rawSdk = sProfile != null ? sProfile.get("BUILD_SDK") : "";
++        final int configuredSdk = parseInt(rawSdk != null ? rawSdk.trim() : "", 33);
++        if (configuredSdk != 33) {
++            return true;
++        }
++        return false;
++    }
++
 +    /**
 +     * Effective spoofVendingSdk toggle: true by default whenever no /cache/darklor/keybox.xml is
 +     * present (enabling keyboxless <A13 Play Integrity BASIC/DEVICE) or when pif.json explicitly
@@ -479,6 +513,11 @@ index 0000000..b4838b3
 +    public static boolean shouldBlockDroidGuardAttestation() {
 +        if (!GMS_UNSTABLE.equals(sProcessName) || (sHasKeybox && !isVendingSdk32Active())) {
 +            return false;
++        }
++        synchronized (LOCK) {
++            if (!shouldUsePifSplitLocked()) {
++                return false;
++            }
 +        }
 +        final StackTraceElement[] stack = Thread.currentThread().getStackTrace();
 +        if (stack == null) {
@@ -521,13 +560,45 @@ index 0000000..b4838b3
 +        return resolveSdkInt(sProfile, fallback);
 +    }
 +
++    private static boolean isJavaSdkAllowlisted(Map<String, String> values) {
++        if (!isAppUid() || TextUtils.isEmpty(sProcessName)) {
++            return false;
++        }
++        // Never elevate Java Build.VERSION.SDK_INT inside GMS, Play Store, or UID < 10000.
++        if (sProcessName.startsWith(GMS_PREFIX)
++                || PLAY_STORE.equals(sProcessName)
++                || sProcessName.startsWith(PLAY_STORE + ":")) {
++            return false;
++        }
++        final String allowlist = values != null ? values.get("BUILD_JAVA_SDK_ALLOWLIST") : "";
++        if (TextUtils.isEmpty(allowlist)) {
++            return false;
++        }
++        final int colon = sProcessName.indexOf(':');
++        final String basePkg = colon > 0 ? sProcessName.substring(0, colon) : sProcessName;
++        for (String rawEntry : allowlist.split(",")) {
++            final String entry = rawEntry.trim();
++            if (!entry.isEmpty()
++                    && (entry.equals(sProcessName) || entry.equals(basePkg))) {
++                return true;
++            }
++        }
++        return false;
++    }
++
 +    private static int resolveSdkInt(Map<String, String> values, int fallback) {
 +        final String configuredStr = values != null ? values.get("BUILD_SDK") : "";
 +        final int configured = parseInt(configuredStr, fallback);
 +        final String mode = values != null ? values.get("BUILD_SDK_SPOOF_MODE") : "";
 +        if ("upward_safe".equals(mode) || "pin_a13".equals(mode)) {
-+            // SDK_INT is never elevated above Android 13; only RELEASE and WebView UA move upward.
++            if (configured > MAX_SDK_INT && isJavaSdkAllowlisted(values)) {
++                return configured;
++            }
++            // SDK_INT is never elevated above Android 13 by default; only RELEASE and WebView UA move upward.
 +            return Math.min(33, MAX_SDK_INT);
++        }
++        if (configured > MAX_SDK_INT && isJavaSdkAllowlisted(values)) {
++            return configured;
 +        }
 +        // strict_match and downward_full also clamp at the runtime API ceiling.
 +        return Math.min(33, configured);
@@ -582,6 +653,65 @@ index 0000000..b4838b3
 +        return fallback;
 +    }
 +
++    public static String deviceName(String fallback) {
++        final String explicit = profile("IDENTIFIERS_DEVICE_NAME");
++        if (!TextUtils.isEmpty(explicit)) return explicit;
++        final String model = profile("BUILD_MODEL");
++        return !TextUtils.isEmpty(model) ? model : fallback;
++    }
++
++    private static boolean isPifSplitTargetPackage(String packageName) {
++        if (TextUtils.isEmpty(packageName)) {
++            return false;
++        }
++        return GMS_PREFIX.equals(packageName)
++                || GMS_UNSTABLE.equals(packageName)
++                || packageName.startsWith(GMS_PREFIX + ":")
++                || PLAY_STORE.equals(packageName)
++                || packageName.startsWith(PLAY_STORE + ":");
++    }
++
++    private static String resolvePifModelForPackage(String packageName) {
++        if (!isPifSplitTargetPackage(packageName)) {
++            return null;
++        }
++        synchronized (LOCK) {
++            ensureProfileLoadedLocked();
++            if (shouldUsePifSplitLocked() && !TextUtils.isEmpty(sPifModel)) {
++                return sPifModel;
++            }
++        }
++        return null;
++    }
++
++    public static String deviceNameForPackage(String packageName, String fallback) {
++        final String pifModel = resolvePifModelForPackage(packageName);
++        if (!TextUtils.isEmpty(pifModel)) {
++            return pifModel;
++        }
++        return deviceName(fallback);
++    }
++
++    public static String bluetoothNameForPackage(String packageName, String fallback) {
++        final String pifModel = resolvePifModelForPackage(packageName);
++        if (!TextUtils.isEmpty(pifModel)) {
++            return pifModel;
++        }
++        return bluetoothName(fallback);
++    }
++
++    public static String clientIdBase(String fallback) {
++        final String explicit = profile("PROP_RO_COM_GOOGLE_CLIENTIDBASE");
++        if (!TextUtils.isEmpty(explicit)) {
++            return explicit.trim();
++        }
++        final String brand = profile("BUILD_BRAND");
++        if (!TextUtils.isEmpty(brand)) {
++            return "android-" + brand.trim().toLowerCase(Locale.ROOT);
++        }
++        return fallback;
++    }
++
 +    public static boolean isHiddenPackage(String packageName) {
 +        if (TextUtils.isEmpty(packageName)) return false;
 +        return packageName.startsWith("org.lineageos.") ||
@@ -613,6 +743,21 @@ index 0000000..b4838b3
 +        if ("qcom".equalsIgnoreCase(hw)) return "Qualcomm";
 +        final String socMfr = profile("BUILD_SOC_MANUFACTURER");
 +        return !TextUtils.isEmpty(socMfr) ? socMfr : "Qualcomm";
++    }
++
++    public static String sensorName(String sensorKey, String fallback) {
++        final String mapped = profile("HARDWARE_SENSOR_NAME_MAP");
++        if (!TextUtils.isEmpty(mapped) && !TextUtils.isEmpty(sensorKey)) {
++            final String prefix = sensorKey + ":";
++            for (String item : mapped.split(",")) {
++                final String trimmed = item.trim();
++                if (trimmed.startsWith(prefix)) {
++                    final String val = trimmed.substring(prefix.length()).trim();
++                    if (!val.isEmpty()) return val;
++                }
++            }
++        }
++        return fallback;
 +    }
 +
 +    public static String wifiSsid(String fallback) { return profileOr("NETWORK_WIFI_SSID", fallback); }
@@ -693,6 +838,31 @@ index 0000000..b4838b3
 +        return profileOr("TELEPHONY_" + key.toUpperCase(Locale.ROOT), fallback);
 +    }
 +
++    public static int simCarrierId(int fallback) {
++        final int explicit = parseInt(telephony("CARRIER_ID", "").trim(), -1);
++        if (explicit > 0) {
++            return explicit;
++        }
++        final String op = telephony("OPERATOR_NUMERIC", "").trim();
++        if (TextUtils.isEmpty(op)) {
++            return fallback;
++        }
++        switch (op) {
++            case "45204": return 1989;
++            case "45202": return 1990;
++            case "45201": return 1991;
++            case "311480":
++            case "311284": return 1839;
++            case "310260": return 1187;
++            case "310410": return 1;
++            case "23415": return 29;
++            case "26201": return 3;
++            case "44010": return 1506;
++            case "45005": return 1892;
++            default: return 1839;
++        }
++    }
++
 +    public static String profile(String key) {
 +        if (TextUtils.isEmpty(key)) return "";
 +        synchronized (LOCK) {
@@ -722,11 +892,16 @@ index 0000000..b4838b3
 +        sProfile = Collections.unmodifiableMap(readProfileKv());
 +        final byte[] rawPif = readAll(PIF_PATH);
 +        final String pifJson = rawPif == null ? "" : new String(rawPif, StandardCharsets.UTF_8);
-+        sPreloadedPif = Collections.unmodifiableMap(parsePifMap(pifJson));
++        final Map<String, String> parsedPif = parsePifMap(pifJson);
++        sPreloadedPif = Collections.unmodifiableMap(parsedPif);
++        final String pifModel = parsedPif.get("BUILD_MODEL");
++        sPifModel = !TextUtils.isEmpty(pifModel) ? pifModel : "";
 +        sPifSpoofVendingSdk = parseTriStateBool(
 +                jsonStringAnyIgnoreCase(pifJson, "spoofVendingSdk", "spoof_vending_sdk"));
 +        sPifSpoofVendingFinger = parseTriStateBool(
 +                jsonStringAnyIgnoreCase(pifJson, "spoofVendingFinger", "spoof_vending_finger")) == 1;
++        sPifForceWithKeybox = parseTriStateBool(
++                jsonStringAnyIgnoreCase(pifJson, "forcePifWithKeybox", "force_pif_with_keybox")) == 1;
 +        sHasKeybox = new File(KEYBOX_PATH).isFile();
 +        sZygotePreloaded = true;
 +    }
@@ -850,7 +1025,11 @@ index 0000000..b4838b3
 +        putJsonAny(pif, json, "BUILD_DEVICE", "device", "DEVICE");
 +        putJsonAny(pif, json, "BUILD_PRODUCT", "product", "PRODUCT");
 +        putJsonAny(pif, json, "BUILD_BOARD", "board", "BOARD");
++        putJsonAny(pif, json, "BUILD_PLATFORM", "platform", "PLATFORM");
 +        putJsonAny(pif, json, "BUILD_HARDWARE", "hardware", "HARDWARE");
++        putJsonAny(pif, json, "BUILD_SOC_MANUFACTURER",
++                "soc_manufacturer", "SOC_MANUFACTURER", "socManufacturer");
++        putJsonAny(pif, json, "BUILD_SOC_MODEL", "soc_model", "SOC_MODEL", "socModel");
 +        putJsonAny(pif, json, "BUILD_BOOTLOADER", "bootloader", "BOOTLOADER");
 +        putJsonAny(pif, json, "BUILD_FINGERPRINT", "fingerprint", "FINGERPRINT");
 +        putJsonAny(pif, json, "BUILD_ID", "id", "ID");
@@ -1140,3 +1319,77 @@ index 33411e1..005f9f2 100644
          KeyEntryResponse response = getKeyMetadata(alias);
  
          if (response == null || response.metadata.certificate == null) {
+diff --git a/telephony/java/android/telephony/TelephonyManager.java b/telephony/java/android/telephony/TelephonyManager.java
+index ecd8c7a..fb5cfb4 100644
+--- a/telephony/java/android/telephony/TelephonyManager.java
++++ b/telephony/java/android/telephony/TelephonyManager.java
+@@ -12404,6 +12404,13 @@ public class TelephonyManager {
+      */
+     @RequiresFeature(PackageManager.FEATURE_TELEPHONY_SUBSCRIPTION)
+     public int getSimCarrierId() {
++        if (com.android.internal.os.DarkLorProfileCache.isAppUid()) {
++            final int spoofId =
++                    com.android.internal.os.DarkLorProfileCache.simCarrierId(UNKNOWN_CARRIER_ID);
++            if (spoofId > 0) {
++                return spoofId;
++            }
++        }
+         try {
+             ITelephony service = getITelephony();
+             if (service != null) {
+@@ -12429,6 +12436,13 @@ public class TelephonyManager {
+      */
+     @RequiresFeature(PackageManager.FEATURE_TELEPHONY_SUBSCRIPTION)
+     public @Nullable CharSequence getSimCarrierIdName() {
++        if (com.android.internal.os.DarkLorProfileCache.isAppUid()) {
++            final String opName = com.android.internal.os.DarkLorProfileCache.telephony(
++                    "OPERATOR_NAME", "");
++            if (!TextUtils.isEmpty(opName)) {
++                return opName;
++            }
++        }
+         try {
+             ITelephony service = getITelephony();
+             if (service != null) {
+@@ -12467,6 +12481,13 @@ public class TelephonyManager {
+      */
+     @RequiresFeature(PackageManager.FEATURE_TELEPHONY_SUBSCRIPTION)
+     public int getSimSpecificCarrierId() {
++        if (com.android.internal.os.DarkLorProfileCache.isAppUid()) {
++            final int spoofId =
++                    com.android.internal.os.DarkLorProfileCache.simCarrierId(UNKNOWN_CARRIER_ID);
++            if (spoofId > 0) {
++                return spoofId;
++            }
++        }
+         try {
+             ITelephony service = getITelephony();
+             if (service != null) {
+@@ -12493,6 +12514,13 @@ public class TelephonyManager {
+      */
+     @RequiresFeature(PackageManager.FEATURE_TELEPHONY_SUBSCRIPTION)
+     public @Nullable CharSequence getSimSpecificCarrierIdName() {
++        if (com.android.internal.os.DarkLorProfileCache.isAppUid()) {
++            final String opName = com.android.internal.os.DarkLorProfileCache.telephony(
++                    "OPERATOR_NAME", "");
++            if (!TextUtils.isEmpty(opName)) {
++                return opName;
++            }
++        }
+         try {
+             ITelephony service = getITelephony();
+             if (service != null) {
+@@ -12521,6 +12549,13 @@ public class TelephonyManager {
+      */
+     @RequiresFeature(PackageManager.FEATURE_TELEPHONY_SUBSCRIPTION)
+     public int getCarrierIdFromSimMccMnc() {
++        if (com.android.internal.os.DarkLorProfileCache.isAppUid()) {
++            final int spoofId =
++                    com.android.internal.os.DarkLorProfileCache.simCarrierId(UNKNOWN_CARRIER_ID);
++            if (spoofId > 0) {
++                return spoofId;
++            }
++        }
+         try {
+             ITelephony service = getITelephony();
+             if (service != null) {

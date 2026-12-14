@@ -99,6 +99,47 @@ public class ProfileServerAndAuditGateTests
     }
 
     [Fact]
+    public void Xiaomi17Series_Including17T_PassStrictAuditAndGenerateValidProfiles()
+    {
+        var root = FindRepoRoot();
+        var auditedRepo = new CatalogRepository(Path.Combine(root, "shared", "catalogs", "audited-profiles.json"));
+        var fullRepo = new CatalogRepository(Path.Combine(root, "shared", "catalogs", "device-profiles.json"));
+
+        (string Model, string MarketName, string Device, string SocModel)[] expected =
+        [
+            ("25113PN0EG", "Xiaomi 17", "pudding", "SM8850"),
+            ("25098PN5AC", "Xiaomi 17 Pro", "pandora", "SM8850"),
+            ("2509FPN0BC", "Xiaomi 17 Pro Max", "popsicle", "SM8850"),
+            ("2605EPN8EC", "Xiaomi 17 Max", "byron", "SM8850"),
+            ("2512BPNDAG", "Xiaomi 17 Ultra", "nezha", "SM8850"),
+            ("2602DPT53G", "Xiaomi 17T", "chagall", "MT6899"),
+            ("2602EPTC0G", "Xiaomi 17T Pro", "warhol", "MT6993"),
+        ];
+
+        var gen = new ProfileCoherenceGenerator(fullRepo);
+        var rng = new Random(1717);
+        foreach (var (model, market, device, soc) in expected)
+        {
+            var auditedMatches = auditedRepo.Devices.Where(d => d.Model == model).ToList();
+            Assert.NotEmpty(auditedMatches);
+            foreach (var entry in auditedMatches)
+            {
+                Assert.Equal(market, entry.MarketName);
+                Assert.Equal(device, entry.Device);
+                Assert.Equal(soc, entry.SocModel);
+                Assert.Empty(ProfileAuditGate.AuditEntry(entry, requireProvenance: true));
+            }
+
+            var profile = gen.Generate(new ProfileFilter { Brand = "Xiaomi", Model = model, CountryIso = "us" }, rng);
+            Assert.Equal(model, profile.Build.Model);
+            Assert.Equal(device, profile.Build.Device);
+            Assert.Equal(soc, profile.Build.SocModel);
+            var validation = ProfileValidator.Validate(profile, strictProvenance: true);
+            Assert.True(validation.IsValid, $"{model} failed validation: {string.Join("; ", validation.Errors)}");
+        }
+    }
+
+    [Fact]
     public void AuditGate_RejectsSynthetic_Placeholders_Duplicates_SdkMismatch_CpuMismatch_AndStalePif()
     {
         var valid = MakeValidXiaomi15();

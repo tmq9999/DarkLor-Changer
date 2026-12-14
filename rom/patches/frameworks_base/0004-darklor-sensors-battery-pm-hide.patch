@@ -1,5 +1,5 @@
 diff --git a/core/java/android/hardware/Sensor.java b/core/java/android/hardware/Sensor.java
-index 10c3730..11c779e 100644
+index 10c3730..7a78183 100644
 --- a/core/java/android/hardware/Sensor.java
 +++ b/core/java/android/hardware/Sensor.java
 @@ -21,8 +21,14 @@ import android.annotation.SystemApi;
@@ -17,7 +17,7 @@ index 10c3730..11c779e 100644
  
  /**
   * Class representing a sensor. Use {@link SensorManager#getSensorList} to get
-@@ -1061,6 +1067,95 @@ public final class Sensor {
+@@ -1061,6 +1067,234 @@ public final class Sensor {
          this.mId = sensorInfo.getId();
          // The UUID is never specified when creating a sensor from Input manager
          this.mUuid = new UUID((long) this.mId, 0);
@@ -52,7 +52,9 @@ index 10c3730..11c779e 100644
 +
 +    /**
 +     * Rewrites SensorService-provided mVendor and mName from HARDWARE_SENSOR_VENDOR_MAP
-+     * (with HARDWARE_SENSOR_DEFAULT_VENDOR fallback) for untrusted_app processes.
++     * (with HARDWARE_SENSOR_DEFAULT_VENDOR fallback) and HARDWARE_SENSOR_NAME_MAP / canonical
++     * non-Samsung sensor names for untrusted_app processes so Galaxy S9+ hardware model strings
++     * (LSM6DSL, AK09916C, LPS22HD, TMD4906) never leak.
 +     * @hide
 +     */
 +    void applyDarkLorSpoof() {
@@ -61,11 +63,11 @@ index 10c3730..11c779e 100644
 +        }
 +        mDarkLorSpoofApplied = true;
 +        final String mapped = resolveDarkLorVendor();
-+        if (TextUtils.isEmpty(mapped)) {
-+            return;
-+        }
 +        final String origVendor = mVendor;
-+        if (!TextUtils.isEmpty(mName)) {
++        final String remappedName = resolveDarkLorName();
++        if (!TextUtils.isEmpty(remappedName)) {
++            mName = remappedName;
++        } else if (!TextUtils.isEmpty(mapped) && !TextUtils.isEmpty(mName)) {
 +            if (!TextUtils.isEmpty(origVendor) && mName.contains(origVendor)) {
 +                mName = mName.replace(origVendor, mapped);
 +            } else if (mName.toLowerCase(Locale.ROOT).contains("samsung")) {
@@ -73,7 +75,111 @@ index 10c3730..11c779e 100644
 +                        Matcher.quoteReplacement(mapped));
 +            }
 +        }
-+        mVendor = mapped;
++        if (!TextUtils.isEmpty(mapped)) {
++            mVendor = mapped;
++        }
++    }
++
++    private String resolveDarkLorName() {
++        if (!TextUtils.isEmpty(mName)) {
++            final String byName = DarkLorProfileCache.sensorName(mName, "");
++            if (!TextUtils.isEmpty(byName)) {
++                return byName;
++            }
++        }
++        if (!TextUtils.isEmpty(mStringType) && mStringType.startsWith("android.sensor.")) {
++            final String suffix = mStringType.substring("android.sensor.".length());
++            final String byStringType = DarkLorProfileCache.sensorName(suffix, "");
++            if (!TextUtils.isEmpty(byStringType)) {
++                return byStringType;
++            }
++        }
++        final String canonicalKey = canonicalSensorVendorKey(mType);
++        if (!TextUtils.isEmpty(canonicalKey)) {
++            final String byKey = DarkLorProfileCache.sensorName(canonicalKey, "");
++            if (!TextUtils.isEmpty(byKey)) {
++                return byKey;
++            }
++        }
++        if (DarkLorProfileCache.isSamsungTarget()) {
++            return "";
++        }
++        final String canonicalName = canonicalSensorDisplayName(mType);
++        if (!TextUtils.isEmpty(canonicalName)) {
++            return canonicalName;
++        }
++        if (!TextUtils.isEmpty(mName)) {
++            final String lower = mName.toLowerCase(Locale.ROOT);
++            if (lower.contains("lsm6dsl") || lower.contains("ak09916")
++                    || lower.contains("lps22hd") || lower.contains("tmd4906")
++                    || lower.contains("max86915") || lower.contains("samsung")) {
++                return "Generic Sensor";
++            }
++        }
++        return "";
++    }
++
++    private static String canonicalSensorDisplayName(int type) {
++        switch (type) {
++            case TYPE_ACCELEROMETER:
++                return "Accelerometer";
++            case TYPE_ACCELEROMETER_UNCALIBRATED:
++                return "Accelerometer Uncalibrated";
++            case TYPE_GYROSCOPE:
++                return "Gyroscope";
++            case TYPE_GYROSCOPE_UNCALIBRATED:
++                return "Gyroscope Uncalibrated";
++            case TYPE_MAGNETIC_FIELD:
++                return "Magnetometer";
++            case TYPE_MAGNETIC_FIELD_UNCALIBRATED:
++                return "Magnetometer Uncalibrated";
++            case TYPE_ORIENTATION:
++                return "Orientation Sensor";
++            case TYPE_LIGHT:
++                return "Light Sensor";
++            case TYPE_PROXIMITY:
++                return "Proximity Sensor";
++            case TYPE_PRESSURE:
++                return "Barometer";
++            case TYPE_GRAVITY:
++                return "Gravity Sensor";
++            case TYPE_LINEAR_ACCELERATION:
++                return "Linear Acceleration Sensor";
++            case TYPE_ROTATION_VECTOR:
++                return "Rotation Vector Sensor";
++            case TYPE_GAME_ROTATION_VECTOR:
++                return "Game Rotation Vector";
++            case TYPE_GEOMAGNETIC_ROTATION_VECTOR:
++                return "Geomagnetic Rotation Vector";
++            case TYPE_SIGNIFICANT_MOTION:
++                return "Significant Motion";
++            case TYPE_STEP_DETECTOR:
++                return "Step Detector";
++            case TYPE_STEP_COUNTER:
++                return "Step Counter";
++            case TYPE_HEART_RATE:
++                return "Heart Rate Sensor";
++            case TYPE_STATIONARY_DETECT:
++                return "Stationary Detect";
++            case TYPE_MOTION_DETECT:
++                return "Motion Detect";
++            case TYPE_DEVICE_ORIENTATION:
++                return "Device Orientation";
++            case TYPE_AMBIENT_TEMPERATURE:
++                return "Ambient Temperature Sensor";
++            case TYPE_RELATIVE_HUMIDITY:
++                return "Relative Humidity Sensor";
++            case TYPE_POSE_6DOF:
++                return "6DoF Pose Sensor";
++            case TYPE_LOW_LATENCY_OFFBODY_DETECT:
++                return "Off-body Detect";
++            case TYPE_HINGE_ANGLE:
++                return "Hinge Angle Sensor";
++            case TYPE_HEADING:
++                return "Heading Sensor";
++            default:
++                return "";
++        }
 +    }
 +
 +    private String resolveDarkLorVendor() {
@@ -146,7 +252,7 @@ index 10c3730..11c779e 100644
      }
  
      /**
-@@ -1068,6 +1163,7 @@ public final class Sensor {
+@@ -1068,6 +1302,7 @@ public final class Sensor {
       * for a particular sensor type.
       */
      public String getName() {
@@ -154,7 +260,7 @@ index 10c3730..11c779e 100644
          return mName;
      }
  
-@@ -1075,6 +1171,7 @@ public final class Sensor {
+@@ -1075,6 +1310,7 @@ public final class Sensor {
       * @return vendor string of this sensor.
       */
      public String getVendor() {
@@ -163,10 +269,10 @@ index 10c3730..11c779e 100644
      }
  
 diff --git a/core/java/android/hardware/SystemSensorManager.java b/core/java/android/hardware/SystemSensorManager.java
-index 18d86d6..b33dc55 100644
+index 18d86d6..7643420 100644
 --- a/core/java/android/hardware/SystemSensorManager.java
 +++ b/core/java/android/hardware/SystemSensorManager.java
-@@ -140,10 +140,11 @@ public class SystemSensorManager extends SensorManager {
+@@ -140,10 +140,12 @@ public class SystemSensorManager extends SensorManager {
          mNativeInstance = nativeCreate(context.getOpPackageName());
          mIsPackageDebuggable = (0 != (appInfo.flags & ApplicationInfo.FLAG_DEBUGGABLE));
  
@@ -299,7 +405,7 @@ index 1578ee0..7626840 100644
       * @see #shouldFilterApplication(PackageStateInternal, int, ComponentName, int, int)
       */
 diff --git a/services/core/java/com/android/server/pm/PackageManagerService.java b/services/core/java/com/android/server/pm/PackageManagerService.java
-index 855f6ba..f982aea 100644
+index 855f6ba..cac316e 100644
 --- a/services/core/java/com/android/server/pm/PackageManagerService.java
 +++ b/services/core/java/com/android/server/pm/PackageManagerService.java
 @@ -183,6 +183,7 @@ import com.android.internal.util.CollectionUtils;
@@ -329,7 +435,7 @@ index 855f6ba..f982aea 100644
          return mModuleInfoProvider.getModuleInfo(packageName, flags);
      }
  
-@@ -5134,11 +5147,30 @@ public class PackageManagerService implements PackageSender, TestUtilityService
+@@ -5121,9 +5134,29 @@ public class PackageManagerService implements PackageSender, TestUtilityService
          public @NonNull ParceledListSlice<FeatureInfo> getSystemAvailableFeatures() {
              // allow instant applications
              ArrayList<FeatureInfo> res;
@@ -360,9 +466,3 @@ index 855f6ba..f982aea 100644
              }
              final FeatureInfo fi = new FeatureInfo();
              fi.reqGlEsVersion = SystemProperties.getInt("ro.opengles.version",
-                     FeatureInfo.GL_ES_VERSION_UNDEFINED);
-             res.add(fi);
- 
-             return new ParceledListSlice<>(res);
-         }
- 

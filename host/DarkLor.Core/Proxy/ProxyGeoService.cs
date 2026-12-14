@@ -1,7 +1,9 @@
 using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
+using DarkLor.Core.Catalog;
 using DarkLor.Core.Models;
+using DarkLor.Core.Profiles;
 
 namespace DarkLor.Core.Proxy;
 
@@ -74,6 +76,41 @@ public sealed class ProxyGeoService
         {
             return new ProxyProbeResult(false, detected, null, null, null, null, null, null);
         }
+    }
+
+    // Aligns ProfileFilter BEFORE profile generation so Carrier MCC/MNC/IMSI/ICCID/Phone,
+    // GPS, and Timezone are generated from the proxy exit country in a single coherent pass.
+    // Falls back gracefully when probe is unreachable or returns a country missing from catalog.
+    public static ProfileFilter ApplyProbeToFilter(ProfileFilter filter, ProxyProbeResult probe, CatalogRepository? catalog = null)
+    {
+        if (probe is not { Reachable: true }) return filter;
+
+        var countryIso = filter.CountryIso;
+        var carrierFilter = filter.CarrierFilter;
+
+        if (!string.IsNullOrWhiteSpace(probe.CountryIso))
+        {
+            var candidate = probe.CountryIso.Trim().ToLowerInvariant();
+            var countrySupported = catalog == null ||
+                catalog.Carriers.Any(c => c.CountryIso.Equals(candidate, StringComparison.OrdinalIgnoreCase));
+            if (countrySupported)
+            {
+                if (!string.Equals(candidate, countryIso, StringComparison.OrdinalIgnoreCase))
+                {
+                    carrierFilter = null; // drop old-country carrier filter so generator picks one for exit country
+                }
+                countryIso = candidate;
+            }
+        }
+
+        return filter with
+        {
+            CountryIso = countryIso,
+            CarrierFilter = carrierFilter,
+            Lat = probe.Latitude ?? filter.Lat,
+            Lon = probe.Longitude ?? filter.Lon,
+            Timezone = !string.IsNullOrWhiteSpace(probe.Timezone) ? probe.Timezone.Trim() : filter.Timezone,
+        };
     }
 
     // Overrides the profile's observed location/timezone with the proxy's exit

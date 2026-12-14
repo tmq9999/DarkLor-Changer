@@ -2,7 +2,7 @@ diff --git a/libc/bionic/system_property_api.cpp b/libc/bionic/system_property_a
 index a641f12..e15a8b0 100644
 --- a/libc/bionic/system_property_api.cpp
 +++ b/libc/bionic/system_property_api.cpp
-@@ -33,11 +33,1280 @@
+@@ -33,11 +33,1641 @@
  #include <system_properties/system_properties.h>
  
  #include "private/bionic_defs.h"
@@ -63,6 +63,10 @@ index a641f12..e15a8b0 100644
 +  char first_api_level[PROP_VALUE_MAX] = {};
 +  char hardware[PROP_VALUE_MAX] = {};
 +  char board[PROP_VALUE_MAX] = {};
++  char platform[PROP_VALUE_MAX] = {};
++  char soc_manufacturer[PROP_VALUE_MAX] = {};
++  char soc_model[PROP_VALUE_MAX] = {};
++  char clientidbase[PROP_VALUE_MAX] = {};
 +  char flavor[PROP_VALUE_MAX] = {};
 +  char description[256] = {};
 +};
@@ -70,15 +74,20 @@ index a641f12..e15a8b0 100644
 +struct DarklorPropState {
 +  bool loaded = false;
 +  bool has_keybox = false;
++  bool integrity_pif_split = false;
++  bool integrity_unified_strict = false;
 +  pid_t preload_pid = 0;
 +  int sdk = 0;
 +  bool downward_full = false;
 +  int spoof_vending_sdk = -1;     // -1 = unset (auto when !has_keybox), 0 = false, 1 = true
 +  int spoof_vending_finger = -1;  // -1 = unset, 0 = false, 1 = true
++  int force_pif_with_keybox = -1; // -1 = unset, 0 = false, 1 = true
 +  char hardware[PROP_VALUE_MAX] = {};
 +  char serialno[PROP_VALUE_MAX] = {};
 +  char board[PROP_VALUE_MAX] = {};
 +  char platform[PROP_VALUE_MAX] = {};
++  char soc_manufacturer[PROP_VALUE_MAX] = {};
++  char soc_model[PROP_VALUE_MAX] = {};
 +  char release[PROP_VALUE_MAX] = {};
 +  char security_patch[PROP_VALUE_MAX] = {};
 +  char brand[PROP_VALUE_MAX] = {};
@@ -98,6 +107,10 @@ index a641f12..e15a8b0 100644
 +  char kernel_version_short[PROP_VALUE_MAX] = {};
 +  char ril_impl[PROP_VALUE_MAX] = {};
 +  char clientidbase[PROP_VALUE_MAX] = {};
++  char telephony_operator_numeric[PROP_VALUE_MAX] = {};
++  char telephony_operator_name[PROP_VALUE_MAX] = {};
++  char telephony_country_iso[PROP_VALUE_MAX] = {};
++  char location_timezone[PROP_VALUE_MAX] = {};
 +  char hw_egl[PROP_VALUE_MAX] = {};
 +  char hw_vulkan[PROP_VALUE_MAX] = {};
 +  char hw_gralloc[PROP_VALUE_MAX] = {};
@@ -113,6 +126,40 @@ index a641f12..e15a8b0 100644
 +bool darklor_starts_with(const char* s, const char* prefix) {
 +  if (s == nullptr || prefix == nullptr) return false;
 +  return strncmp(s, prefix, strlen(prefix)) == 0;
++}
++
++bool darklor_ends_with(const char* s, const char* suffix) {
++  if (s == nullptr || suffix == nullptr) return false;
++  const size_t slen = strlen(s);
++  const size_t suflen = strlen(suffix);
++  return slen >= suflen && memcmp(s + slen - suflen, suffix, suflen) == 0;
++}
++
++bool darklor_ascii_ieq_str(const char* a, const char* b) {
++  if (a == nullptr || b == nullptr) return false;
++  while (*a != '\0' && *b != '\0') {
++    unsigned char ca = static_cast<unsigned char>(*a++);
++    unsigned char cb = static_cast<unsigned char>(*b++);
++    if (ca >= 'A' && ca <= 'Z') ca = static_cast<unsigned char>(ca - 'A' + 'a');
++    if (cb >= 'A' && cb <= 'Z') cb = static_cast<unsigned char>(cb - 'A' + 'a');
++    if (ca != cb) return false;
++  }
++  return *a == '\0' && *b == '\0';
++}
++
++bool darklor_profile_has_valid_release_fp() {
++  const char* fp = g_darklor_prop_state.fingerprint;
++  return fp[0] != '\0' && darklor_ends_with(fp, ":user/release-keys");
++}
++
++bool darklor_use_pif_split() {
++  if (!g_darklor_prop_state.has_keybox) return true;
++  if (g_darklor_prop_state.integrity_pif_split) return true;
++  if (g_darklor_prop_state.force_pif_with_keybox == 1) return true;
++  if (!darklor_profile_has_valid_release_fp()) return true;
++  if (g_darklor_prop_state.integrity_unified_strict) return false;
++  if (g_darklor_prop_state.sdk > 0 && g_darklor_prop_state.sdk != 33) return true;
++  return false;
 +}
 +
 +bool darklor_target_is_samsung() {
@@ -137,6 +184,8 @@ index a641f12..e15a8b0 100644
 +      strcmp(name, "ro.build.selinux") == 0 ||
 +      darklor_starts_with(name, "init.svc.darklor") ||
 +      darklor_starts_with(name, "init.svc_debug_pid.darklor") ||
++      strcmp(name, "init.svc.adb_root") == 0 ||
++      strcmp(name, "init.svc_debug_pid.adb_root") == 0 ||
 +      darklor_starts_with(name, "ro.darklor.") ||
 +      darklor_starts_with(name, "persist.sys.darklor.") ||
 +      darklor_starts_with(name, "sys.darklor.") ||
@@ -754,6 +803,13 @@ index a641f12..e15a8b0 100644
 +  if (darklor_kv_value(kv, "BUILD_SDK_SPOOF_MODE", mode, sizeof(mode))) {
 +    g_darklor_prop_state.downward_full = strcmp(mode, "downward_full") == 0;
 +  }
++  char integrity_mode[64] = {};
++  if (darklor_kv_value(kv, "INTEGRITY_IDENTITY_MODE", integrity_mode, sizeof(integrity_mode))) {
++    g_darklor_prop_state.integrity_pif_split =
++        darklor_ascii_ieq_str(integrity_mode, "pif_split");
++    g_darklor_prop_state.integrity_unified_strict =
++        darklor_ascii_ieq_str(integrity_mode, "unified_strict");
++  }
 +  darklor_kv_csv_safe(kv, "BUILD_NATIVE_SDK_PROP_PACKAGES",
 +                      g_darklor_prop_state.native_sdk_prop_packages,
 +                      sizeof(g_darklor_prop_state.native_sdk_prop_packages));
@@ -770,6 +826,12 @@ index a641f12..e15a8b0 100644
 +  darklor_kv_value(kv, "BUILD_PLATFORM",
 +                   g_darklor_prop_state.platform,
 +                   sizeof(g_darklor_prop_state.platform));
++  darklor_kv_value(kv, "BUILD_SOC_MANUFACTURER",
++                   g_darklor_prop_state.soc_manufacturer,
++                   sizeof(g_darklor_prop_state.soc_manufacturer));
++  darklor_kv_value(kv, "BUILD_SOC_MODEL",
++                   g_darklor_prop_state.soc_model,
++                   sizeof(g_darklor_prop_state.soc_model));
 +  darklor_kv_value(kv, "BUILD_RELEASE",
 +                   g_darklor_prop_state.release,
 +                   sizeof(g_darklor_prop_state.release));
@@ -840,6 +902,18 @@ index a641f12..e15a8b0 100644
 +  darklor_kv_value(kv, "TELEPHONY_RIL_IMPL",
 +                   g_darklor_prop_state.ril_impl,
 +                   sizeof(g_darklor_prop_state.ril_impl));
++  darklor_kv_value(kv, "TELEPHONY_OPERATOR_NUMERIC",
++                   g_darklor_prop_state.telephony_operator_numeric,
++                   sizeof(g_darklor_prop_state.telephony_operator_numeric));
++  darklor_kv_value(kv, "TELEPHONY_OPERATOR_NAME",
++                   g_darklor_prop_state.telephony_operator_name,
++                   sizeof(g_darklor_prop_state.telephony_operator_name));
++  darklor_kv_value(kv, "TELEPHONY_COUNTRY_ISO",
++                   g_darklor_prop_state.telephony_country_iso,
++                   sizeof(g_darklor_prop_state.telephony_country_iso));
++  darklor_kv_value(kv, "LOCATION_TIMEZONE",
++                   g_darklor_prop_state.location_timezone,
++                   sizeof(g_darklor_prop_state.location_timezone));
 +  darklor_kv_value(kv, "HARDWARE_EGL",
 +                   g_darklor_prop_state.hw_egl,
 +                   sizeof(g_darklor_prop_state.hw_egl));
@@ -945,9 +1019,20 @@ index a641f12..e15a8b0 100644
 +  };
 +  static constexpr const char* kHwKeys[] = {"HARDWARE", "hardware"};
 +  static constexpr const char* kBoardKeys[] = {"BOARD", "board"};
++  static constexpr const char* kPlatformKeys[] = {"PLATFORM", "platform"};
++  static constexpr const char* kSocMfrKeys[] = {
++      "SOC_MANUFACTURER", "soc_manufacturer", "socManufacturer",
++  };
++  static constexpr const char* kSocModelKeys[] = {
++      "SOC_MODEL", "soc_model", "socModel",
++  };
++  static constexpr const char* kClientIdKeys[] = {"CLIENTIDBASE", "clientidbase"};
 +  static constexpr const char* kVendingSdkKeys[] = {"spoofVendingSdk", "spoof_vending_sdk"};
 +  static constexpr const char* kVendingFingerKeys[] = {
 +      "spoofVendingFinger", "spoof_vending_finger",
++  };
++  static constexpr const char* kForcePifKeys[] = {
++      "forcePifWithKeybox", "force_pif_with_keybox",
 +  };
 +
 +  darklor_json_extract_any(json, kFpKeys, pif.fingerprint, sizeof(pif.fingerprint));
@@ -963,9 +1048,15 @@ index a641f12..e15a8b0 100644
 +  darklor_json_extract_any(json, kApiKeys, pif.first_api_level, sizeof(pif.first_api_level));
 +  darklor_json_extract_any(json, kHwKeys, pif.hardware, sizeof(pif.hardware));
 +  darklor_json_extract_any(json, kBoardKeys, pif.board, sizeof(pif.board));
++  darklor_json_extract_any(json, kPlatformKeys, pif.platform, sizeof(pif.platform));
++  darklor_json_extract_any(json, kSocMfrKeys, pif.soc_manufacturer, sizeof(pif.soc_manufacturer));
++  darklor_json_extract_any(json, kSocModelKeys, pif.soc_model, sizeof(pif.soc_model));
++  darklor_json_extract_any(json, kClientIdKeys, pif.clientidbase, sizeof(pif.clientidbase));
 +  darklor_json_extract_bool_any(json, kVendingSdkKeys, &g_darklor_prop_state.spoof_vending_sdk);
 +  darklor_json_extract_bool_any(json, kVendingFingerKeys,
 +                                &g_darklor_prop_state.spoof_vending_finger);
++  darklor_json_extract_bool_any(json, kForcePifKeys,
++                                &g_darklor_prop_state.force_pif_with_keybox);
 +  darklor_fill_pif_from_fingerprint(&pif);
 +  pif.loaded = pif.fingerprint[0] != '\0' || pif.model[0] != '\0' || pif.brand[0] != '\0';
 +  free(json);
@@ -1159,7 +1250,8 @@ index a641f12..e15a8b0 100644
 +
 +const char* darklor_match_pif_prop(const char* name) {
 +  const DarklorPifState& pif = g_darklor_prop_state.pif;
-+  if (strcmp(name, "ro.product.first_api_level") == 0) {
++  if (strcmp(name, "ro.product.first_api_level") == 0 ||
++      strcmp(name, "ro.vendor.api_level") == 0) {
 +    return darklor_pif_field(pif.first_api_level, kStockPifFirstApiLevel);
 +  }
 +  if (strcmp(name, "ro.build.product") == 0) {
@@ -1181,6 +1273,23 @@ index a641f12..e15a8b0 100644
 +  }
 +  if (strcmp(name, "ro.product.board") == 0 && pif.loaded && pif.board[0] != '\0') {
 +    return pif.board;
++  }
++  if (strcmp(name, "ro.board.platform") == 0 && pif.loaded && pif.platform[0] != '\0') {
++    return pif.platform;
++  }
++  if (strcmp(name, "ro.soc.manufacturer") == 0 && pif.loaded && pif.soc_manufacturer[0] != '\0') {
++    return pif.soc_manufacturer;
++  }
++  if (strcmp(name, "ro.soc.model") == 0 && pif.loaded && pif.soc_model[0] != '\0') {
++    return pif.soc_model;
++  }
++  if ((strcmp(name, "ro.com.google.clientidbase") == 0 ||
++       strcmp(name, "ro.com.google.clientidbase.ms") == 0 ||
++       strcmp(name, "ro.com.google.clientidbase.am") == 0 ||
++       strcmp(name, "ro.com.google.clientidbase.yt") == 0 ||
++       strcmp(name, "ro.com.google.clientidbase.gmm") == 0) &&
++      pif.loaded && pif.clientidbase[0] != '\0') {
++    return pif.clientidbase;
 +  }
 +  if (strncmp(name, "ro.product.", 11) == 0) {
 +    const char* rest = name + 11;
@@ -1233,6 +1342,34 @@ index a641f12..e15a8b0 100644
 +  return nullptr;
 +}
 +
++const char* darklor_match_env_prop(const char* name) {
++  if ((strcmp(name, "gsm.operator.numeric") == 0 ||
++       strcmp(name, "gsm.sim.operator.numeric") == 0) &&
++      g_darklor_prop_state.telephony_operator_numeric[0] != '\0') {
++    return g_darklor_prop_state.telephony_operator_numeric;
++  }
++  if ((strcmp(name, "gsm.operator.alpha") == 0 ||
++       strcmp(name, "gsm.sim.operator.alpha") == 0) &&
++      g_darklor_prop_state.telephony_operator_name[0] != '\0') {
++    return g_darklor_prop_state.telephony_operator_name;
++  }
++  if ((strcmp(name, "gsm.operator.iso-country") == 0 ||
++       strcmp(name, "gsm.sim.operator.iso-country") == 0) &&
++      g_darklor_prop_state.telephony_country_iso[0] != '\0') {
++    return g_darklor_prop_state.telephony_country_iso;
++  }
++  if (strcmp(name, "gsm.sim.state") == 0 &&
++      (g_darklor_prop_state.telephony_operator_numeric[0] != '\0' ||
++       g_darklor_prop_state.telephony_country_iso[0] != '\0')) {
++    return "READY";
++  }
++  if (strcmp(name, "persist.sys.timezone") == 0 &&
++      g_darklor_prop_state.location_timezone[0] != '\0') {
++    return g_darklor_prop_state.location_timezone;
++  }
++  return nullptr;
++}
++
 +const char* darklor_match_identity_prop(const char* name) {
 +  if ((strcmp(name, "ro.hardware") == 0 || strcmp(name, "ro.boot.hardware") == 0) &&
 +      g_darklor_prop_state.hardware[0] != '\0') {
@@ -1246,6 +1383,13 @@ index a641f12..e15a8b0 100644
 +  }
 +  if (strcmp(name, "ro.board.platform") == 0 && g_darklor_prop_state.platform[0] != '\0') {
 +    return g_darklor_prop_state.platform;
++  }
++  if (strcmp(name, "ro.soc.manufacturer") == 0 &&
++      g_darklor_prop_state.soc_manufacturer[0] != '\0') {
++    return g_darklor_prop_state.soc_manufacturer;
++  }
++  if (strcmp(name, "ro.soc.model") == 0 && g_darklor_prop_state.soc_model[0] != '\0') {
++    return g_darklor_prop_state.soc_model;
 +  }
 +  if ((strcmp(name, "ro.bootloader") == 0 || strcmp(name, "ro.boot.bootloader") == 0) &&
 +      g_darklor_prop_state.bootloader[0] != '\0') {
@@ -1358,6 +1502,9 @@ index a641f12..e15a8b0 100644
 +    if (strcmp(suffix, "tags") == 0) return "release-keys";
 +    if (strcmp(suffix, "type") == 0) return "user";
 +  }
++  if (const char* env_val = darklor_match_env_prop(name)) {
++    return env_val;
++  }
 +  return nullptr;
 +}
 +
@@ -1375,38 +1522,58 @@ index a641f12..e15a8b0 100644
 +    if (const char* vb = darklor_match_verified_boot_prop(name)) {
 +      return vb;
 +    }
-+    // Keep native libdroidguard.so aligned with Java DarkLorProfileCache (pif.json or certified stock).
++    // Stock adbd/TLS props remain discoverable (pi != nullptr) with ADB-disabled values.
++    if (strcmp(name, "init.svc.adbd") == 0) return "stopped";
++    if (strcmp(name, "init.svc_debug_pid.adbd") == 0) return "";
++    if (strcmp(name, "persist.adb.tls_server.enable") == 0) return "0";
++    if (strcmp(name, "service.adb.tls.port") == 0) return "";
++    if (strcmp(name, "persist.adb.wifi.guid") == 0) return "";
++    const bool use_pif_split = darklor_use_pif_split();
++    // Keep native libdroidguard.so aligned with Java DarkLorProfileCache:
++    // - Unified mode (keybox active + SDK 33 audited profile.kv): fall through to profile.kv.
++    // - pif_split mode (no keybox, SDK != 33, or explicit override): apply pif.json/stock only.
 +    if (darklor_is_gms_unstable_process()) {
-+      if (const char* pif_val = darklor_match_pif_prop(name)) {
-+        return pif_val;
-+      }
-+      return value;
-+    }
-+    // spoofVendingSdk / 4-layer parity for com.android.vending:
-+    // - Without keybox: pin SDK to "32" (Phonesky minSdk=32) and align fingerprint/props with pif.json.
-+    // - With keybox: keep SDK 33 while syncing security_patch & first_api_level with pif.json/KeyMint.
-+    if (darklor_is_vending_process()) {
-+      if (strcmp(name, "ro.build.version.sdk") == 0) {
-+        return darklor_should_spoof_vending_sdk() ? "32" : value;
-+      }
-+      const bool spoof_vending_fp =
-+          g_darklor_prop_state.pif.loaded &&
-+          (g_darklor_prop_state.spoof_vending_finger == 1 ||
-+           (!g_darklor_prop_state.has_keybox && g_darklor_prop_state.spoof_vending_finger != 0));
-+      if (spoof_vending_fp) {
++      if (use_pif_split) {
 +        if (const char* pif_val = darklor_match_pif_prop(name)) {
 +          return pif_val;
 +        }
-+      } else if (g_darklor_prop_state.has_keybox && g_darklor_prop_state.pif.loaded) {
-+        if ((strcmp(name, "ro.build.version.security_patch") == 0 ||
-+             strcmp(name, "ro.vendor.build.security_patch") == 0) &&
-+            g_darklor_prop_state.pif.security_patch[0] != '\0') {
-+          return g_darklor_prop_state.pif.security_patch;
-+        }
-+        if ((strcmp(name, "ro.product.first_api_level") == 0 ||
-+             strcmp(name, "ro.vendor.api_level") == 0) &&
-+            g_darklor_prop_state.pif.first_api_level[0] != '\0') {
-+          return g_darklor_prop_state.pif.first_api_level;
++        return value;
++      }
++    }
++    // Hide USB/RNDIS/ADB transport state for non-gms.unstable app UIDs (7518d45 parity).
++    if (!darklor_is_gms_unstable_process() &&
++        (strcmp(name, "sys.usb.config") == 0 ||
++         strcmp(name, "persist.sys.usb.config") == 0 ||
++         strcmp(name, "sys.usb.state") == 0)) {
++      return "mtp";
++    }
++    // spoofVendingSdk / parity for com.android.vending:
++    // - In pif_split (keyboxless or explicit override): pin SDK to "32" (if enabled) and use PIF.
++    // - In unified mode (keybox active): keep SDK 33 and fall through to unified profile.kv.
++    if (darklor_is_vending_process()) {
++      if (strcmp(name, "ro.build.version.sdk") == 0) {
++        return (use_pif_split && darklor_should_spoof_vending_sdk()) ? "32" : value;
++      }
++      if (use_pif_split) {
++        const bool spoof_vending_fp =
++            g_darklor_prop_state.pif.loaded &&
++            (g_darklor_prop_state.spoof_vending_finger == 1 ||
++             (!g_darklor_prop_state.has_keybox && g_darklor_prop_state.spoof_vending_finger != 0));
++        if (spoof_vending_fp) {
++          if (const char* pif_val = darklor_match_pif_prop(name)) {
++            return pif_val;
++          }
++        } else if (g_darklor_prop_state.has_keybox && g_darklor_prop_state.pif.loaded) {
++          if ((strcmp(name, "ro.build.version.security_patch") == 0 ||
++               strcmp(name, "ro.vendor.build.security_patch") == 0) &&
++              g_darklor_prop_state.pif.security_patch[0] != '\0') {
++            return g_darklor_prop_state.pif.security_patch;
++          }
++          if ((strcmp(name, "ro.product.first_api_level") == 0 ||
++               strcmp(name, "ro.vendor.api_level") == 0) &&
++              g_darklor_prop_state.pif.first_api_level[0] != '\0') {
++            return g_darklor_prop_state.pif.first_api_level;
++          }
 +        }
 +      }
 +    }
@@ -1477,7 +1644,7 @@ index a641f12..e15a8b0 100644
  // This is public because it was exposed in the NDK. As of 2017-01, ~60 apps reference this symbol.
  // It is set to nullptr and never modified.
  __BIONIC_WEAK_VARIABLE_FOR_NATIVE_BRIDGE
-@@ -65,27 +1334,44 @@
+@@ -65,27 +1695,44 @@
  }
  
  __BIONIC_WEAK_FOR_NATIVE_BRIDGE
@@ -1525,7 +1692,7 @@ index a641f12..e15a8b0 100644
  
  __BIONIC_WEAK_FOR_NATIVE_BRIDGE
  int __system_property_update(prop_info* pi, const char* value, unsigned int len) {
-@@ -126,6 +1412,8 @@
+@@ -126,6 +1773,8 @@
  }
  
  __BIONIC_WEAK_FOR_NATIVE_BRIDGE

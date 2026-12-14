@@ -207,9 +207,9 @@ public class IntegrityAuditTab : UserControl
         var report = await _inspector.InspectFileAsync(path, checkOnlineCrl: checkOnlineCrl, ct: ct);
         LastKeyboxReport = report;
         _statusLabel.Text = report.Summary;
-        _statusLabel.ForeColor = report.Verdict == KeyboxVerdict.ValidHardware
+        _statusLabel.ForeColor = report.Verdict == KeyboxVerdict.ValidHardware && !report.IsBootloaderUnlocked
             ? Color.FromArgb(74, 222, 128)
-            : (report.Verdict is KeyboxVerdict.Revoked or KeyboxVerdict.Expired or KeyboxVerdict.KeyMismatch or KeyboxVerdict.InvalidChain or KeyboxVerdict.Malformed
+            : (report.IsBootloaderUnlocked || report.Verdict is KeyboxVerdict.UnlockedBootloader or KeyboxVerdict.Revoked or KeyboxVerdict.Expired or KeyboxVerdict.KeyMismatch or KeyboxVerdict.InvalidChain or KeyboxVerdict.Malformed
                 ? Color.FromArgb(248, 113, 113)
                 : Color.FromArgb(251, 191, 36));
         if (IsHandleCreated && !IsDisposed)
@@ -225,6 +225,10 @@ public class IntegrityAuditTab : UserControl
         sb.AppendLine($"Type / Level   : {(r.IsRkp ? "RKP (KeyMint 3.0)" : "Factory Batch (KM 4.1)")} · {r.SecurityLevel}");
         sb.AppendLine($"Root Authority : {r.RootAuthority}");
         sb.AppendLine($"Google CRL     : {(r.RevocationChecked ? (r.AnyRevoked ? "REVOKED" : "CLEAN (not revoked)") : "OFFLINE (not checked)")}");
+        if (r.IsBootloaderUnlocked)
+            sb.AppendLine($"Bootloader     : UNLOCKED ({r.BootState ?? "orange/unverified"}) — INELIGIBLE for Play Integrity!");
+        if (!string.IsNullOrEmpty(r.RkpStatus))
+            sb.AppendLine($"RKP Status     : {r.RkpStatus}{(string.Equals(r.RkpStatus, "NOT_APPROVED", StringComparison.OrdinalIgnoreCase) ? " (usable for DEVICE testing, not STRONG)" : "")}");
         if (r.EarliestNotAfterUtc.HasValue)
             sb.AppendLine($"Expires (UTC)  : {r.EarliestNotAfterUtc.Value:yyyy-MM-dd HH:mm:ss}Z ({(r.EarliestNotAfterUtc.Value - DateTimeOffset.UtcNow).TotalDays:F1} days left)");
         if (!string.IsNullOrEmpty(r.VerifiedBootHash))
@@ -281,7 +285,7 @@ public class IntegrityAuditTab : UserControl
         using var dlg = new OpenFileDialog { Filter = "Keybox XML|*.xml" };
         if (dlg.ShowDialog() != DialogResult.OK) return;
         var kbReport = await InspectKeyboxFileAsync(dlg.FileName);
-        if (kbReport.Verdict is KeyboxVerdict.Revoked or KeyboxVerdict.Expired or KeyboxVerdict.KeyMismatch or KeyboxVerdict.InvalidChain or KeyboxVerdict.Malformed)
+        if (!kbReport.IsEligibleForPlayIntegrity)
         {
             var ans = MessageBox.Show(
                 $"Keybox báo trạng thái {kbReport.Verdict} ({kbReport.Summary}).\nVẫn tiếp tục nạp lên máy?",

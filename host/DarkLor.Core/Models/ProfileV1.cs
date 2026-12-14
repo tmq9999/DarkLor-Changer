@@ -27,7 +27,7 @@ public sealed record ProfileV1
         Meta = new ProfileMeta { SchemaVersion = 1, ProfileId = Guid.NewGuid().ToString(), CreatedUtc = DateTimeOffset.UtcNow.ToString("O"), PresetName = "sample", WidevineSeed = new string('a', 64), BootId = Guid.NewGuid().ToString(), VerifiedBootHash = new string('b', 64) },
         Build = new BuildInfo { SdkSpoofMode = SdkSpoofMode.StrictMatch, Brand = "Xiaomi", Manufacturer = "Xiaomi", Model = "24129PN74G", MarketName = "Xiaomi 15", Device = "dada", Product = "dada_global", Board = "sun", Hardware = "qcom", Platform = "sun", SocManufacturer = "Qualcomm", SocModel = "SM8750", Bootloader = "unknown", Baseband = "MPSS.DE.7.0-01189.2-LANAI_GEN_PACK-1.69396.16", Release = "15", Sdk = 35, FirstApiLevel = 35, SecurityPatch = "2026-11-01", BuildId = "AQ3A.240812.002", DisplayId = "AQ3A.240812.002 release-keys", Incremental = "OS2.0.205.0.VOCMIXM", Description = "dada_global-user 15 AQ3A.240812.002 OS2.0.205.0.VOCMIXM release-keys", Flavor = "dada_global-user", Host = "pangu-build-component-system-712041", Date = "Sun Nov 1 08:15:00 UTC 2026", DateUtc = "1793520900", Fingerprint = "Xiaomi/dada_global/dada:15/AQ3A.240812.002/OS2.0.205.0.VOCMIXM:user/release-keys" },
         Hardware = new HardwareInfo { SerialNo = "SAMPLE123", CpuHardware = "Qualcomm Technologies, Inc SM8750", CpuModelName = "Qualcomm Oryon", CpuAbiFeatures = "arm64-v8a neon aes pmull sha1 sha2 crc32", CpuImplementer = "0x51", CpuPartLittle = "0x001", CpuPartBig = "0x001", CpuVariant = "0x2", CpuRevision = "1", MemTotalMb = 12288, SocFamily = "Snapdragon", SocMachine = "SM8750", SocRevision = "2.0", SocId = "618", KernelRelease = "6.6.118-android15-8-ge56cf6b09cca-ab15511674-4k", KernelVersion = "#1 SMP PREEMPT Sun Nov 1 08:15:00 UTC 2026", GlVendor = "Qualcomm", GlRenderer = "Adreno (TM) 830", GlVersion = "OpenGL ES 3.2 V@0800.0", VkVendorId = "0x5143", VkDeviceId = "0x27f66a", VkDeviceName = "Adreno (TM) 830", HwEgl = "adreno", HwVulkan = "adreno", HwGralloc = "sun", HwKeystore = "default", SensorDefaultVendor = "Qualcomm", SensorVendorMap = new Dictionary<string,string>{{"accelerometer","Qualcomm"}} },
-        Telephony = new TelephonyInfo { Enabled = true, SimCount = 1, Imei0 = "359401054995128", Imsi = "302652123456789", Iccid = "89930265212345678901", PhoneNumber = "+15551234567", SimCountryIso = "ca", SimOperatorNumeric = "302652", SimOperatorName = "BC Tel Mobility", NetCountryIso = "ca", NetOperatorNumeric = "302652", NetOperatorName = "BC Tel Mobility", NetworkType = "LTE", RilImpl = "Qualcomm RIL 1.0" },
+        Telephony = new TelephonyInfo { Enabled = true, SimCount = 1, Imei0 = "359401054995128", Imsi = "302652123456789", Iccid = "89930265212345678901", PhoneNumber = "+15551234567", SimCountryIso = "ca", SimOperatorNumeric = "302652", SimOperatorName = "BC Tel Mobility", NetCountryIso = "ca", NetOperatorNumeric = "302652", NetOperatorName = "BC Tel Mobility", NetworkType = "LTE", RilImpl = "Qualcomm RIL 1.0", CarrierId = 1839 },
         Network = new NetworkInfo { WifiMac = "02:11:22:33:44:55", WifiSsid = "HomeWifi", WifiBssid = "02:aa:bb:cc:dd:ee", WifiScanSynthetic = [], BtMac = "02:66:77:88:99:aa", BtName = "Xiaomi 15" },
         Location = new LocationInfo { Enabled = true, Latitude = 43.7, Longitude = -79.4, Altitude = 100, AccuracyM = 5, JitterM = 2, GnssSatellites = 10, Timezone = "America/Toronto", Locale = "en-US" },
         Identifiers = new IdentifierInfo { AndroidIdMode = "per_package_hmac", AndroidIdSeed = "0123456789abcdef", DeviceName = "Xiaomi 15", HideAdb = true, HideDevOptions = true, HidePackages = [] },
@@ -65,6 +65,7 @@ public sealed record BuildInfo
     public required int Sdk { get; init; }
     public required SdkSpoofMode SdkSpoofMode { get; init; }
     public IReadOnlyList<string> NativeSdkPropPackages { get; init; } = [];
+    public IReadOnlyList<string> JavaSdkAllowlist { get; init; } = [];
     public required int FirstApiLevel { get; init; }
     public required string SecurityPatch { get; init; }
     public required string BuildId { get; init; }
@@ -127,6 +128,7 @@ public sealed record TelephonyInfo
     public string NetOperatorName { get; init; } = string.Empty;
     public string NetworkType { get; init; } = string.Empty;
     public string RilImpl { get; init; } = string.Empty;
+    public int CarrierId { get; init; }
 }
 
 public sealed record NetworkInfo
@@ -157,6 +159,7 @@ public sealed record IdentifierInfo
     public string AndroidIdMode { get; init; } = string.Empty;
     public string AndroidIdSeed { get; init; } = string.Empty;
     public string DeviceName { get; init; } = string.Empty;
+    public string IntegrityIdentityMode { get; init; } = "unified";
     public bool HideAdb { get; init; }
     public bool HideDevOptions { get; init; }
     public IReadOnlyList<string> HidePackages { get; init; } = [];

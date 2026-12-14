@@ -639,6 +639,67 @@ bool IsSafeAsciiInput(std::string_view sv) {
     return true;
 }
 
+bool IsSafeSettingLabel(std::string_view sv) {
+    if (sv.empty() || sv.size() > 128 || sv.front() == '-') return false;
+    bool has_non_space = false;
+    for (const unsigned char c : sv) {
+        if (c < 0x20 || c >= 0x7f) return false;
+        if (c == '`' || c == '$' || c == '\\' || c == ';' || c == '|' || c == '&' || c == '<' || c == '>') {
+            return false;
+        }
+        if (c != ' ') has_non_space = true;
+    }
+    return has_non_space;
+}
+
+bool ApplyRuntimeTimezone(const std::string& tz, const ProcessRunner& runner,
+                          const std::string& settings_bin, int timeout_ms) {
+    if (!IsValidTimezone(tz)) return false;
+#ifdef __ANDROID__
+    const bool prop_ok = android::base::SetProperty("persist.sys.timezone", tz);
+#else
+    const bool prop_ok = true;
+#endif
+    const CommandResult auto_tz =
+        runner.run({settings_bin, "put", "global", "auto_time_zone", "0"}, timeout_ms, false);
+    return prop_ok && auto_tz.ok;
+}
+
+void ApplyRuntimeProfileSettings(const std::map<std::string, std::string>& parsed_kv,
+                                 const ProcessRunner& runner,
+                                 const std::string& settings_bin,
+                                 int timeout_ms,
+                                 std::map<std::string, std::string>* out_data) {
+    auto kv_get = [&](const char* key) -> std::string {
+        const auto it = parsed_kv.find(key);
+        return (it != parsed_kv.end()) ? it->second : std::string{};
+    };
+
+    const std::string tz = kv_get("LOCATION_TIMEZONE");
+    if (!tz.empty()) {
+        (*out_data)["timezone_applied"] =
+            ApplyRuntimeTimezone(tz, runner, settings_bin, timeout_ms) ? "true" : "false";
+    }
+
+    std::string dev_name = kv_get("IDENTIFIERS_DEVICE_NAME");
+    if (dev_name.empty()) dev_name = kv_get("BUILD_MODEL");
+    if (!dev_name.empty()) {
+        const bool ok = IsSafeSettingLabel(dev_name) &&
+                        runner.run({settings_bin, "put", "global", "device_name", dev_name},
+                                   timeout_ms, false).ok;
+        (*out_data)["device_name_applied"] = ok ? "true" : "false";
+    }
+
+    std::string bt_name = kv_get("NETWORK_BLUETOOTH_NAME");
+    if (bt_name.empty()) bt_name = dev_name;
+    if (!bt_name.empty()) {
+        const bool ok = IsSafeSettingLabel(bt_name) &&
+                        runner.run({settings_bin, "put", "secure", "bluetooth_name", bt_name},
+                                   timeout_ms, false).ok;
+        (*out_data)["bluetooth_name_applied"] = ok ? "true" : "false";
+    }
+}
+
 bool ApplyUsbModeDefault(const std::string& mode, const ProcessRunner& runner,
                          const std::string& settings_bin, int timeout_ms) {
 #ifdef __ANDROID__
@@ -954,6 +1015,9 @@ RpcResponse RpcSession::Dispatch(const RpcRequest& request) {
              !AtomicWriteFile(CachePath("profile.json"), PayloadValue(request, "profile_json"), 0600))) {
             return Error(request, "ERR_IO");
         }
+        ApplyRuntimeProfileSettings(*parsed, options_.process_runner, options_.settings_bin,
+                                    options_.cmd_timeout_ms, &response.data);
+        response.data["locale_preserved"] = "true";
         response.data["written"] = "profile.json,profile.kv";
     } else if (request.cmd == "WIPE_CLEAN" || request.cmd == "APPLY_AND_REBOOT") {
         WipeSpec spec;
@@ -962,6 +1026,15 @@ RpcResponse RpcSession::Dispatch(const RpcRequest& request) {
             return Error(request, "ERR_BAD_PAYLOAD");
         }
         spec.wipe_packages = SplitList(PayloadValue(request, "wipe_packages"));
+        static constexpr const char* kStandardExtraResetPackages[] = {
+            "com.google.android.apps.subscriptions.red",
+        };
+        for (const char* pkg : kStandardExtraResetPackages) {
+            if (std::find(spec.wipe_packages.begin(), spec.wipe_packages.end(), pkg) ==
+                spec.wipe_packages.end()) {
+                spec.wipe_packages.emplace_back(pkg);
+            }
+        }
         spec.uninstall_packages = SplitList(PayloadValue(request, "uninstall_packages"));
         spec.exempt_packages = {"com.android.adbkeyboard", "com.darklor.audit"};
         for (const auto& extra_exempt : SplitList(PayloadValue(request, "exempt_packages"))) {
@@ -1066,19 +1139,14 @@ RpcResponse RpcSession::Dispatch(const RpcRequest& request) {
             response.data["wiped_paths"] = U64ToString(exec_res.wiped_paths);
             response.data["failed_actions"] = U64ToString(exec_res.failed_actions);
 
-            // 4. Persist timezone from profile.kv when present; never mutate system UI language.
+            // 4. Persist timezone, device_name, and bluetooth_name from profile.kv; never mutate system UI language.
             if (!parsed_kv.has_value()) {
                 parsed_kv = ReadProfileKvFile(kv_path.c_str());
             }
-#ifdef __ANDROID__
             if (parsed_kv.has_value()) {
-                const auto tz_it = parsed_kv->find("LOCATION_TIMEZONE");
-                if (tz_it != parsed_kv->end() && !tz_it->second.empty()) {
-                    response.data["timezone_applied"] =
-                        android::base::SetProperty("persist.sys.timezone", tz_it->second) ? "true" : "false";
-                }
+                ApplyRuntimeProfileSettings(*parsed_kv, options_.process_runner, options_.settings_bin,
+                                            options_.cmd_timeout_ms, &response.data);
             }
-#endif
             response.data["locale_preserved"] = "true";
 
             // 5. Flush filesystem buffers cleanly before rebooting so profile & proxy state survive.
@@ -1255,12 +1323,13 @@ RpcResponse RpcSession::Dispatch(const RpcRequest& request) {
         if (!write_err.empty()) {
             return Error(request, write_err);
         }
-#ifdef __ANDROID__
         if (const auto tz_it = updates.find("LOCATION_TIMEZONE"); tz_it != updates.end()) {
             response.data["timezone_applied"] =
-                android::base::SetProperty("persist.sys.timezone", tz_it->second) ? "true" : "false";
+                ApplyRuntimeTimezone(tz_it->second, options_.process_runner, options_.settings_bin,
+                                     options_.cmd_timeout_ms)
+                    ? "true"
+                    : "false";
         }
-#endif
         response.data["locale_preserved"] = "true";
         response.data["applied"] = "true";
         response.data["profile_updated"] = "true";

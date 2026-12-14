@@ -766,6 +766,158 @@ void TestSetAndClearKeyboxLifecycle() {
     CleanupSandboxDir(dir);
 }
 
+void TestRuntimeProfileSettingsPersistenceAndSafety() {
+    const std::string dir = MakeSandboxDir("rtsettings");
+    const std::string secret(64, 'g');
+    MockRuntime mock;
+
+    darklor::RpcSessionOptions opts;
+    opts.cache_dir = dir;
+    opts.process_runner = mock.Runner();
+    opts.reboot_trigger = []() { return true; };
+    darklor::RpcSession session(secret, opts);
+    Authenticate(session, secret);
+
+    auto has_exact_argv = [&](const std::vector<std::string>& expected) {
+        return std::find(mock.ran_argvs.begin(), mock.ran_argvs.end(), expected) != mock.ran_argvs.end();
+    };
+
+    // 1. SET_PROFILE applies auto_time_zone=0, global device_name, and secure bluetooth_name via argv.
+    const std::string kv_full = darklor::SerializeProfileKv({
+        {"BUILD_BRAND", "Xiaomi"},
+        {"BUILD_MODEL", "2602DPT53G"},
+        {"IDENTIFIERS_DEVICE_NAME", "Xiaomi 17T"},
+        {"NETWORK_BLUETOOTH_NAME", "Xiaomi 17T BT"},
+        {"LOCATION_TIMEZONE", "America/New_York"},
+    });
+    const auto r1 = session.Dispatch(darklor::RpcRequest{"rt1", "SET_PROFILE", {{"profile_kv", kv_full}}, {}});
+    Check(r1.ok, "SET_PROFILE with full runtime settings succeeds");
+    Check(r1.data.at("timezone_applied") == "true", "SET_PROFILE reports timezone_applied=true");
+    Check(r1.data.at("device_name_applied") == "true", "SET_PROFILE reports device_name_applied=true");
+    Check(r1.data.at("bluetooth_name_applied") == "true", "SET_PROFILE reports bluetooth_name_applied=true");
+    Check(r1.data.at("locale_preserved") == "true", "SET_PROFILE reports locale_preserved=true");
+    Check(has_exact_argv({"/system/bin/settings", "put", "global", "auto_time_zone", "0"}),
+          "SET_PROFILE disables auto_time_zone via settings argv");
+    Check(has_exact_argv({"/system/bin/settings", "put", "global", "device_name", "Xiaomi 17T"}),
+          "SET_PROFILE sets global device_name with space via argv array");
+    Check(has_exact_argv({"/system/bin/settings", "put", "secure", "bluetooth_name", "Xiaomi 17T BT"}),
+          "SET_PROFILE sets secure bluetooth_name via argv array");
+
+    // 2. Fallback chain: missing IDENTIFIERS_DEVICE_NAME & NETWORK_BLUETOOTH_NAME fall back to BUILD_MODEL.
+    mock.ran_argvs.clear();
+    const std::string kv_fallback = darklor::SerializeProfileKv({
+        {"BUILD_MODEL", "2602DPT53G"},
+    });
+    const auto r2 = session.Dispatch(darklor::RpcRequest{"rt2", "SET_PROFILE", {{"profile_kv", kv_fallback}}, {}});
+    Check(r2.ok && r2.data.at("device_name_applied") == "true" && r2.data.at("bluetooth_name_applied") == "true",
+          "SET_PROFILE falls back to BUILD_MODEL for device_name and bluetooth_name");
+    Check(has_exact_argv({"/system/bin/settings", "put", "global", "device_name", "2602DPT53G"}),
+          "device_name falls back to BUILD_MODEL");
+    Check(has_exact_argv({"/system/bin/settings", "put", "secure", "bluetooth_name", "2602DPT53G"}),
+          "bluetooth_name falls back to BUILD_MODEL");
+    Check(r2.data.find("timezone_applied") == r2.data.end(),
+          "timezone_applied omitted when LOCATION_TIMEZONE absent");
+
+    // 3. APPLY_AND_REBOOT (Change Device) applies timezone + device_name + bluetooth_name fallback.
+    mock.ran_argvs.clear();
+    const std::string kv_change = darklor::SerializeProfileKv({
+        {"BUILD_MODEL", "2602DPT53G"},
+        {"IDENTIFIERS_DEVICE_NAME", "Xiaomi 17T"},
+        {"LOCATION_TIMEZONE", "Europe/Berlin"},
+    });
+    const auto r3 = session.Dispatch(darklor::RpcRequest{
+        "rt3", "APPLY_AND_REBOOT", {{"mode", "standard"}, {"profile_kv", kv_change}}, {}});
+    Check(r3.ok && r3.data.at("rebooting") == "true", "APPLY_AND_REBOOT succeeds");
+    Check(r3.data.at("timezone_applied") == "true", "APPLY_AND_REBOOT reports timezone_applied=true");
+    Check(r3.data.at("device_name_applied") == "true", "APPLY_AND_REBOOT reports device_name_applied=true");
+    Check(r3.data.at("bluetooth_name_applied") == "true", "APPLY_AND_REBOOT reports bluetooth_name_applied=true");
+    Check(has_exact_argv({"/system/bin/settings", "put", "global", "auto_time_zone", "0"}),
+          "APPLY_AND_REBOOT disables auto_time_zone");
+    Check(has_exact_argv({"/system/bin/settings", "put", "global", "device_name", "Xiaomi 17T"}),
+          "APPLY_AND_REBOOT sets global device_name");
+    Check(has_exact_argv({"/system/bin/settings", "put", "secure", "bluetooth_name", "Xiaomi 17T"}),
+          "APPLY_AND_REBOOT bluetooth_name falls back to IDENTIFIERS_DEVICE_NAME");
+
+    // 4. HOT_UPDATE_LOCATION updates timezone + disables auto_time_zone.
+    mock.ran_argvs.clear();
+    const auto r4 = session.Dispatch(darklor::RpcRequest{
+        "rt4", "HOT_UPDATE_LOCATION", {{"timezone", "Asia/Tokyo"}}, {}});
+    Check(r4.ok && r4.data.at("timezone_applied") == "true", "HOT_UPDATE_LOCATION reports timezone_applied=true");
+    Check(has_exact_argv({"/system/bin/settings", "put", "global", "auto_time_zone", "0"}),
+          "HOT_UPDATE_LOCATION disables auto_time_zone");
+
+    // 5. Reject shell metachars / leading dash in device_name without executing settings put.
+    mock.ran_argvs.clear();
+    const std::string kv_unsafe = darklor::SerializeProfileKv({
+        {"BUILD_MODEL", "-flag"},
+        {"IDENTIFIERS_DEVICE_NAME", "Xiaomi;id"},
+        {"LOCATION_TIMEZONE", "America/Chicago"},
+    });
+    const auto r5 = session.Dispatch(darklor::RpcRequest{"rt5", "SET_PROFILE", {{"profile_kv", kv_unsafe}}, {}});
+    Check(r5.ok, "SET_PROFILE writes profile cleanly even when unsafe display label skipped");
+    Check(r5.data.at("timezone_applied") == "true", "valid timezone still applied");
+    Check(r5.data.at("device_name_applied") == "false", "unsafe device_name rejected");
+    Check(r5.data.at("bluetooth_name_applied") == "false", "unsafe fallback bluetooth_name rejected");
+    Check(mock.ran_argvs.size() == 1 &&
+              has_exact_argv({"/system/bin/settings", "put", "global", "auto_time_zone", "0"}),
+          "unsafe device_name/bluetooth_name never invokes settings put");
+
+    CleanupSandboxDir(dir);
+}
+
+void TestStandardResetListIncludesGoogleOneAndNoContentCliAvc() {
+    const std::string dir = MakeSandboxDir("reset_g1");
+    const std::string secret(64, 'h');
+    MockRuntime mock;
+
+    darklor::RpcSessionOptions opts;
+    opts.cache_dir = dir;
+    opts.process_runner = mock.Runner();
+    opts.reboot_trigger = []() { return true; };
+    darklor::RpcSession session(secret, opts);
+    Authenticate(session, secret);
+
+    auto any_content_call = [&]() {
+        return std::any_of(mock.ran_argvs.begin(), mock.ran_argvs.end(), [](const std::vector<std::string>& argv) {
+            return !argv.empty() && argv[0].find("content") != std::string::npos;
+        });
+    };
+
+    // 1. SET_PROFILE / APPLY_AND_REBOOT must NOT invoke /system/bin/content (avoids zygote_exec SELinux AVCs).
+    mock.ran_argvs.clear();
+    const std::string kv_xiaomi = darklor::SerializeProfileKv({
+        {"BUILD_BRAND", "Xiaomi"},
+        {"BUILD_MODEL", "2602DPT53G"},
+        {"PROP_RO_COM_GOOGLE_CLIENTIDBASE", "android-xiaomi"},
+        {"IDENTIFIERS_DEVICE_NAME", "Xiaomi 17T"},
+        {"LOCATION_TIMEZONE", "Asia/Ho_Chi_Minh"},
+    });
+    const auto r_set = session.Dispatch(darklor::RpcRequest{"g1s", "SET_PROFILE", {{"profile_kv", kv_xiaomi}}, {}});
+    Check(r_set.ok, "SET_PROFILE succeeds without invoking /system/bin/content");
+    Check(!any_content_call(), "SET_PROFILE never spawns /system/bin/content");
+
+    mock.ran_argvs.clear();
+    const auto r_apply = session.Dispatch(darklor::RpcRequest{
+        "g1a", "APPLY_AND_REBOOT", {{"mode", "standard"}, {"profile_kv", kv_xiaomi}}, {}});
+    Check(r_apply.ok && r_apply.data.at("rebooting") == "true", "APPLY_AND_REBOOT succeeds without /system/bin/content");
+    Check(!any_content_call(), "APPLY_AND_REBOOT never spawns /system/bin/content");
+
+    // 2. Standard WIPE_CLEAN reset list includes com.google.android.apps.subscriptions.red (deduped & exempt-aware).
+    const auto rw_base = session.Dispatch(darklor::RpcRequest{"pw1", "WIPE_CLEAN", {{"mode", "standard"}}, {}});
+    const auto rw_dup = session.Dispatch(darklor::RpcRequest{
+        "pw2", "WIPE_CLEAN", {{"mode", "standard"}, {"wipe_packages", "com.google.android.apps.subscriptions.red"}}, {}});
+    const auto rw_exempt = session.Dispatch(darklor::RpcRequest{
+        "pw3", "WIPE_CLEAN", {{"mode", "standard"}, {"exempt_packages", "com.google.android.apps.subscriptions.red"}}, {}});
+    Check(rw_base.ok && rw_dup.ok && rw_exempt.ok, "WIPE_CLEAN standard/dup/exempt variants succeed");
+    const auto n_base = darklor::ParseUlong(rw_base.data.at("planned_actions"), 0);
+    const auto n_dup = darklor::ParseUlong(rw_dup.data.at("planned_actions"), 0);
+    const auto n_exempt = darklor::ParseUlong(rw_exempt.data.at("planned_actions"), 0);
+    Check(n_dup == n_base, "com.google.android.apps.subscriptions.red already included in standard WIPE_CLEAN reset list");
+    Check(n_exempt + 1 == n_base, "exempting com.google.android.apps.subscriptions.red reduces planned_actions by 1");
+
+    CleanupSandboxDir(dir);
+}
+
 }  // namespace
 
 int main() {
@@ -778,6 +930,8 @@ int main() {
     TestDaemonPolishFixes();
     TestRealProcessExecSubprocessControls();
     TestSetAndClearKeyboxLifecycle();
+    TestRuntimeProfileSettingsPersistenceAndSafety();
+    TestStandardResetListIncludesGoogleOneAndNoContentCliAvc();
     if (g_failures == 0) {
         std::cout << "test_daemon_ops: all tests passed\n";
         return EXIT_SUCCESS;
