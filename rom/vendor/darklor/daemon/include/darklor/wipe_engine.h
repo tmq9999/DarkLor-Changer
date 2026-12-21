@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <functional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -30,6 +31,7 @@ bool RunCommandWithTimeout(const char* exe_path, char* const argv[], int timeout
 std::vector<std::string> BuildWipePlan(const WipeSpec& spec, const std::vector<std::string>& installed_3p);
 WipeExecResult ExecuteWipePlan(const WipeSpec& spec,
                                const std::vector<std::string>& installed_3p,
-                               std::string_view root_prefix = {});
+                               std::string_view root_prefix = {},
+                               std::function<bool(const char* op, const std::string& pkg)> pm_executor = {});
 
 }  // namespace darklor

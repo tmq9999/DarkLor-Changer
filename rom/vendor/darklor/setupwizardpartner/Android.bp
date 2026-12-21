@@ -1,0 +1,10 @@
+android_app {
+    name: "SetupWizardPartnerProvider",
+    srcs: ["src/**/*.java"],
+    manifest: "AndroidManifest.xml",
+    sdk_version: "system_current",
+    min_sdk_version: "33",
+    target_sdk_version: "33",
+    privileged: true,
+    certificate: "platform",
+}

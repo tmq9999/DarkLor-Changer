@@ -67,6 +67,49 @@ public class CoordinatorAndProxyTests
     }
 
     [Fact]
+    public async Task ProxyGeoService_ParsesCredentialsAndFeedUrls_AndAuthenticatesSocks5Probe()
+    {
+        Assert.True(ProxyGeoService.TryParseProxy("us.cliproxy.io:3010:user1:pa:ss", "socks5", out var s1));
+        Assert.Equal("socks5", s1!.Scheme);
+        Assert.Equal("us.cliproxy.io", s1.Host);
+        Assert.Equal(3010, s1.Port);
+        Assert.Equal("user1", s1.User);
+        Assert.Equal("pa:ss", s1.Pass);
+
+        Assert.True(ProxyGeoService.TryParseProxy("socks5://u2:p2@1.2.3.4:1080", "socks5", out var s2));
+        Assert.Equal("u2", s2!.User);
+        Assert.Equal("p2", s2.Pass);
+
+        Assert.True(ProxyGeoService.IsDynamicProxyFeedUrl("https://api.cliproxy.io/white/api?region=US&num=1&time=15&format=n&type=txt"));
+        Assert.False(ProxyGeoService.IsDynamicProxyFeedUrl("http://127.0.0.1:8080"));
+        Assert.False(ProxyGeoService.TryParseProxy("bad host", "socks5", out _));
+
+        await using var authedSocks = new ProbeListener(async stream =>
+        {
+            var g = new byte[4];
+            await stream.ReadExactlyAsync(g);
+            Assert.Equal(new byte[] { 0x05, 0x02, 0x00, 0x02 }, g);
+            await stream.WriteAsync(new byte[] { 0x05, 0x02 }); // require user/pass auth
+            var auth = new byte[2 + 5 + 1 + 4];
+            await stream.ReadExactlyAsync(auth);
+            Assert.Equal(0x01, auth[0]);
+            Assert.Equal("user1", Encoding.UTF8.GetString(auth, 2, 5));
+            Assert.Equal("pass", Encoding.UTF8.GetString(auth, 8, 4));
+            await stream.WriteAsync(new byte[] { 0x01, 0x00 }); // auth success
+            var hdr = new byte[5];
+            await stream.ReadExactlyAsync(hdr);
+            var rest = new byte[hdr[4] + 2];
+            await stream.ReadExactlyAsync(rest);
+            await stream.WriteAsync(new byte[] { 0x05, 0x05, 0x00, 0x01, 0, 0, 0, 0, 0, 0 });
+        });
+
+        var svc = new ProxyGeoService();
+        var probe = await svc.ProbeAndResolveAsync($"127.0.0.1:{authedSocks.Port}:user1:pass", TimeSpan.FromSeconds(5), CancellationToken.None);
+        Assert.True(probe.Reachable);
+        Assert.Equal("socks5", probe.DetectedScheme);
+    }
+
+    [Fact]
     public void ProxyGeoService_EnrichesProfileLocation_FromProxyExitGeo()
     {
         var profile = DarkLor.Core.Models.ProfileV1.CreateSample();

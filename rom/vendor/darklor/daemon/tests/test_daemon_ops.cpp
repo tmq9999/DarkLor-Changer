@@ -1,3 +1,4 @@
+#include "darklor/backup_stream.h"
 #include "darklor/darklor_num.h"
 #include "darklor/early_init.h"
 #include "darklor/process_exec.h"
@@ -9,6 +10,7 @@
 #include <algorithm>
 #include <cerrno>
 #include <cstdlib>
+#include <cstring>
 #include <fcntl.h>
 #include <iostream>
 #include <map>
@@ -703,8 +705,8 @@ void TestBackupAndRestoreFailClosed() {
     Check(ReadTextFile(kv_path) == orig_kv, "RESTORE_STREAM restores exact profile.kv");
     Check(ReadTextFile(dir + "/pif.json") == orig_pif && FileMode(dir + "/pif.json") == 0644,
           "RESTORE_STREAM restores pif.json with 0644 perms");
-    Check(ReadTextFile(dir + "/keybox.xml") == orig_kb && FileMode(dir + "/keybox.xml") == 0644,
-          "RESTORE_STREAM restores keybox.xml with 0644 perms");
+    Check(ReadTextFile(dir + "/keybox.xml") == orig_kb && FileMode(dir + "/keybox.xml") == 0640,
+          "RESTORE_STREAM restores keybox.xml with 0640 root:keystore perms");
     Check(!PathExists(dir + "/proxy.conf"), "RESTORE_STREAM removes stale optional file absent from backup");
 
     CleanupSandboxDir(dir);
@@ -799,7 +801,7 @@ void TestSetAndClearKeyboxLifecycle() {
     const auto bad_set = session.Dispatch(darklor::RpcRequest{"k2", "SET_KEYBOX", {}, {}});
     Check(!bad_set.ok && bad_set.error_code == "ERR_BAD_PAYLOAD", "empty SET_KEYBOX rejected");
 
-    // Valid SET_KEYBOX installs keybox.xml 0644.
+    // Valid SET_KEYBOX installs keybox.xml 0640 (root:keystore so shell UID 2000 cannot read private keys).
     const std::string sample_xml = "<AndroidAttestation><NumberOfKeyboxes>1</NumberOfKeyboxes></AndroidAttestation>";
     darklor::RpcRequest set_req;
     set_req.id = "k3";
@@ -807,8 +809,11 @@ void TestSetAndClearKeyboxLifecycle() {
     set_req.stream.assign(sample_xml.begin(), sample_xml.end());
     const auto set_ok = session.Dispatch(set_req);
     Check(set_ok.ok && set_ok.data.at("installed") == "true", "SET_KEYBOX installs keybox.xml");
-    Check(PathExists(dir + "/keybox.xml") && FileMode(dir + "/keybox.xml") == 0644,
-          "keybox.xml written with 0644 perms");
+    Check(PathExists(dir + "/keybox.xml") && FileMode(dir + "/keybox.xml") == 0640,
+          "keybox.xml written with 0640 perms");
+    Check(PathExists(dir + "/ks/pending_attest_purge") && FileMode(dir + "/ks/pending_attest_purge") == 0660,
+          "SET_KEYBOX stages ks/pending_attest_purge with 0660 perms");
+    ::unlink((dir + "/ks/pending_attest_purge").c_str());
 
     const auto st1 = session.Dispatch(darklor::RpcRequest{"k4", "STATUS", {}, {}});
     Check(st1.ok && st1.data.at("keybox_present") == "true", "STATUS reports keybox_present=true");
@@ -818,6 +823,8 @@ void TestSetAndClearKeyboxLifecycle() {
     Check(clr1.ok && clr1.data.at("cleared") == "true" && clr1.data.at("keybox_present") == "false",
           "CLEAR_KEYBOX removes installed keybox.xml");
     Check(!PathExists(dir + "/keybox.xml"), "keybox.xml unlinked from disk");
+    Check(PathExists(dir + "/ks/pending_attest_purge") && FileMode(dir + "/ks/pending_attest_purge") == 0660,
+          "CLEAR_KEYBOX stages ks/pending_attest_purge with 0660 perms");
 
     const auto st2 = session.Dispatch(darklor::RpcRequest{"k6", "STATUS", {}, {}});
     Check(st2.ok && st2.data.at("keybox_present") == "false", "STATUS reports keybox_present=false after clear");
@@ -833,6 +840,11 @@ void TestRuntimeProfileSettingsPersistenceAndSafety() {
     darklor::RpcSessionOptions opts;
     opts.cache_dir = dir;
     opts.process_runner = mock.Runner();
+    int set_profile_kernel_pushes = 0;
+    opts.kernel_pusher = [&](const std::string&, const std::string&) {
+        ++set_profile_kernel_pushes;
+        return darklor::KernelPushResult{true, false, "ok", 0};
+    };
     opts.reboot_trigger = []() { return true; };
     darklor::RpcSession session(secret, opts);
     Authenticate(session, secret);
@@ -851,6 +863,8 @@ void TestRuntimeProfileSettingsPersistenceAndSafety() {
     });
     const auto r1 = session.Dispatch(darklor::RpcRequest{"rt1", "SET_PROFILE", {{"profile_kv", kv_full}}, {}});
     Check(r1.ok, "SET_PROFILE with full runtime settings succeeds");
+    Check(set_profile_kernel_pushes == 1 && r1.data.at("kernel_pushed") == "true",
+          "SET_PROFILE pushes profile state to kernel");
     Check(r1.data.at("timezone_applied") == "true", "SET_PROFILE reports timezone_applied=true");
     Check(r1.data.at("device_name_applied") == "true", "SET_PROFILE reports device_name_applied=true");
     Check(r1.data.at("bluetooth_name_applied") == "true", "SET_PROFILE reports bluetooth_name_applied=true");
@@ -932,6 +946,11 @@ void TestStandardResetListIncludesGoogleOneAndNoContentCliAvc() {
     darklor::RpcSessionOptions opts;
     opts.cache_dir = dir;
     opts.process_runner = mock.Runner();
+    int set_profile_kernel_pushes = 0;
+    opts.kernel_pusher = [&](const std::string&, const std::string&) {
+        ++set_profile_kernel_pushes;
+        return darklor::KernelPushResult{true, false, "ok", 0};
+    };
     opts.reboot_trigger = []() { return true; };
     darklor::RpcSession session(secret, opts);
     Authenticate(session, secret);
@@ -977,6 +996,547 @@ void TestStandardResetListIncludesGoogleOneAndNoContentCliAvc() {
     CleanupSandboxDir(dir);
 }
 
+bool MakeDirsRecursive(const std::string& path) {
+    std::string cur;
+    for (size_t i = 0; i < path.size(); ++i) {
+        cur.push_back(path[i]);
+        if (path[i] == '/' || i + 1 == path.size()) {
+            if (cur == "/") continue;
+            if (::mkdir(cur.c_str(), 0755) != 0 && errno != EEXIST) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+bool WriteText(const std::string& path, const std::string& content) {
+    const size_t slash = path.rfind('/');
+    if (slash != std::string::npos && !MakeDirsRecursive(path.substr(0, slash))) return false;
+    return darklor::AtomicWriteFile(path, content, 0644);
+}
+
+void TestFullAppDataBackupAndRestorePreservesLibSymlinkAndChecksExitCodes() {
+    const std::string sb = MakeSandboxDir("full_appdata");
+    const std::string cache_dir = sb + "/cache";
+    const std::string root_dir = sb + "/root";
+    Check(MakeDirsRecursive(cache_dir), "create appdata cache_dir");
+    Check(MakeDirsRecursive(root_dir + "/data/system"), "create appdata data/system");
+    Check(MakeDirsRecursive(root_dir + "/data/user/0/com.demo.social/shared_prefs"), "create CE prefs");
+    Check(MakeDirsRecursive(root_dir + "/data/user/0/com.demo.social/cache"), "create CE cache");
+    Check(MakeDirsRecursive(root_dir + "/data/user/0/com.demo.social/code_cache"), "create CE code_cache");
+    Check(MakeDirsRecursive(root_dir + "/data/user_de/0/com.demo.social/files"), "create DE files");
+    Check(MakeDirsRecursive(root_dir + "/data/media/0/Android/data/com.demo.social/files"), "create ext files");
+    Check(::symlink("user/0", (root_dir + "/data/data").c_str()) == 0, "create /data/data -> user/0 symlink");
+    Check(::symlink("/data/app/~~orig/com.demo.social/lib/arm64",
+                    (root_dir + "/data/user/0/com.demo.social/lib").c_str()) == 0,
+          "seed original CE lib symlink");
+
+    Check(WriteText(root_dir + "/data/system/packages.list",
+                    "com.demo.social 10234 0 /data/user/0/com.demo.social default:targetSdkVersion=33 none 0 1\n"),
+          "seed packages.list");
+    Check(WriteText(root_dir + "/data/user/0/com.demo.social/shared_prefs/session.xml", "<token>abc-123</token>"),
+          "seed session.xml");
+    Check(WriteText(root_dir + "/data/user/0/com.demo.social/cache/transient.tmp", "must_be_excluded"),
+          "seed transient CE cache file");
+    Check(WriteText(root_dir + "/data/user/0/com.demo.social/code_cache/compiled.oat", "must_be_excluded"),
+          "seed transient CE code_cache file");
+    Check(WriteText(root_dir + "/data/user_de/0/com.demo.social/files/de.txt", "device_encrypted_ok"),
+          "seed DE file");
+    Check(WriteText(root_dir + "/data/media/0/Android/data/com.demo.social/files/ext.txt", "external_ok"),
+          "seed external file");
+
+    const std::string kv = darklor::SerializeProfileKv({
+        {"BUILD_BRAND", "Xiaomi"},
+        {"BUILD_MODEL", "2602DPT53G"},
+        {"META_PROFILE_ID", "prof-full-bk"},
+    });
+    Check(darklor::AtomicWriteFile(cache_dir + "/profile.kv", kv, 0644), "seed backup profile.kv");
+
+    const char* real_tar = (::access("/bin/tar", X_OK) == 0) ? "/bin/tar" : "/usr/bin/tar";
+    std::vector<std::vector<std::string>> cmds;
+    bool fail_restorecon = false;
+
+    darklor::BackupEnvOptions env;
+    env.root_dir = root_dir;
+    env.packages_list_path = root_dir + "/data/system/packages.list";
+    env.tar_bin = real_tar;
+    env.am_bin = "/mock/bin/am";
+    env.restorecon_bin = "/mock/bin/restorecon";
+    env.process_runner.run = [&](const std::vector<std::string>& argv, int timeout_ms, bool capture) {
+        cmds.push_back(argv);
+        if (!argv.empty() && argv[0] == real_tar) {
+            return darklor::RunArgvWithTimeout(argv, timeout_ms, capture);
+        }
+        darklor::CommandResult r;
+        r.launched = true;
+        if (!argv.empty() && argv[0] == "/mock/bin/restorecon" && fail_restorecon) {
+            r.ok = false;
+            r.exit_code = 1;
+            return r;
+        }
+        r.ok = true;
+        r.exit_code = 0;
+        return r;
+    };
+
+    std::vector<uint8_t> archive;
+    std::string sha_hex;
+    size_t file_count = 0;
+    std::string err;
+    Check(darklor::BackupStream::PackDirectory(cache_dir, &archive, &sha_hex, &file_count, &err, "__all_user__", env),
+          "full appdata PackDirectory succeeds");
+    Check(file_count == 3, "PackDirectory packs profile.kv + packages.txt + appdata.tar.gz");
+    Check(!cmds.empty() && cmds[0] == std::vector<std::string>({"/mock/bin/am", "force-stop", "com.demo.social"}),
+          "PackDirectory calls am force-stop before tar");
+
+    // Simulate freshly reinstalled app on target profile with a new /data/app/~~new_hash/lib/arm64 symlink
+    // and stale files that must be replaced without clobbering `lib`.
+    ::unlink((root_dir + "/data/user/0/com.demo.social/lib").c_str());
+    Check(::symlink("/data/app/~~new_hash/com.demo.social/lib/arm64",
+                    (root_dir + "/data/user/0/com.demo.social/lib").c_str()) == 0,
+          "seed reinstalled app lib symlink");
+    Check(WriteText(root_dir + "/data/user/0/com.demo.social/shared_prefs/session.xml", "OVERWRITTEN"),
+          "overwrite session.xml before restore");
+    Check(WriteText(root_dir + "/data/user/0/com.demo.social/shared_prefs/stale_new.xml", "STALE"),
+          "seed stale file before restore");
+
+    cmds.clear();
+    std::string restored_sha;
+    Check(darklor::BackupStream::RestoreDirectory(cache_dir, archive, &restored_sha, &err, env),
+          "full appdata RestoreDirectory succeeds");
+    Check(restored_sha == sha_hex, "RestoreDirectory SHA-256 matches packed archive");
+    Check(ReadTextFile(root_dir + "/data/user/0/com.demo.social/shared_prefs/session.xml") == "<token>abc-123</token>",
+          "RestoreDirectory restores CE shared_prefs");
+    Check(!PathExists(root_dir + "/data/user/0/com.demo.social/shared_prefs/stale_new.xml"),
+          "RestoreDirectory clears pre-existing non-lib stale files");
+    Check(!PathExists(root_dir + "/data/user/0/com.demo.social/cache/transient.tmp"),
+          "CE cache file excluded from backup");
+    Check(!PathExists(root_dir + "/data/user/0/com.demo.social/code_cache/compiled.oat"),
+          "CE code_cache file excluded from backup");
+    Check(ReadTextFile(root_dir + "/data/user_de/0/com.demo.social/files/de.txt") == "device_encrypted_ok",
+          "RestoreDirectory restores DE file");
+    Check(ReadTextFile(root_dir + "/data/media/0/Android/data/com.demo.social/files/ext.txt") == "external_ok",
+          "RestoreDirectory restores external data file");
+
+    // Verify `lib` symlink survived intact pointing to ~~new_hash!
+    char link_target[256]{};
+    const ssize_t lsz = ::readlink((root_dir + "/data/user/0/com.demo.social/lib").c_str(),
+                                   link_target, sizeof(link_target) - 1);
+    Check(lsz > 0 && std::string(link_target, static_cast<size_t>(lsz)) ==
+                         "/data/app/~~new_hash/com.demo.social/lib/arm64",
+          "RestoreDirectory strictly preserves reinstalled app lib symlink");
+
+    // Verify 0700 on CE/DE roots and 02771 on recreated cache & code_cache (plus UID/GID when root).
+    struct stat st_ce{}, st_cache{}, st_ext{};
+    Check(::lstat((root_dir + "/data/user/0/com.demo.social").c_str(), &st_ce) == 0 &&
+              (st_ce.st_mode & 0777) == 0700,
+          "CE app root has mode 0700");
+    Check(::lstat((root_dir + "/data/user/0/com.demo.social/cache").c_str(), &st_cache) == 0 &&
+              (st_cache.st_mode & 07777) == 02771,
+          "recreated CE cache dir has mode 02771 (setgid)");
+    Check(::lstat((root_dir + "/data/media/0/Android/data/com.demo.social").c_str(), &st_ext) == 0,
+          "external data dir exists");
+    if (::geteuid() == 0) {
+        Check(st_ce.st_uid == 10234 && st_ce.st_gid == 10234, "CE root chowned uid:uid (10234:10234)");
+        Check(st_cache.st_uid == 10234 && st_cache.st_gid == 20234,
+              "CE cache chowned uid:(uid+10000) (10234:20234)");
+        Check(st_ext.st_uid == 10234 && st_ext.st_gid == 1078,
+              "external data chowned uid:1078 (AID_EXT_DATA_RW)");
+    }
+
+    // Verify restorecon -RDF /data/data/<pkg> and /data/user_de/0/<pkg> were invoked.
+    const bool saw_restorecon_ce = std::find(
+        cmds.begin(), cmds.end(),
+        std::vector<std::string>({"/mock/bin/restorecon", "-RDF", root_dir + "/data/data/com.demo.social"})) != cmds.end();
+    const bool saw_restorecon_de = std::find(
+        cmds.begin(), cmds.end(),
+        std::vector<std::string>({"/mock/bin/restorecon", "-RDF", root_dir + "/data/user_de/0/com.demo.social"})) != cmds.end();
+    Check(saw_restorecon_ce && saw_restorecon_de, "RestoreDirectory runs restorecon -RDF on /data/data/<pkg> and DE");
+
+    // Verify fail-closed when restorecon fails or package is uninstalled.
+    fail_restorecon = true;
+    err.clear();
+    std::string detail;
+    Check(!darklor::BackupStream::RestoreDirectory(cache_dir, archive, &restored_sha, &err, env, &detail) &&
+              err == "ERR_IO" && detail.find("restorecon_") != std::string::npos,
+          "RestoreDirectory fails closed with detail when restorecon exits non-zero");
+    fail_restorecon = false;
+
+    Check(WriteText(root_dir + "/data/system/packages.list", ""), "empty packages.list");
+    err.clear();
+    Check(!darklor::BackupStream::RestoreDirectory(cache_dir, archive, &restored_sha, &err, env) &&
+              err == "ERR_PACKAGE_NOT_INSTALLED",
+          "RestoreDirectory fails closed when target package is not installed");
+
+    CleanupSandboxDir(sb);
+}
+
+void TestWipeCleanExecutionFactoryResetDiscoveryAndKStateV3() {
+    const std::string dir = MakeSandboxDir("wipe_exec_v3");
+    const std::string secret(64, 'i');
+    std::vector<std::vector<std::string>> ran_cmds;
+
+    darklor::RpcSessionOptions opts;
+    opts.cache_dir = dir;
+    opts.pm_bin = "/mock/bin/pm";
+    opts.process_runner.run = [&](const std::vector<std::string>& argv, int, bool) {
+        ran_cmds.push_back(argv);
+        darklor::CommandResult r;
+        r.launched = true;
+        r.ok = true;
+        r.exit_code = 0;
+        if (argv == std::vector<std::string>({"/mock/bin/pm", "list", "packages", "-3"})) {
+            r.stdout_data = "package:com.third.one\npackage:com.third.two\npackage:com.darklor.audit\n";
+        }
+        return r;
+    };
+
+    darklor::RpcSession session(secret, opts);
+    Authenticate(session, secret);
+
+    Check(WriteText(dir + "/sdcard/.utdid", "tracker"), "seed sandbox .utdid for WIPE_CLEAN");
+    Check(WriteText(dir + "/data/user/0/com.third.one/app_webview/Cookies", "wv"), "seed sandbox app_webview");
+    Check(WriteText(dir + "/data/user/0/com.third.one/files/keep.dat", "ok"), "seed sandbox app file");
+
+    // 1. WIPE_CLEAN standard executes plan (not dry-run!): clears adservices + chrome + webview + .utdid.
+    const auto rw = session.Dispatch(darklor::RpcRequest{"wc1", "WIPE_CLEAN", {{"mode", "standard"}}, {}});
+    Check(rw.ok, "WIPE_CLEAN standard succeeds");
+    Check(darklor::ParseUlong(rw.data.at("executed_actions"), 0) > 0, "WIPE_CLEAN reports non-zero executed_actions");
+    Check(rw.data.at("failed_actions") == "0", "WIPE_CLEAN reports 0 failed_actions");
+    Check(!PathExists(dir + "/sdcard/.utdid"), "WIPE_CLEAN actually removes .utdid");
+    Check(!PathExists(dir + "/data/user/0/com.third.one/app_webview/Cookies"), "WIPE_CLEAN cleans per-app app_webview");
+    Check(PathExists(dir + "/data/user/0/com.third.one/files/keep.dat"), "WIPE_CLEAN preserves non-webview app data");
+    Check(std::find(ran_cmds.begin(), ran_cmds.end(),
+                    std::vector<std::string>({"/mock/bin/pm", "clear", "com.google.android.adservices.api"})) != ran_cmds.end(),
+          "WIPE_CLEAN resets com.google.android.adservices.api");
+    Check(std::find(ran_cmds.begin(), ran_cmds.end(),
+                    std::vector<std::string>({"/mock/bin/pm", "clear", "com.android.chrome"})) != ran_cmds.end(),
+          "WIPE_CLEAN resets com.android.chrome");
+
+    // 2. WIPE_CLEAN factory_reset without installed_3p auto-discovers 3P packages via `pm list packages -3`.
+    ran_cmds.clear();
+    const auto rf = session.Dispatch(darklor::RpcRequest{"wc2", "WIPE_CLEAN", {{"mode", "factory_reset"}}, {}});
+    Check(rf.ok, "WIPE_CLEAN factory_reset succeeds");
+    Check(std::find(ran_cmds.begin(), ran_cmds.end(),
+                    std::vector<std::string>({"/mock/bin/pm", "list", "packages", "-3"})) != ran_cmds.end(),
+          "factory_reset queries pm list packages -3 when installed_3p omitted");
+    Check(std::find(ran_cmds.begin(), ran_cmds.end(),
+                    std::vector<std::string>({"/mock/bin/pm", "uninstall", "com.third.one"})) != ran_cmds.end() &&
+              std::find(ran_cmds.begin(), ran_cmds.end(),
+                        std::vector<std::string>({"/mock/bin/pm", "uninstall", "com.third.two"})) != ran_cmds.end(),
+          "factory_reset uninstalls auto-discovered 3P packages");
+    Check(std::find(ran_cmds.begin(), ran_cmds.end(),
+                    std::vector<std::string>({"/mock/bin/pm", "uninstall", "com.darklor.audit"})) == ran_cmds.end(),
+          "factory_reset preserves exempt com.darklor.audit");
+
+    // 3. KState v3 early_init field parsing & v3->v2 ENOTTY fallback on regular file fd.
+    const std::string kv_v3 = darklor::SerializeProfileKv({
+        {"BUILD_BRAND", "Xiaomi"},
+        {"HARDWARE_MEM_TOTAL_MB", "12288"},
+        {"HARDWARE_STORAGE_TOTAL_GB", "256"},
+        {"HARDWARE_CPU_MAX_FREQ_LITTLE_KHZ", "2100000"},
+        {"HARDWARE_CPU_MAX_FREQ_BIG_KHZ", "3200000"},
+        {"HARDWARE_CPU_MAX_FREQ_PRIME_KHZ", "3400000"},
+    });
+    const std::string kv_path = dir + "/v3_profile.kv";
+    const std::string fake_ctl = dir + "/fake_ctl_node";
+    Check(darklor::AtomicWriteFile(kv_path, kv_v3, 0644), "write v3 profile.kv");
+    const auto missing_res = darklor::PushKernelStateDetailed(kv_path.c_str(), (dir + "/no_such_ctl").c_str());
+    Check(!missing_res.ok && missing_res.ctl_missing && missing_res.stage == "open_ctl",
+          "PushKernelStateDetailed parses v3 fields and detects missing ctl node");
+    Check(darklor::AtomicWriteFile(fake_ctl, "", 0600), "create dummy regular file as fake ctl");
+    const auto enotty_res = darklor::PushKernelStateDetailed(kv_path.c_str(), fake_ctl.c_str());
+    Check(!enotty_res.ok && !enotty_res.ctl_missing && enotty_res.err_no == ENOTTY,
+          "PushKernelStateDetailed attempts v3 ioctl then v2 fallback and reports ENOTTY honestly");
+
+    // 4. KeyboxMeta (0644) tracking across O=TEE vs O=StrongBox PEM DER certs & CLEAR_KEYBOX.
+    // Base64 of `\x06\x03\x55\x04\x0a\x13\x09StrongBox` (16 B) = "BgNVBAoTCVN0cm9uZ0JveA=="
+    // Base64 of `\x06\x03\x55\x04\x0a\x13\x03TEE` (10 B)       = "BgNVBAoTA1RFRQ=="
+    const std::string tee_xml =
+        "<AndroidAttestation><Certificate>-----BEGIN CERTIFICATE-----\nBgNVBAoTA1RFRQ==\n-----END CERTIFICATE-----</Certificate></AndroidAttestation>";
+    const std::string sb_xml =
+        "<AndroidAttestation><Certificate>-----BEGIN CERTIFICATE-----\nBgNVBAoTCVN0cm9uZ0JveA==\n-----END CERTIFICATE-----</Certificate></AndroidAttestation>";
+    Check(!darklor::KeyboxXmlHasStrongBoxCert(tee_xml), "O=TEE PEM cert detected as non-StrongBox");
+    Check(darklor::KeyboxXmlHasStrongBoxCert(sb_xml), "O=StrongBox PEM cert detected as StrongBox");
+
+    darklor::RpcRequest set_tee{"kb1", "SET_KEYBOX", {}, std::vector<uint8_t>(tee_xml.begin(), tee_xml.end())};
+    const auto r_tee = session.Dispatch(set_tee);
+    Check(r_tee.ok && r_tee.data.at("strongbox") == "false", "SET_KEYBOX TEE reports strongbox=false");
+    Check(ReadTextFile(dir + "/keybox.meta") == "strongbox=0\n", "keybox.meta records strongbox=0 for TEE keybox");
+    struct stat st_meta{};
+    Check(::stat((dir + "/keybox.meta").c_str(), &st_meta) == 0 && (st_meta.st_mode & 0777) == 0644,
+          "keybox.meta has 0644 permissions for system_server UID 1000 readability");
+
+    darklor::RpcRequest set_sb{"kb2", "SET_KEYBOX", {}, std::vector<uint8_t>(sb_xml.begin(), sb_xml.end())};
+    const auto r_sb = session.Dispatch(set_sb);
+    Check(r_sb.ok && r_sb.data.at("strongbox") == "true", "SET_KEYBOX StrongBox reports strongbox=true");
+    Check(ReadTextFile(dir + "/keybox.meta") == "strongbox=1\n", "keybox.meta records strongbox=1 for StrongBox keybox");
+
+    const auto r_clr = session.Dispatch(darklor::RpcRequest{"kb3", "CLEAR_KEYBOX", {}, {}});
+    Check(r_clr.ok && !PathExists(dir + "/keybox.meta"), "CLEAR_KEYBOX removes keybox.meta");
+
+    CleanupSandboxDir(dir);
+}
+
+void TestLargeStreamFrameRoundTripAndSetKeyboxPurgeIds() {
+    // 1. Regression: >1 MiB (kRpcMaxHeaderBytes) stream frames must round-trip cleanly via Encode/Decode.
+    darklor::RpcRequest big_req;
+    big_req.id = "big1";
+    big_req.cmd = "RESTORE_STREAM";
+    big_req.stream.assign(2U * 1024U * 1024U + 123U, 0x5AU);
+    const auto enc_req = darklor::EncodeRequest(big_req);
+    const auto dec_req = darklor::DecodeRequest(enc_req);
+    Check(dec_req.has_value() && dec_req->cmd == "RESTORE_STREAM" &&
+              dec_req->stream.size() == big_req.stream.size() &&
+              dec_req->stream.front() == 0x5AU && dec_req->stream.back() == 0x5AU,
+          "DecodeRequest accepts >1 MiB stream frame");
+
+    darklor::RpcResponse big_resp;
+    big_resp.id = "big2";
+    big_resp.ok = true;
+    big_resp.data["format"] = "darklor-v1";
+    big_resp.stream.assign(2U * 1024U * 1024U + 7U, 0xA5U);
+    const auto enc_resp = darklor::EncodeResponse(big_resp);
+    const auto dec_resp = darklor::DecodeResponse(enc_resp);
+    Check(dec_resp.has_value() && dec_resp->ok &&
+              dec_resp->data.at("format") == "darklor-v1" &&
+              dec_resp->stream.size() == big_resp.stream.size(),
+          "DecodeResponse accepts >1 MiB stream frame");
+
+    // Header-only buffer with nonzero stream_bytes still fails DecodeRequest until stream arrives.
+    const std::string partial_hdr = "{\"id\":\"p1\",\"cmd\":\"RESTORE_STREAM\",\"payload\":{},\"stream_bytes\":2097275}";
+    std::vector<uint8_t> partial_frame(4 + partial_hdr.size());
+    const uint32_t plen = static_cast<uint32_t>(partial_hdr.size());
+    partial_frame[0] = static_cast<uint8_t>((plen >> 24U) & 0xffU);
+    partial_frame[1] = static_cast<uint8_t>((plen >> 16U) & 0xffU);
+    partial_frame[2] = static_cast<uint8_t>((plen >> 8U) & 0xffU);
+    partial_frame[3] = static_cast<uint8_t>(plen & 0xffU);
+    std::memcpy(partial_frame.data() + 4, partial_hdr.data(), partial_hdr.size());
+    Check(!darklor::DecodeRequest(partial_frame).has_value(),
+          "DecodeRequest rejects header-only frame with nonzero stream_bytes");
+
+    // 2. SET_KEYBOX optional purge_ids validation and persistence.
+    const std::string dir = MakeSandboxDir("kb_purge_ids");
+    const std::string secret(64, 'j');
+    darklor::RpcSessionOptions opts;
+    opts.cache_dir = dir;
+    darklor::RpcSession session(secret, opts);
+    Authenticate(session, secret);
+
+    const std::string kb = "<AndroidAttestation><NumberOfKeyboxes>1</NumberOfKeyboxes></AndroidAttestation>";
+    const std::vector<uint8_t> kb_bytes(kb.begin(), kb.end());
+    const auto bad = session.Dispatch(darklor::RpcRequest{
+        "kb_bad", "SET_KEYBOX", {{"purge_ids", "12;rm"}}, kb_bytes});
+    Check(!bad.ok && bad.error_code == "ERR_BAD_PAYLOAD", "SET_KEYBOX rejects invalid purge_ids");
+
+    const auto good = session.Dispatch(darklor::RpcRequest{
+        "kb_ok", "SET_KEYBOX", {{"purge_ids", "12,34"}}, kb_bytes});
+    Check(good.ok && ReadTextFile(dir + "/ks/pending_attest_purge") == "purge_ids=12,34\n",
+          "SET_KEYBOX writes purge_ids directive to pending_attest_purge");
+
+    CleanupSandboxDir(dir);
+}
+
+void TestStderrCaptureAndReadonlyDeRestoreRetry() {
+    // 1. RunArgvWithTimeout must capture child STDERR alongside STDOUT.
+    const char* sh_bin = ::access("/bin/sh", X_OK) == 0 ? "/bin/sh" : "/usr/bin/sh";
+    if (::access(sh_bin, X_OK) == 0) {
+        const auto err_res = darklor::RunArgvWithTimeout(
+            {sh_bin, "-c", "echo darklor-stderr-probe >&2; exit 2"}, 2000, true);
+        Check(err_res.launched && !err_res.ok && err_res.exit_code == 2 &&
+                  err_res.stdout_data.find("darklor-stderr-probe") != std::string::npos,
+              "RunArgvWithTimeout captures child stderr into stdout_data");
+    }
+
+    // 2. RestoreDirectory clears 0400/0500 read-only DE trees and retries transient restorecon after force-stop.
+    const std::string base = MakeSandboxDir("ro_de_restore");
+    const std::string root_dir = base + "/root";
+    const std::string cache_dir = base + "/cache";
+    auto mkpath = [](const std::string& p) {
+        std::string cur;
+        for (size_t i = 0; i < p.size(); ++i) {
+            cur.push_back(p[i]);
+            if (p[i] == '/' && cur.size() > 1) {
+                (void)::mkdir(cur.c_str(), 0755);
+            }
+        }
+        (void)::mkdir(p.c_str(), 0755);
+    };
+    mkpath(cache_dir);
+    mkpath(root_dir + "/data/system");
+    mkpath(root_dir + "/data/user/0/com.demo.social/files");
+    mkpath(root_dir + "/data/user_de/0/com.demo.social/app_chimera");
+    mkpath(root_dir + "/data/data/com.demo.social");
+
+    const std::string pkg_line = "com.demo.social 10123 0 /data/user/0/com.demo.social\n";
+    Check(darklor::AtomicWriteFile(root_dir + "/data/system/packages.list", pkg_line, 0644),
+          "write packages.list for readonly DE test");
+    Check(darklor::AtomicWriteFile(cache_dir + "/profile.kv",
+                                   darklor::SerializeProfileKv({{"BUILD_MODEL", "2602DPT53G"}}), 0644),
+          "write profile.kv for readonly DE test");
+    Check(darklor::AtomicWriteFile(root_dir + "/data/user/0/com.demo.social/files/ok.txt", "clean\n", 0600),
+          "seed user_0 data for readonly DE test");
+
+    const char* host_tar = ::access("/bin/tar", X_OK) == 0 ? "/bin/tar" : "/usr/bin/tar";
+    darklor::BackupEnvOptions pack_env;
+    pack_env.root_dir = root_dir;
+    pack_env.packages_list_path = root_dir + "/data/system/packages.list";
+    pack_env.tar_bin = host_tar;
+    pack_env.am_bin = "/mock/bin/am";
+    pack_env.process_runner.run = [&](const std::vector<std::string>& argv, int timeout_ms, bool capture) {
+        if (!argv.empty() && argv[0] == "/mock/bin/am") {
+            darklor::CommandResult r;
+            r.launched = true;
+            r.ok = true;
+            r.exit_code = 0;
+            return r;
+        }
+        return darklor::RunArgvWithTimeout(argv, timeout_ms, capture);
+    };
+    std::vector<uint8_t> archive;
+    std::string sha_hex, err, detail;
+    size_t file_count = 0;
+    Check(darklor::BackupStream::PackDirectory(cache_dir, &archive, &sha_hex, &file_count, &err,
+                                               "com.demo.social", pack_env),
+          "PackDirectory creates valid archive for readonly DE test");
+
+    // Seed read-only DE subdirs/files mimicking GmsCore app_chimera 0400/0500 state before restore.
+    const std::string ro_dir = root_dir + "/data/user_de/0/com.demo.social/app_chimera";
+    const std::string ro_file = ro_dir + "/current_features.fb";
+    Check(darklor::AtomicWriteFile(ro_file, "stale-readonly\n", 0400), "seed 0400 DE file");
+    Check(::chmod(ro_dir.c_str(), 0500) == 0, "chmod 0500 DE subdir");
+
+    int restorecon_ce_calls = 0;
+    int force_stops = 0;
+    bool saw_tar_xzomf = false;
+    darklor::BackupEnvOptions rest_env = pack_env;
+    rest_env.am_bin = "/mock/bin/am";
+    rest_env.restorecon_bin = "/mock/bin/restorecon";
+    rest_env.process_runner.run = [&](const std::vector<std::string>& argv, int timeout_ms, bool capture) {
+        darklor::CommandResult res;
+        res.launched = true;
+        if (!argv.empty() && argv[0] == "/mock/bin/am") {
+            ++force_stops;
+            res.ok = true;
+            res.exit_code = 0;
+            return res;
+        }
+        if (!argv.empty() && argv[0] == "/mock/bin/restorecon") {
+            const bool is_ce = argv.size() >= 3 && argv[2].find("/data/data/") != std::string::npos;
+            if (is_ce) {
+                ++restorecon_ce_calls;
+                if (restorecon_ce_calls == 1) {
+                    res.ok = false;
+                    res.exit_code = 1;
+                    res.stdout_data = "transient ENOENT";
+                    return res;
+                }
+            }
+            res.ok = true;
+            res.exit_code = 0;
+            return res;
+        }
+        const char* tar_path = ::access("/bin/tar", X_OK) == 0 ? "/bin/tar" : "/usr/bin/tar";
+        std::vector<std::string> real_argv = argv;
+        if (!real_argv.empty()) real_argv[0] = tar_path;
+        if (real_argv.size() >= 2 && real_argv[1] == "-xzomf") {
+            saw_tar_xzomf = true;
+        }
+        return darklor::RunArgvWithTimeout(real_argv, timeout_ms, capture);
+    };
+
+    const bool ok = darklor::BackupStream::RestoreDirectory(
+        cache_dir, archive, &sha_hex, &err, rest_env, &detail);
+    struct stat st_ro{};
+    Check(ok && ::lstat(ro_file.c_str(), &st_ro) != 0,
+          "RestoreDirectory clears 0400/0500 DE entries and recovers from transient restorecon error");
+    Check(restorecon_ce_calls == 2 && force_stops >= 3,
+          "RestoreDirectory re-runs am force-stop and retries restorecon once before failing");
+    Check(saw_tar_xzomf, "RestoreDirectory extracts archives with -xzomf");
+
+    (void)::chmod(ro_dir.c_str(), 0700);
+    CleanupSandboxDir(base);
+}
+
+void TestSetAndReadTraceDgLifecycle() {
+    const std::string base = MakeSandboxDir("trace_dg");
+    const std::string pkg_list = base + "/packages.list";
+    const std::string secret(64, 'k');
+    Check(darklor::AtomicWriteFile(
+              pkg_list,
+              "com.google.android.gms 10123 0 /data/user/0/com.google.android.gms\n"
+              "com.google.android.apps.subscriptions.red 10245 0 /data/user/0/com.google.android.apps.subscriptions.red\n",
+              0644),
+          "write sandbox packages.list for TRACE_DG test");
+    Check(darklor::AtomicWriteFile(base + "/profile.kv",
+                                   darklor::SerializeProfileKv({{"BUILD_MODEL", "2602DPT53G"}}), 0644),
+          "seed sandbox profile.kv for TRACE_DG test");
+
+    bool saw_enable = false;
+    bool saw_clear = false;
+    std::vector<uint32_t> saw_uids;
+    std::string trace_payload = "[100] uid=10123 app=10123 pid=900 comm=gms OPEN ret=3 /dev/null\n";
+
+    darklor::RpcSessionOptions opts;
+    opts.cache_dir = base;
+    opts.packages_list_path = pkg_list;
+    opts.trace_cfg_setter = [&](const std::string& /*ctl*/, bool enable, bool clear,
+                                const std::vector<uint32_t>& uids, bool* unsup) {
+        if (unsup != nullptr) *unsup = false;
+        saw_enable = enable;
+        saw_clear = clear;
+        saw_uids = uids;
+        return true;
+    };
+    opts.trace_reader = [&](const std::string& /*ctl*/, bool consume, uint32_t max_bytes,
+                            std::vector<uint8_t>* out, uint32_t* dropped, bool* unsup) {
+        if (unsup != nullptr) *unsup = false;
+        if (dropped != nullptr) *dropped = 2;
+        if (!consume || max_bytes < trace_payload.size()) return false;
+        out->assign(trace_payload.begin(), trace_payload.end());
+        return true;
+    };
+
+    darklor::RpcSession session(secret, opts);
+    Authenticate(session, secret);
+
+    const auto bad_en = session.Dispatch(darklor::RpcRequest{"t1", "SET_TRACE_DG", {{"enable", "maybe"}}, {}});
+    Check(!bad_en.ok && bad_en.error_code == "ERR_BAD_PAYLOAD", "SET_TRACE_DG rejects invalid enable");
+
+    const auto bad_pkg = session.Dispatch(darklor::RpcRequest{
+        "t2", "SET_TRACE_DG", {{"enable", "1"}, {"packages", "bad;pkg"}}, {}});
+    Check(!bad_pkg.ok && bad_pkg.error_code == "ERR_BAD_PAYLOAD", "SET_TRACE_DG rejects invalid packages");
+
+    const auto on_resp = session.Dispatch(darklor::RpcRequest{
+        "t3",
+        "SET_TRACE_DG",
+        {{"enable", "1"}, {"packages", "com.google.android.gms,com.google.android.apps.subscriptions.red"}},
+        {}});
+    const auto kv_after_on = darklor::ParseAndVerifyProfileKv(ReadTextFile(base + "/profile.kv"));
+    Check(on_resp.ok && on_resp.data.at("enabled") == "true" && on_resp.data.at("uids") == "10123,10245",
+          "SET_TRACE_DG resolves UIDs and persists TRACE_DG=1");
+    Check(saw_enable && saw_clear && saw_uids.size() == 2 &&
+              kv_after_on.has_value() && kv_after_on->at("TRACE_DG") == "1",
+          "SET_TRACE_DG pushes kernel config and updates SHA256-verified profile.kv");
+
+    const auto bad_max = session.Dispatch(darklor::RpcRequest{"t4", "READ_TRACE_DG", {{"max_bytes", "0"}}, {}});
+    Check(!bad_max.ok && bad_max.error_code == "ERR_BAD_PAYLOAD", "READ_TRACE_DG rejects max_bytes=0");
+
+    const auto read_resp = session.Dispatch(darklor::RpcRequest{"t5", "READ_TRACE_DG", {{"consume", "1"}}, {}});
+    const auto roundtrip = darklor::DecodeResponse(darklor::EncodeResponse(read_resp));
+    Check(roundtrip.has_value() && roundtrip->ok && roundtrip->data.at("dropped") == "2" &&
+              std::string(roundtrip->stream.begin(), roundtrip->stream.end()) == trace_payload,
+          "READ_TRACE_DG streams ringbuffer output cleanly");
+
+    const auto off_resp = session.Dispatch(darklor::RpcRequest{"t6", "SET_TRACE_DG", {{"enable", "0"}}, {}});
+    const auto kv_after_off = darklor::ParseAndVerifyProfileKv(ReadTextFile(base + "/profile.kv"));
+    Check(off_resp.ok && !saw_enable && kv_after_off.has_value() && kv_after_off->at("TRACE_DG") == "0",
+          "SET_TRACE_DG cleanly disables tracing and resets TRACE_DG=0");
+
+    CleanupSandboxDir(base);
+}
+
 }  // namespace
 
 int main() {
@@ -991,6 +1551,11 @@ int main() {
     TestSetAndClearKeyboxLifecycle();
     TestRuntimeProfileSettingsPersistenceAndSafety();
     TestStandardResetListIncludesGoogleOneAndNoContentCliAvc();
+    TestFullAppDataBackupAndRestorePreservesLibSymlinkAndChecksExitCodes();
+    TestWipeCleanExecutionFactoryResetDiscoveryAndKStateV3();
+    TestLargeStreamFrameRoundTripAndSetKeyboxPurgeIds();
+    TestStderrCaptureAndReadonlyDeRestoreRetry();
+    TestSetAndReadTraceDgLifecycle();
     if (g_failures == 0) {
         std::cout << "test_daemon_ops: all tests passed\n";
         return EXIT_SUCCESS;

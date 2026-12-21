@@ -11,14 +11,12 @@ internal static class Program
         ApplicationConfiguration.Initialize();
 
         HostServices? services = null;
-        string? loadedConfigPath = null;
         var envSecret = Environment.GetEnvironmentVariable("DARKLOR_AUTH_SECRET");
         try
         {
             var localPath = FindConfigFile("appsettings.local.json");
             var examplePath = FindConfigFile("appsettings.example.json");
             var path = localPath ?? examplePath;
-            loadedConfigPath = path;
 
             HostConfig config;
             if (path != null && File.Exists(path))
@@ -47,7 +45,7 @@ internal static class Program
             MessageBox.Show($"Host services unavailable: {ex.Message}\nUI will run read-only.", "DarkLor Changer", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
 
-        Application.Run(new MainForm(services, loadedConfigPath));
+        Application.Run(new MainForm(services));
     }
 
     private static string? FindConfigFile(string fileName)

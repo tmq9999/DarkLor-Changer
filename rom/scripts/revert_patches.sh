@@ -18,6 +18,7 @@ REPOS=(
   system/security
   frameworks/av
   frameworks/native
+  hardware/libhardware
   device/samsung/star2lte
   device/samsung/exynos9810-common
   bionic
@@ -70,6 +71,7 @@ revert_tree frameworks/base frameworks_base
 revert_tree system/security system_security_keystore2
 revert_tree frameworks/av frameworks_av
 revert_tree frameworks/native frameworks_native
+revert_tree hardware/libhardware hardware_libhardware
 revert_tree device/samsung/star2lte device_samsung_star2lte
 revert_tree device/samsung/exynos9810-common device_samsung_exynos9810-common
 revert_tree bionic bionic

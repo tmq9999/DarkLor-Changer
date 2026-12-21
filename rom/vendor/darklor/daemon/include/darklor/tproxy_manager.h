@@ -12,6 +12,8 @@
 
 namespace darklor {
 
+inline constexpr uint32_t kTproxyBypassGid = 2999;
+
 struct ProxySpec {
     std::string scheme = "socks5";
     std::string host;
@@ -42,6 +44,7 @@ std::string SerializeProxyConfig(const ProxySpec& spec);
 std::optional<ProxySpec> ParseProxyConfig(std::string_view raw);
 std::string GenerateHevSocks5Yaml(const ProxySpec& spec, uint16_t local_port = 12345);
 
+std::vector<RuleStep> BuildPermanentGuardSteps(uint16_t local_port = 12345);
 std::vector<RuleStep> BuildTproxyApplySteps(uint16_t local_port = 12345);
 std::vector<RuleStep> BuildFailClosedArmSteps();
 std::vector<RuleStep> BuildFailClosedDisarmSteps();
@@ -55,6 +58,7 @@ class TproxyManager {
                   std::string tproxy_bin = "/system/bin/hev-socks5-tproxy",
                   int cmd_timeout_ms = 5000);
 
+    bool InstallPermanentGuard() const;
     TproxyResult Apply(const ProxySpec& spec);
     TproxyResult Clear(bool keep_fail_closed = true);
     bool IsActive() const;

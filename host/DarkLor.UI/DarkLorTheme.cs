@@ -3,43 +3,40 @@ using System.Windows.Forms;
 
 namespace DarkLor.UI;
 
-/// <summary>
-/// Clean, bright, familiar Windows / MiChanger-inspired light theme for DarkLor Changer.
-/// Neutral surfaces and buttons by default; blue reserved for primary CTA, red only for destructive wipe.
-/// </summary>
 public static class DarkLorTheme
 {
-    public static readonly Color BgWindow = Color.FromArgb(243, 245, 248);     // #F3F5F8
+    public static readonly Color BgWindow = Color.FromArgb(244, 246, 249);
     public static readonly Color BgApp = BgWindow;
-    public static readonly Color BgHeader = Color.FromArgb(255, 255, 255);     // #FFFFFF
-    public static readonly Color BgSurface = Color.FromArgb(255, 255, 255);    // #FFFFFF
-    public static readonly Color BgElevated = Color.FromArgb(246, 248, 250);   // #F6F8FA
-    public static readonly Color BgInput = Color.FromArgb(255, 255, 255);      // #FFFFFF
-    public static readonly Color BgReadOnly = Color.FromArgb(248, 250, 252);   // #F8FAFC
-    public static readonly Color Border = Color.FromArgb(208, 215, 222);       // #D0D7DE
-    public static readonly Color TextPrimary = Color.FromArgb(31, 35, 40);     // #1F2328
-    public static readonly Color TextMuted = Color.FromArgb(87, 96, 106);      // #57606A
-    public static readonly Color AccentBlue = Color.FromArgb(9, 105, 218);     // #0969DA
-    public static readonly Color AccentBlueHover = Color.FromArgb(5, 80, 174); // #0550AE
-    public static readonly Color AccentTeal = Color.FromArgb(15, 118, 110);    // #0F766E
-    public static readonly Color Success = Color.FromArgb(26, 127, 55);        // #1A7F37
+    public static readonly Color BgHeader = Color.White;
+    public static readonly Color BgSurface = Color.White;
+    public static readonly Color BgElevated = Color.FromArgb(246, 248, 251);
+    public static readonly Color BgInput = Color.White;
+    public static readonly Color BgReadOnly = Color.FromArgb(246, 248, 250);
+    public static readonly Color Border = Color.FromArgb(219, 225, 233);
+    public static readonly Color InputBorder = Color.FromArgb(194, 204, 216);
+    public static readonly Color TextPrimary = Color.FromArgb(29, 41, 60);
+    public static readonly Color TextMuted = Color.FromArgb(81, 98, 119);
+    public static readonly Color AccentBlue = Color.FromArgb(35, 91, 193);
+    public static readonly Color AccentBlueHover = Color.FromArgb(26, 71, 157);
+    public static readonly Color AccentTeal = AccentBlue;
+    public static readonly Color Success = Color.FromArgb(29, 112, 82);
     public static readonly Color AccentGreen = Success;
-    public static readonly Color Warning = Color.FromArgb(154, 103, 0);        // #9A6700
+    public static readonly Color Warning = Color.FromArgb(140, 87, 14);
     public static readonly Color AccentAmber = Warning;
-    public static readonly Color Danger = Color.FromArgb(207, 34, 46);         // #CF222E
+    public static readonly Color Danger = Color.FromArgb(168, 49, 49);
     public static readonly Color AccentRed = Danger;
-    public static readonly Color GridAlt = Color.FromArgb(248, 250, 252);      // #F8FAFC
-    public static readonly Color GridSelection = Color.FromArgb(219, 234, 254);// #DBEAFE
+    public static readonly Color GridAlt = Color.FromArgb(250, 251, 253);
+    public static readonly Color GridSelection = Color.FromArgb(230, 239, 254);
 
-    public static readonly Font FontUi = new("Segoe UI", 9.25f, FontStyle.Regular);
+    public static readonly Font FontUi = new("Segoe UI", 9.5f);
     public static readonly Font UiFont = FontUi;
-    public static readonly Font FontUiBold = new("Segoe UI", 9.25f, FontStyle.Bold);
+    public static readonly Font FontUiBold = new("Segoe UI Semibold", 9.5f);
     public static readonly Font BoldFont = FontUiBold;
-    public static readonly Font FontSection = new("Segoe UI", 9.25f, FontStyle.Bold);
-    public static readonly Font FontTitle = new("Segoe UI", 12f, FontStyle.Bold);
+    public static readonly Font FontSection = new("Segoe UI Semibold", 10.5f);
+    public static readonly Font FontTitle = new("Segoe UI Semibold", 13f);
     public static readonly Font TitleFont = FontTitle;
-    public static readonly Font SmallFont = new("Segoe UI", 8.5f, FontStyle.Regular);
-    public static readonly Font FontMono = new("Consolas", 9f, FontStyle.Regular);
+    public static readonly Font SmallFont = new("Segoe UI", 9f);
+    public static readonly Font FontMono = new("Consolas", 9.5f);
     public static readonly Font MonoFont = FontMono;
 
     public static bool IsDarkFill(Color c)
@@ -53,17 +50,39 @@ public static class DarkLorTheme
         bool darkFill = IsDarkFill(bg);
         btn.UseMnemonic = false;
         btn.FlatStyle = FlatStyle.Flat;
-        btn.BackColor = bg;
+        btn.BackColor = bg == BgElevated ? BgSurface : bg;
+        btn.UseVisualStyleBackColor = false;
         btn.ForeColor = darkFill ? Color.White : TextPrimary;
         btn.Font = darkFill ? FontUiBold : FontUi;
         btn.Height = height;
         if (width > 0) btn.Width = width;
         btn.Cursor = Cursors.Hand;
-        btn.FlatAppearance.BorderColor = darkFill ? ControlPaint.Dark(bg, 0.08f) : Border;
+        btn.FlatAppearance.BorderColor = darkFill ? bg : InputBorder;
         btn.FlatAppearance.BorderSize = 1;
-        btn.FlatAppearance.MouseOverBackColor = darkFill
-            ? ControlPaint.Dark(bg, 0.06f)
-            : Color.FromArgb(234, 238, 242);
+        btn.FlatAppearance.MouseOverBackColor = darkFill ? AccentBlueHover : BgElevated;
+        btn.FlatAppearance.MouseDownBackColor = darkFill ? ControlPaint.Dark(bg, 0.14f) : GridSelection;
+        btn.Paint -= PaintInactiveButton;
+        btn.Paint += PaintInactiveButton;
+    }
+
+    private static void PaintInactiveButton(object? sender, PaintEventArgs e)
+    {
+        if (sender is not Button { Enabled: false } button || button.Width < 3 || button.Height < 3) return;
+        e.Graphics.Clear(BgReadOnly);
+        using var border = new Pen(Border);
+        e.Graphics.DrawRectangle(border, 0, 0, button.Width - 1, button.Height - 1);
+        TextRenderer.DrawText(e.Graphics, button.Text, button.Font, button.ClientRectangle,
+            TextMuted, TextFormatFlags.NoPrefix | TextFormatFlags.HorizontalCenter |
+            TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+    }
+
+    public static void StyleDestructive(Button btn)
+    {
+        btn.BackColor = BgSurface;
+        btn.ForeColor = Danger;
+        btn.FlatAppearance.BorderColor = Color.FromArgb(230, 205, 205);
+        btn.FlatAppearance.MouseOverBackColor = Color.FromArgb(255, 245, 245);
+        btn.FlatAppearance.MouseDownBackColor = Color.FromArgb(253, 232, 232);
     }
 
     public static void StyleTextBox(TextBox tb)
@@ -80,6 +99,20 @@ public static class DarkLorTheme
         cb.ForeColor = TextPrimary;
         cb.FlatStyle = FlatStyle.Standard;
         cb.Font = FontUi;
+        cb.Resize += (_, _) =>
+        {
+            if (cb.IsHandleCreated && cb.DropDownStyle != ComboBoxStyle.DropDownList && !cb.Focused)
+                cb.Select(0, 0);
+        };
+        cb.HandleCreated += (_, _) =>
+        {
+            if (cb.DropDownStyle == ComboBoxStyle.DropDownList) return;
+            cb.BeginInvoke(() =>
+            {
+                if (!cb.IsDisposed && cb.IsHandleCreated && !cb.Focused)
+                    cb.Select(0, 0);
+            });
+        };
     }
 
     public static void StyleCheckBox(CheckBox chk)
@@ -94,7 +127,7 @@ public static class DarkLorTheme
     {
         box.BackColor = BgSurface;
         box.ForeColor = TextPrimary;
-        box.Font = FontSection;
+        box.Font = box is SectionBox ? FontUi : FontSection;
     }
 
     public static Label MakeMutedLabel(string text) => new()
@@ -139,13 +172,12 @@ public static class DarkLorTheme
         return card;
     }
 
-    public static GroupBox CreateGroup(string title) => new()
+    public static GroupBox CreateGroup(string title) => new SectionBox()
     {
         Text = title,
         BackColor = BgSurface,
         ForeColor = TextPrimary,
-        Font = FontSection,
-        Padding = new Padding(8, 6, 8, 8),
+        Font = FontUi,
         Margin = new Padding(4),
     };
 
@@ -158,7 +190,7 @@ public static class DarkLorTheme
             AutoSize = width <= 0,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             MinimumSize = width > 0 ? new Size(width, height) : new Size(0, height),
-            Padding = new Padding(10, 0, 10, 0),
+            Padding = width <= 0 ? new Padding(10, 0, 10, 0) : Padding.Empty,
             Margin = new Padding(3),
         };
         StyleButton(btn, fill, width, height);
@@ -226,8 +258,8 @@ public static class DarkLorTheme
     public static void StyleGrid(DataGridView grid)
     {
         grid.BackgroundColor = BgSurface;
-        grid.BorderStyle = BorderStyle.FixedSingle;
-        grid.GridColor = Color.FromArgb(226, 232, 240);
+        grid.BorderStyle = BorderStyle.None;
+        grid.GridColor = Border;
         grid.EnableHeadersVisualStyles = false;
         grid.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
         grid.RowHeadersVisible = false;
@@ -235,9 +267,9 @@ public static class DarkLorTheme
         grid.AllowUserToDeleteRows = false;
         grid.AllowUserToResizeRows = false;
         grid.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
-        grid.RowTemplate.Height = 28;
-        grid.ColumnHeadersHeight = 30;
-        grid.ColumnHeadersBorderStyle = DataGridViewHeaderBorderStyle.Single;
+        grid.RowTemplate.Height = 34;
+        grid.ColumnHeadersHeight = 33;
+        grid.ColumnHeadersBorderStyle = DataGridViewHeaderBorderStyle.None;
         grid.CellBorderStyle = DataGridViewCellBorderStyle.SingleHorizontal;
 
         grid.ColumnHeadersDefaultCellStyle = new DataGridViewCellStyle
@@ -292,5 +324,56 @@ public static class DarkLorTheme
             dir = dir.Parent;
         }
         return null;
+    }
+
+    private static readonly Lazy<Icon?> s_appIcon = new(LoadEmbeddedIcon);
+    private static readonly Lazy<Image?> s_appLogo = new(LoadEmbeddedLogo);
+
+    public static Icon? AppIcon => s_appIcon.Value;
+    public static Image? AppLogo => s_appLogo.Value;
+
+    private static Stream? OpenEmbeddedResource(string suffix)
+    {
+        var asm = typeof(DarkLorTheme).Assembly;
+        var name = asm.GetManifestResourceNames()
+            .FirstOrDefault(n => n.EndsWith(suffix, StringComparison.OrdinalIgnoreCase));
+        return name == null ? null : asm.GetManifestResourceStream(name);
+    }
+
+    private static Icon? LoadEmbeddedIcon()
+    {
+        try
+        {
+            using var stream = OpenEmbeddedResource("darklor.ico");
+            if (stream != null)
+                return new Icon(stream);
+            var file = ResolveAssetPath(Path.Combine("..", "DarkLor.UI", "Resources", "darklor.ico"));
+            return file != null ? new Icon(file) : null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static Image? LoadEmbeddedLogo()
+    {
+        try
+        {
+            using var stream = OpenEmbeddedResource("darklor-logo.png");
+            if (stream != null)
+            {
+                using var decoded = Image.FromStream(stream);
+                return new Bitmap(decoded);
+            }
+            var file = ResolveAssetPath(Path.Combine("..", "DarkLor.UI", "Resources", "darklor-logo.png"));
+            if (file == null) return null;
+            using var fileDecoded = Image.FromFile(file);
+            return new Bitmap(fileDecoded);
+        }
+        catch
+        {
+            return null;
+        }
     }
 }

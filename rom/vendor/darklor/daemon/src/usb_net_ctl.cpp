@@ -19,6 +19,7 @@
 #include <netinet/in.h>
 #include <poll.h>
 #include <sys/ioctl.h>
+#include <sys/random.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -170,9 +171,9 @@ std::string FormatIpv4Host(uint32_t ip_host) {
     return std::string(buf);
 }
 
-UsbNetSubnet DeriveUsbNetSubnet(std::string_view hw_serial) {
+UsbNetSubnet DeriveUsbNetSubnet(std::string_view seed_input) {
     std::string seed = "darklor-usbnet-v1:";
-    seed += hw_serial.empty() ? "default" : hw_serial;
+    seed += seed_input.empty() ? "default" : seed_input;
     Sha256 sha;
     sha.Update(seed);
     const auto digest = sha.Final();
@@ -194,6 +195,171 @@ UsbNetSubnet DeriveUsbNetSubnet(std::string_view hw_serial) {
     sub.broadcast = FormatIpv4Host(sub.broadcast_host);
     sub.cidr_network = FormatIpv4Host(base) + "/30";
     return sub;
+}
+
+namespace {
+
+std::string ReadBootRandomSeed() {
+    const int fd = ::open("/proc/sys/kernel/random/boot_id", O_RDONLY | O_CLOEXEC);
+    if (fd >= 0) {
+        char buf[64]{};
+        const ssize_t n = ::read(fd, buf, sizeof(buf) - 1);
+        ::close(fd);
+        if (n > 0) {
+            std::string boot_id(buf, static_cast<size_t>(n));
+            while (!boot_id.empty() &&
+                   (boot_id.back() == '\n' || boot_id.back() == '\r' || boot_id.back() == ' ')) {
+                boot_id.pop_back();
+            }
+            if (boot_id.size() >= 16) {
+                return "boot:" + boot_id;
+            }
+        }
+    }
+    uint8_t rnd[16]{};
+#ifdef __linux__
+    if (::getrandom(rnd, sizeof(rnd), 0) == static_cast<ssize_t>(sizeof(rnd))) {
+        return "rnd:" + Sha256::Hex(rnd, sizeof(rnd));
+    }
+#endif
+    return "pid:" + U64ToString(static_cast<unsigned long long>(::getpid()));
+}
+
+bool ParseHexU32(std::string_view sv, uint32_t* out) {
+    if (sv.empty() || sv.size() > 8) return false;
+    uint32_t val = 0;
+    for (const char c : sv) {
+        uint32_t d = 0;
+        if (c >= '0' && c <= '9') d = static_cast<uint32_t>(c - '0');
+        else if (c >= 'a' && c <= 'f') d = static_cast<uint32_t>(c - 'a' + 10);
+        else if (c >= 'A' && c <= 'F') d = static_cast<uint32_t>(c - 'A' + 10);
+        else return false;
+        val = (val << 4U) | d;
+    }
+    *out = val;
+    return true;
+}
+
+std::optional<uint32_t> ScanProcNetTcpForUid(const char* proc_path,
+                                             std::string_view expected_local_addr,
+                                             std::string_view expected_rem_addr) {
+    const int fd = ::open(proc_path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return std::nullopt;
+    std::string content;
+    content.reserve(16384);
+    char buf[4096];
+    for (;;) {
+        const ssize_t n = ::read(fd, buf, sizeof(buf));
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            ::close(fd);
+            return std::nullopt;
+        }
+        if (n == 0) break;
+        if (content.size() + static_cast<size_t>(n) > 1024U * 1024U) break;
+        content.append(buf, static_cast<size_t>(n));
+    }
+    ::close(fd);
+
+    size_t pos = 0;
+    bool first_line = true;
+    while (pos < content.size()) {
+        const size_t nl = content.find('\n', pos);
+        const std::string_view line = (nl == std::string_view::npos)
+                                          ? std::string_view(content).substr(pos)
+                                          : std::string_view(content).substr(pos, nl - pos);
+        pos = (nl == std::string_view::npos) ? content.size() : nl + 1;
+        if (first_line) {
+            first_line = false;
+            continue;
+        }
+
+        // Tokenize whitespace-separated columns:
+        // 0:sl  1:local_address  2:rem_address  3:st  4:queues  5:tr  6:retrnsmt  7:uid
+        size_t tpos = 0;
+        std::string_view cols[8];
+        int col_idx = 0;
+        while (tpos < line.size() && col_idx < 8) {
+            while (tpos < line.size() && (line[tpos] == ' ' || line[tpos] == '\t')) ++tpos;
+            if (tpos >= line.size()) break;
+            const size_t start = tpos;
+            while (tpos < line.size() && line[tpos] != ' ' && line[tpos] != '\t') ++tpos;
+            cols[col_idx++] = line.substr(start, tpos - start);
+        }
+        if (col_idx < 8) continue;
+        if (cols[1] == expected_local_addr && cols[2] == expected_rem_addr) {
+            long long parsed_uid = -1;
+            if (ParseStrictLong(cols[7], &parsed_uid) && parsed_uid >= 0) {
+                return static_cast<uint32_t>(parsed_uid);
+            }
+        }
+    }
+    return std::nullopt;
+}
+
+}  // namespace
+
+UsbNetSubnet GetBootUsbNetSubnet() {
+    static const UsbNetSubnet kBootSubnet = DeriveUsbNetSubnet(ReadBootRandomSeed());
+    return kBootSubnet;
+}
+
+bool IsRejectedLocalAppPeerUid(uint32_t uid) {
+    return (uid % 100000U) >= 10000U || uid == 1053U;
+}
+
+std::optional<uint32_t> LookupLocalTcpPeerUid(int client_fd) {
+    if (client_fd < 0) return std::nullopt;
+
+    // Note: On Linux AF_INET/AF_INET6 sockets, getsockopt(SOL_SOCKET, SO_PEERCRED) returns 0
+    // with sk_peer_cred == NULL -> uid = -1 / overflowuid (65534), even for remote peers!
+    // Always resolve local AF_INET peers directly from /proc/net/tcp{,6} by 4-tuple.
+    sockaddr_in local_sin{};
+    socklen_t local_len = sizeof(local_sin);
+    sockaddr_in peer_sin{};
+    socklen_t peer_len = sizeof(peer_sin);
+    if (::getsockname(client_fd, reinterpret_cast<sockaddr*>(&local_sin), &local_len) != 0 ||
+        ::getpeername(client_fd, reinterpret_cast<sockaddr*>(&peer_sin), &peer_len) != 0) {
+        return std::nullopt;
+    }
+    if (local_sin.sin_family != AF_INET || peer_sin.sin_family != AF_INET) {
+        return std::nullopt;
+    }
+
+    const uint32_t peer_host = ntohl(peer_sin.sin_addr.s_addr);
+    const uint32_t local_host = ntohl(local_sin.sin_addr.s_addr);
+    const bool is_loopback = (peer_host >> 24U) == 127U;
+    const bool is_self_ip = (peer_host != 0 && peer_host == local_host);
+    if (!is_loopback && !is_self_ip) {
+        return std::nullopt;
+    }
+
+    // In /proc/net/tcp, client's outbound socket has local = peer_sin and rem = local_sin.
+    // s_addr in memory is already in the exact 32-bit hex byte order printed by Linux tcp4_seq_show.
+    char client_local_v4[24]{};
+    char client_rem_v4[24]{};
+    std::snprintf(client_local_v4, sizeof(client_local_v4), "%08X:%04X",
+                  static_cast<unsigned>(peer_sin.sin_addr.s_addr),
+                  static_cast<unsigned>(ntohs(peer_sin.sin_port)));
+    std::snprintf(client_rem_v4, sizeof(client_rem_v4), "%08X:%04X",
+                  static_cast<unsigned>(local_sin.sin_addr.s_addr),
+                  static_cast<unsigned>(ntohs(local_sin.sin_port)));
+
+    if (const auto uid4 = ScanProcNetTcpForUid("/proc/net/tcp", client_local_v4, client_rem_v4)) {
+        return uid4;
+    }
+
+    // Also check IPv4-mapped IPv6 sockets (::ffff:a.b.c.d) in /proc/net/tcp6.
+    char client_local_v6[48]{};
+    char client_rem_v6[48]{};
+    std::snprintf(client_local_v6, sizeof(client_local_v6), "0000000000000000FFFF0000%08X:%04X",
+                  static_cast<unsigned>(peer_sin.sin_addr.s_addr),
+                  static_cast<unsigned>(ntohs(peer_sin.sin_port)));
+    std::snprintf(client_rem_v6, sizeof(client_rem_v6), "0000000000000000FFFF0000%08X:%04X",
+                  static_cast<unsigned>(local_sin.sin_addr.s_addr),
+                  static_cast<unsigned>(ntohs(local_sin.sin_port)));
+    (void)ParseHexU32;
+    return ScanProcNetTcpForUid("/proc/net/tcp6", client_local_v6, client_rem_v6);
 }
 
 std::optional<std::vector<uint8_t>> BuildGatewaylessDhcpReply(
@@ -449,7 +615,8 @@ bool ConfigureUsbNetInterface(const std::string& iface, const UsbNetSubnet& subn
 }
 
 void RunUsbNetMonitorLoop(std::string hw_serial, std::string cache_dir) {
-    const UsbNetSubnet subnet = DeriveUsbNetSubnet(hw_serial);
+    (void)hw_serial;
+    const UsbNetSubnet subnet = GetBootUsbNetSubnet();
     int dhcp_fd = -1;
     std::string bound_iface;
     int tick_counter = 0;

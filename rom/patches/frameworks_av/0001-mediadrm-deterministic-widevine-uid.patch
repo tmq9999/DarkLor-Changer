@@ -12,38 +12,62 @@ index 408d216..203d0aa 100644
          "CryptoHal.cpp",
 diff --git a/drm/libmediadrm/DarklorWidevineId.cpp b/drm/libmediadrm/DarklorWidevineId.cpp
 new file mode 100644
-index 0000000..ee718dc
+index 0000000..2e65a45
 --- /dev/null
 +++ b/drm/libmediadrm/DarklorWidevineId.cpp
-@@ -0,0 +1,209 @@
+@@ -0,0 +1,367 @@
 +#include "DarklorWidevineId.h"
 +
 +#include <fcntl.h>
++#include <stdio.h>
 +#include <stdlib.h>
 +#include <string.h>
++#include <sys/mman.h>
 +#include <unistd.h>
 +
 +#include <algorithm>
 +#include <array>
-+#include <string>
 +
 +namespace android {
 +namespace {
 +
 +constexpr char kProfilePath[] = "/cache/darklor/profile.kv";
 +constexpr size_t kProfileMax = 65536;
++constexpr uid_t kAidMediaDrmServer = 1013;
++constexpr uid_t kAidWebviewZygote = 1053;
 +constexpr uint8_t kWidevineUuid[16] = {
 +        0xed, 0xef, 0x8b, 0xa9, 0x79, 0xd6, 0x4a, 0xce,
 +        0xa3, 0xc8, 0x27, 0xdc, 0xd5, 0x1d, 0x21, 0xed,
 +};
 +
++struct DarklorWidevinePayload {
++    uint32_t loaded;
++    uint8_t seed[32];
++    uint8_t provisioning_uid[16];
++    char system_id[16];
++};
++
++struct alignas(4096) DarklorWidevineState {
++    DarklorWidevinePayload p;
++    uint8_t padding[4096 - sizeof(DarklorWidevinePayload)];
++};
++static_assert(sizeof(DarklorWidevineState) == 4096,
++              "DarklorWidevineState must occupy an isolated 4K page");
++
++static DarklorWidevineState g_darklor_widevine;
++
++bool IsSpoofedAppUid() {
++    const uid_t uid = getuid();
++    return (uid % 100000) >= 10000 || uid == kAidWebviewZygote;
++}
++
 +class Sha256 {
 +  public:
 +    Sha256()
-+        : state_{0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
-+                 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19} {}
++        : state_{0x6a09e667U, 0xbb67ae85U, 0x3c6ef372U, 0xa54ff53aU,
++                 0x510e527fU, 0x9b05688cU, 0x1f83d9abU, 0x5be0cd19U} {}
 +
-+    void update(const uint8_t* data, size_t size) {
++    __attribute__((no_sanitize("integer"))) void update(const uint8_t* data, size_t size) {
 +        total_len_ += size;
 +        while (size) {
 +            const size_t take = std::min(size, block_.size() - block_len_);
@@ -58,48 +82,55 @@ index 0000000..ee718dc
 +        }
 +    }
 +
-+    std::array<uint8_t, 32> final() {
-+        const uint64_t bit_len = total_len_ * 8;
-+        block_[block_len_++] = 0x80;
++    __attribute__((no_sanitize("integer"))) std::array<uint8_t, 32> final() {
++        const uint64_t bit_len = total_len_ * 8ULL;
++        block_[block_len_++] = 0x80U;
 +        if (block_len_ > 56) {
 +            memset(block_.data() + block_len_, 0, block_.size() - block_len_);
 +            transform();
 +            block_len_ = 0;
 +        }
 +        memset(block_.data() + block_len_, 0, 56 - block_len_);
-+        for (int i = 0; i < 8; ++i) block_[56 + i] = bit_len >> (56 - i * 8);
++        for (int i = 0; i < 8; ++i) {
++            block_[56 + i] = static_cast<uint8_t>(bit_len >> (56 - i * 8));
++        }
 +        transform();
 +        std::array<uint8_t, 32> out{};
 +        for (size_t i = 0; i < 8; ++i) {
-+            out[i * 4] = state_[i] >> 24;
-+            out[i * 4 + 1] = state_[i] >> 16;
-+            out[i * 4 + 2] = state_[i] >> 8;
-+            out[i * 4 + 3] = state_[i];
++            out[i * 4] = static_cast<uint8_t>(state_[i] >> 24U);
++            out[i * 4 + 1] = static_cast<uint8_t>(state_[i] >> 16U);
++            out[i * 4 + 2] = static_cast<uint8_t>(state_[i] >> 8U);
++            out[i * 4 + 3] = static_cast<uint8_t>(state_[i]);
 +        }
 +        return out;
 +    }
 +
 +  private:
 +    static constexpr uint32_t kRoundConstants[64] = {
-+            0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1,
-+            0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3,
-+            0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786,
-+            0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
-+            0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147,
-+            0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13,
-+            0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b,
-+            0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
-+            0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a,
-+            0x5b9cca4f, 0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208,
-+            0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
++            0x428a2f98U, 0x71374491U, 0xb5c0fbcfU, 0xe9b5dba5U, 0x3956c25bU, 0x59f111f1U,
++            0x923f82a4U, 0xab1c5ed5U, 0xd807aa98U, 0x12835b01U, 0x243185beU, 0x550c7dc3U,
++            0x72be5d74U, 0x80deb1feU, 0x9bdc06a7U, 0xc19bf174U, 0xe49b69c1U, 0xefbe4786U,
++            0x0fc19dc6U, 0x240ca1ccU, 0x2de92c6fU, 0x4a7484aaU, 0x5cb0a9dcU, 0x76f988daU,
++            0x983e5152U, 0xa831c66dU, 0xb00327c8U, 0xbf597fc7U, 0xc6e00bf3U, 0xd5a79147U,
++            0x06ca6351U, 0x14292967U, 0x27b70a85U, 0x2e1b2138U, 0x4d2c6dfcU, 0x53380d13U,
++            0x650a7354U, 0x766a0abbU, 0x81c2c92eU, 0x92722c85U, 0xa2bfe8a1U, 0xa81a664bU,
++            0xc24b8b70U, 0xc76c51a3U, 0xd192e819U, 0xd6990624U, 0xf40e3585U, 0x106aa070U,
++            0x19a4c116U, 0x1e376c08U, 0x2748774cU, 0x34b0bcb5U, 0x391c0cb3U, 0x4ed8aa4aU,
++            0x5b9cca4fU, 0x682e6ff3U, 0x748f82eeU, 0x78a5636fU, 0x84c87814U, 0x8cc70208U,
++            0x90befffaU, 0xa4506cebU, 0xbef9a3f7U, 0xc67178f2U,
 +    };
 +
-+    static uint32_t rotr(uint32_t v, uint32_t n) { return (v >> n) | (v << (32 - n)); }
-+    static uint32_t load32(const uint8_t* p) {
-+        return uint32_t(p[0]) << 24 | uint32_t(p[1]) << 16 | uint32_t(p[2]) << 8 | p[3];
++    __attribute__((no_sanitize("integer"))) static uint32_t rotr(uint32_t v, uint32_t n) {
++        return (v >> n) | (v << (32U - n));
++    }
++    __attribute__((no_sanitize("integer"))) static uint32_t load32(const uint8_t* p) {
++        return (static_cast<uint32_t>(p[0]) << 24U) |
++               (static_cast<uint32_t>(p[1]) << 16U) |
++               (static_cast<uint32_t>(p[2]) << 8U) |
++               static_cast<uint32_t>(p[3]);
 +    }
 +
-+    void transform() {
++    __attribute__((no_sanitize("integer"))) void transform() {
 +        uint32_t w[64];
 +        for (int i = 0; i < 16; ++i) w[i] = load32(block_.data() + i * 4);
 +        for (int i = 16; i < 64; ++i) {
@@ -111,16 +142,28 @@ index 0000000..ee718dc
 +        uint32_t e = state_[4], f = state_[5], g = state_[6], h = state_[7];
 +        for (int i = 0; i < 64; ++i) {
 +            const uint32_t s1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
-+            const uint32_t ch = (e & f) ^ (~e & g);
++            const uint32_t ch = (e & f) ^ ((~e) & g);
 +            const uint32_t t1 = h + s1 + ch + kRoundConstants[i] + w[i];
 +            const uint32_t s0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
 +            const uint32_t maj = (a & b) ^ (a & c) ^ (b & c);
 +            const uint32_t t2 = s0 + maj;
-+            h = g; g = f; f = e; e = d + t1; d = c; c = b; b = a; a = t1 + t2;
++            h = g;
++            g = f;
++            f = e;
++            e = d + t1;
++            d = c;
++            c = b;
++            b = a;
++            a = t1 + t2;
 +        }
-+        for (int i = 0; i < 8; ++i) state_[i] += (i == 0 ? a : i == 1 ? b : i == 2 ? c :
-+                                                i == 3 ? d : i == 4 ? e : i == 5 ? f :
-+                                                i == 6 ? g : h);
++        state_[0] += a;
++        state_[1] += b;
++        state_[2] += c;
++        state_[3] += d;
++        state_[4] += e;
++        state_[5] += f;
++        state_[6] += g;
++        state_[7] += h;
 +    }
 +
 +    std::array<uint32_t, 8> state_{};
@@ -148,56 +191,56 @@ index 0000000..ee718dc
 +    return true;
 +}
 +
-+bool ReadKvValue(const char* path, const char* wanted, char* out, size_t out_size) {
-+    const int fd = open(path, O_RDONLY | O_CLOEXEC);
++bool ReadProfile(char* out, size_t out_size) {
++    const int fd = open(kProfilePath, O_RDONLY | O_CLOEXEC);
 +    if (fd < 0) return false;
-+    char* kv = static_cast<char*>(malloc(kProfileMax + 1));
-+    if (!kv) {
-+        close(fd);
-+        return false;
++    size_t total = 0;
++    while (total + 1 < out_size) {
++        const ssize_t bytes = read(fd, out + total, out_size - 1 - total);
++        if (bytes <= 0) break;
++        total += static_cast<size_t>(bytes);
 +    }
-+    const ssize_t bytes = read(fd, kv, kProfileMax);
 +    close(fd);
-+    if (bytes <= 0) {
-+        free(kv);
-+        return false;
-+    }
-+    kv[bytes] = '\0';
-+    const size_t key_size = strlen(wanted);
-+    bool found = false;
-+    for (char* line = kv; line && *line && !found;) {
-+        char* end = strchr(line, '\n');
-+        if (end) *end = '\0';
-+        if (!strncmp(line, wanted, key_size) && line[key_size] == '=') {
-+            strncpy(out, line + key_size + 1, out_size - 1);
-+            out[out_size - 1] = '\0';
-+            found = true;
++    if (total == 0) return false;
++    out[total] = '\0';
++    return true;
++}
++
++bool KvValue(const char* kv, const char* key, char* out, size_t out_size) {
++    const size_t key_size = strlen(key);
++    for (const char* line = kv; line && *line;) {
++        const char* end = strchr(line, '\n');
++        size_t size = end ? static_cast<size_t>(end - line) : strlen(line);
++        while (size > 0 && line[size - 1] == '\r') --size;
++        if (size > key_size && !strncmp(line, key, key_size) && line[key_size] == '=') {
++            const size_t copy = size - key_size - 1 < out_size - 1 ? size - key_size - 1 : out_size - 1;
++            memcpy(out, line + key_size + 1, copy);
++            out[copy] = '\0';
++            return true;
 +        }
 +        line = end ? end + 1 : nullptr;
 +    }
-+    free(kv);
-+    return found;
++    return false;
 +}
 +
-+std::array<uint8_t, 32> DeriveWidevineUniqueId(const char* seed_hex,
-+                                               const String8& package_name) {
-+    uint8_t key[32];
-+    std::array<uint8_t, 32> out{};
-+    if (!DecodeHex(seed_hex, key, sizeof(key))) return out;
-+
++std::array<uint8_t, 32> HmacSha256(const uint8_t key[32],
++                                   const char* domain,
++                                   const char* msg,
++                                   size_t msg_len) {
 +    uint8_t inner[64]{};
 +    uint8_t outer[64]{};
-+    memcpy(inner, key, sizeof(key));
-+    memcpy(outer, key, sizeof(key));
++    memcpy(inner, key, 32);
++    memcpy(outer, key, 32);
 +    for (size_t i = 0; i < sizeof(inner); ++i) {
-+        inner[i] ^= 0x36;
-+        outer[i] ^= 0x5c;
++        inner[i] ^= 0x36U;
++        outer[i] ^= 0x5cU;
 +    }
-+    const char* prefix = "darklor.widevine.unique_id.v1";
 +    Sha256 sha;
 +    sha.update(inner, sizeof(inner));
-+    sha.update(reinterpret_cast<const uint8_t*>(prefix), strlen(prefix) + 1);
-+    sha.update(reinterpret_cast<const uint8_t*>(package_name.string()), package_name.size());
++    sha.update(reinterpret_cast<const uint8_t*>(domain), strlen(domain) + 1);
++    if (msg && msg_len > 0) {
++        sha.update(reinterpret_cast<const uint8_t*>(msg), msg_len);
++    }
 +    const auto inner_digest = sha.final();
 +    Sha256 outer_sha;
 +    outer_sha.update(outer, sizeof(outer));
@@ -205,32 +248,147 @@ index 0000000..ee718dc
 +    return outer_sha.final();
 +}
 +
++std::array<uint8_t, 32> DeriveWidevineUniqueId(const uint8_t seed[32],
++                                               const String8& package_name) {
++    if (!package_name.isEmpty()) {
++        return HmacSha256(seed, "darklor.widevine.unique_id.v1",
++                          package_name.string(), package_name.size());
++    }
++    char uid_scope[32];
++    const int n = snprintf(uid_scope, sizeof(uid_scope), "uid:%u",
++                           static_cast<unsigned>(getuid()));
++    return HmacSha256(seed, "darklor.widevine.unique_id.v1",
++                      uid_scope, n > 0 ? static_cast<size_t>(n) : 0);
++}
++
++__attribute__((constructor)) void darklor_widevine_zygote_ctor(void) {
++    // Runs in zygote (uid == 0) when android.media.MediaDrm preloads libmedia_jni -> libmediadrm
++    // before forkAndSpecialize. Untrusted apps skip immediately with zero runtime file access.
++    const uid_t uid = getuid();
++    if (uid == 0 || uid == kAidMediaDrmServer) {
++        darklor_zygote_preload_widevine_globals();
++    }
++}
++
 +}  // namespace
++
++extern "C" void darklor_zygote_preload_widevine_globals(void) {
++    const uid_t uid = getuid();
++    if (g_darklor_widevine.p.loaded || (uid != 0 && uid != kAidMediaDrmServer)) return;
++    char* kv = static_cast<char*>(malloc(kProfileMax + 1));
++    if (!kv) return;
++    if (ReadProfile(kv, kProfileMax + 1)) {
++        char seed_hex[128] = {};
++        bool have_seed = false;
++        if (KvValue(kv, "META_WIDEVINE_SEED", seed_hex, sizeof(seed_hex))) {
++            if (DecodeHex(seed_hex, g_darklor_widevine.p.seed, sizeof(g_darklor_widevine.p.seed))) {
++                have_seed = true;
++            } else if (seed_hex[0]) {
++                Sha256 sha;
++                sha.update(reinterpret_cast<const uint8_t*>(seed_hex), strlen(seed_hex));
++                const auto dig = sha.final();
++                memcpy(g_darklor_widevine.p.seed, dig.data(), sizeof(g_darklor_widevine.p.seed));
++                have_seed = true;
++            }
++        }
++        if (!have_seed) {
++            char profile_id[128] = {};
++            if (KvValue(kv, "META_PROFILE_ID", profile_id, sizeof(profile_id)) && profile_id[0]) {
++                Sha256 sha;
++                sha.update(reinterpret_cast<const uint8_t*>(profile_id), strlen(profile_id));
++                const auto dig = sha.final();
++                memcpy(g_darklor_widevine.p.seed, dig.data(), sizeof(g_darklor_widevine.p.seed));
++                have_seed = true;
++            }
++        }
++        if (have_seed) {
++            if (!KvValue(kv, "WIDEVINE_SYSTEM_ID", g_darklor_widevine.p.system_id,
++                         sizeof(g_darklor_widevine.p.system_id)) &&
++                !KvValue(kv, "WIDE_SYSTEM_ID", g_darklor_widevine.p.system_id,
++                         sizeof(g_darklor_widevine.p.system_id))) {
++                const auto sys_digest = HmacSha256(g_darklor_widevine.p.seed,
++                                                   "darklor.widevine.system_id.v1",
++                                                   nullptr, 0);
++                const uint32_t raw = (static_cast<uint32_t>(sys_digest[0]) << 24U) |
++                                     (static_cast<uint32_t>(sys_digest[1]) << 16U) |
++                                     (static_cast<uint32_t>(sys_digest[2]) << 8U) |
++                                     static_cast<uint32_t>(sys_digest[3]);
++                const uint32_t sys_id = 10000U + (raw % 22000U);
++                snprintf(g_darklor_widevine.p.system_id, sizeof(g_darklor_widevine.p.system_id),
++                         "%05u", sys_id);
++            }
++            const auto prov_digest = HmacSha256(g_darklor_widevine.p.seed,
++                                                "darklor.widevine.provisioning_uid.v1",
++                                                nullptr, 0);
++            memcpy(g_darklor_widevine.p.provisioning_uid, prov_digest.data(),
++                   sizeof(g_darklor_widevine.p.provisioning_uid));
++            g_darklor_widevine.p.loaded = 1U;
++        }
++    }
++    free(kv);
++    if (g_darklor_widevine.p.loaded) {
++        const long page_size = sysconf(_SC_PAGESIZE);
++        if (page_size > 0 &&
++            (sizeof(g_darklor_widevine) % static_cast<size_t>(page_size)) == 0 &&
++            (reinterpret_cast<uintptr_t>(&g_darklor_widevine) %
++             static_cast<uintptr_t>(page_size)) == 0) {
++            mprotect(reinterpret_cast<void*>(&g_darklor_widevine),
++                     sizeof(g_darklor_widevine), PROT_READ);
++        }
++    }
++}
 +
 +bool DarklorIsWidevineUuid(const uint8_t uuid[16]) {
 +    return uuid && !memcmp(uuid, kWidevineUuid, sizeof(kWidevineUuid));
 +}
 +
-+// MediaDrm deviceUniqueId/getUniqueId is derived from META_WIDEVINE_SEED + package_name.
++// MediaDrm deviceUniqueId/getUniqueId is derived from preloaded META_WIDEVINE_SEED + package_name.
 +bool DarklorOverrideDeviceUniqueId(const String8& package_name, Vector<uint8_t>* value) {
-+    char seed_hex[65] = {};
-+    if (!value || package_name.isEmpty() ||
-+        !ReadKvValue(kProfilePath, "META_WIDEVINE_SEED", seed_hex, sizeof(seed_hex))) {
++    if (!value || !g_darklor_widevine.p.loaded || !IsSpoofedAppUid()) {
 +        return false;
 +    }
-+    const auto unique_id = DeriveWidevineUniqueId(seed_hex, package_name);
++    const auto unique_id = DeriveWidevineUniqueId(g_darklor_widevine.p.seed, package_name);
 +    value->clear();
 +    value->appendArray(unique_id.data(), unique_id.size());
 +    return true;
 +}
 +
++bool DarklorOverrideProvisioningUniqueId(Vector<uint8_t>* value) {
++    if (!value || !g_darklor_widevine.p.loaded || !IsSpoofedAppUid()) {
++        return false;
++    }
++    value->clear();
++    value->appendArray(g_darklor_widevine.p.provisioning_uid,
++                       sizeof(g_darklor_widevine.p.provisioning_uid));
++    return true;
++}
++
++bool DarklorOverrideWidevinePropertyString(const String8& prop_name, String8* value) {
++    if (!value || !g_darklor_widevine.p.loaded || !IsSpoofedAppUid()) {
++        return false;
++    }
++    if (prop_name == "systemId" && g_darklor_widevine.p.system_id[0]) {
++        *value = String8(g_darklor_widevine.p.system_id);
++        return true;
++    }
++    if (prop_name == "securityLevel") {
++        *value = String8("L1");
++        return true;
++    }
++    if (prop_name == "version") {
++        *value = String8("17.0.0");
++        return true;
++    }
++    return false;
++}
++
 +}  // namespace android
 diff --git a/drm/libmediadrm/DarklorWidevineId.h b/drm/libmediadrm/DarklorWidevineId.h
 new file mode 100644
-index 0000000..34d5405
+index 0000000..9269a91
 --- /dev/null
 +++ b/drm/libmediadrm/DarklorWidevineId.h
-@@ -0,0 +1,15 @@
+@@ -0,0 +1,19 @@
 +#ifndef DARKLOR_WIDEVINE_ID_H_
 +#define DARKLOR_WIDEVINE_ID_H_
 +
@@ -240,14 +398,18 @@ index 0000000..34d5405
 +
 +namespace android {
 +
++extern "C" void darklor_zygote_preload_widevine_globals(void);
++
 +bool DarklorIsWidevineUuid(const uint8_t uuid[16]);
 +bool DarklorOverrideDeviceUniqueId(const String8& package_name, Vector<uint8_t>* value);
++bool DarklorOverrideProvisioningUniqueId(Vector<uint8_t>* value);
++bool DarklorOverrideWidevinePropertyString(const String8& prop_name, String8* value);
 +
 +}  // namespace android
 +
 +#endif
 diff --git a/drm/libmediadrm/DrmHalAidl.cpp b/drm/libmediadrm/DrmHalAidl.cpp
-index bdd83e9..2c7e81b 100644
+index bdd83e9..1c083f4 100644
 --- a/drm/libmediadrm/DrmHalAidl.cpp
 +++ b/drm/libmediadrm/DrmHalAidl.cpp
 @@ -18,6 +18,7 @@
@@ -267,19 +429,38 @@ index bdd83e9..2c7e81b 100644
      mMetrics.SetAppPackageName(appPackageName);
      mMetrics.SetAppUid(AIBinder_getCallingUid());
      for (ssize_t i = mFactories.size() - 1; i >= 0; i--) {
-@@ -912,6 +915,10 @@ status_t DrmHalAidl::getPropertyByteArrayInternal(String8 const& name,
+@@ -890,8 +893,12 @@ status_t DrmHalAidl::getPropertyStringInternal(String8 const& name, String8& val
+     ::ndk::ScopedAStatus status = mPlugin->getPropertyString(toStdString(name), &result);
+ 
+     value = toString8(result);
++    status_t err = statusAidlToStatusT(status);
++    if (mIsWidevine && DarklorOverrideWidevinePropertyString(name, &value)) {
++        err = OK;
++    }
+ 
+-    return statusAidlToStatusT(status);
++    return err;
+ }
+ 
+ status_t DrmHalAidl::getPropertyByteArray(String8 const& name, Vector<uint8_t>& value) const {
+@@ -912,6 +919,15 @@ status_t DrmHalAidl::getPropertyByteArrayInternal(String8 const& name,
  
      value = toVector(result);
      err = statusAidlToStatusT(status);
-+    if (name == kPropertyDeviceUniqueId && mIsWidevine &&
-+        DarklorOverrideDeviceUniqueId(mAppPackageName, &value)) {
-+        err = OK;
++    if (mIsWidevine) {
++        if (name == kPropertyDeviceUniqueId &&
++            DarklorOverrideDeviceUniqueId(mAppPackageName, &value)) {
++            err = OK;
++        } else if (name == "provisioningUniqueId" &&
++                   DarklorOverrideProvisioningUniqueId(&value)) {
++            err = OK;
++        }
 +    }
      if (name == kPropertyDeviceUniqueId) {
          mMetrics.mGetDeviceUniqueIdCounter.Increment(err);
      }
 diff --git a/drm/libmediadrm/DrmHalHidl.cpp b/drm/libmediadrm/DrmHalHidl.cpp
-index ea99483..60b5efb 100644
+index ea99483..05cc14a 100644
 --- a/drm/libmediadrm/DrmHalHidl.cpp
 +++ b/drm/libmediadrm/DrmHalHidl.cpp
 @@ -18,6 +18,7 @@
@@ -290,21 +471,40 @@ index ea99483..60b5efb 100644
  #include <android/binder_manager.h>
  #include <android/hardware/drm/1.2/types.h>
  #include <android/hardware/drm/1.3/IDrmFactory.h>
-@@ -556,6 +557,7 @@ status_t DrmHalHidl::isCryptoSchemeSupported(const uint8_t uuid[16], const Strin
+@@ -556,6 +557,8 @@ status_t DrmHalHidl::isCryptoSchemeSupported(const uint8_t uuid[16], const Strin
  status_t DrmHalHidl::createPlugin(const uint8_t uuid[16], const String8& appPackageName) {
      Mutex::Autolock autoLock(mLock);
  
++    mAppPackageName = appPackageName;
 +    mIsWidevine = DarklorIsWidevineUuid(uuid);
      for (ssize_t i = mFactories.size() - 1; i >= 0; i--) {
          auto hResult = mFactories[i]->isCryptoSchemeSupported(uuid);
          if (hResult.isOk() && hResult) {
-@@ -1226,6 +1228,10 @@ status_t DrmHalHidl::getPropertyByteArrayInternal(String8 const& name,
+@@ -1201,7 +1204,11 @@ status_t DrmHalHidl::getPropertyStringInternal(String8 const& name, String8& val
+                 err = toStatusT(status);
+             });
+ 
+-    return hResult.isOk() ? err : DEAD_OBJECT;
++    err = hResult.isOk() ? err : DEAD_OBJECT;
++    if (mIsWidevine && DarklorOverrideWidevinePropertyString(name, &value)) {
++        err = OK;
++    }
++    return err;
+ }
+ 
+ status_t DrmHalHidl::getPropertyByteArray(String8 const& name, Vector<uint8_t>& value) const {
+@@ -1226,6 +1233,15 @@ status_t DrmHalHidl::getPropertyByteArrayInternal(String8 const& name,
              });
  
      err = hResult.isOk() ? err : DEAD_OBJECT;
-+    if (name == kPropertyDeviceUniqueId && mIsWidevine &&
-+        DarklorOverrideDeviceUniqueId(mAppPackageName, &value)) {
-+        err = OK;
++    if (mIsWidevine) {
++        if (name == kPropertyDeviceUniqueId &&
++            DarklorOverrideDeviceUniqueId(mAppPackageName, &value)) {
++            err = OK;
++        } else if (name == "provisioningUniqueId" &&
++                   DarklorOverrideProvisioningUniqueId(&value)) {
++            err = OK;
++        }
 +    }
      if (name == kPropertyDeviceUniqueId) {
          mMetrics.mGetDeviceUniqueIdCounter.Increment(err);

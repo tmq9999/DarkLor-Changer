@@ -53,6 +53,18 @@ struct RpcSessionOptions {
     std::function<bool(const std::string& target)> reboot_target_trigger{};
     std::function<bool(const std::string& mode)> usb_mode_applier{};
     std::function<bool(const std::string& action)> scrcpy_trigger{};
+    std::string packages_list_path = "/data/system/packages.list";
+    std::function<bool(const std::string& ctl_path,
+                       bool enable,
+                       bool clear,
+                       const std::vector<uint32_t>& uids,
+                       bool* out_unsupported)> trace_cfg_setter{};
+    std::function<bool(const std::string& ctl_path,
+                       bool consume,
+                       uint32_t max_bytes,
+                       std::vector<uint8_t>* out_data,
+                       uint32_t* out_dropped,
+                       bool* out_unsupported)> trace_reader{};
 };
 
 std::vector<uint8_t> EncodeRequest(const RpcRequest& request);
@@ -62,6 +74,9 @@ std::optional<RpcResponse> DecodeResponse(std::span<const uint8_t> frame);
 
 std::string ComputeHmacSha256Hex(std::string_view key_hex, std::string_view message);
 bool ConstantTimeHexEquals(std::string_view a, std::string_view b);
+
+bool KeyboxXmlHasStrongBoxCert(std::string_view xml);
+bool SyncKeyboxMeta(const std::string& cache_dir);
 
 class RpcSession {
  public:

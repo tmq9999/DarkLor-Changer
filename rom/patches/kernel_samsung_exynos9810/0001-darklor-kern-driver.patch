@@ -1,30 +1,31 @@
 diff --git a/drivers/char/misc.c b/drivers/char/misc.c
-index 803b784..a99b8ad 100644
+index 803b7840759a..bf2a3a19be9e 100644
 --- a/drivers/char/misc.c
 +++ b/drivers/char/misc.c
-@@ -49,6 +49,7 @@
+@@ -49,6 +49,8 @@
  #include <linux/tty.h>
  #include <linux/kmod.h>
  #include <linux/gfp.h>
 +#include <linux/cred.h>
++#include <linux/darklor.h>
  
  /*
   * Head entry for the doubly linked miscdevice list
-@@ -83,6 +84,9 @@ static int misc_seq_show(struct seq_file *seq, void *v)
+@@ -83,6 +85,9 @@ static int misc_seq_show(struct seq_file *seq, void *v)
  {
  	const struct miscdevice *p = list_entry(v, struct miscdevice, list);
  
-+	if (p->name && !strcmp(p->name, "darklor_ctl") && current_uid().val >= 10000)
-+		return 0; /* /proc/misc hides darklor_ctl from app UIDs */
++	if (darklor_current_is_app() && darklor_is_hidden_misc_name(p->name))
++		return 0; /* /proc/misc hides darklor_ctl & Exynos/Mali nodes from app UIDs */
 +
  	seq_printf(seq, "%3i %s\n", p->minor, p->name ? p->name : "");
  	return 0;
  }
 diff --git a/drivers/misc/Kconfig b/drivers/misc/Kconfig
-index 5103a13..1b06e57 100644
+index 5103a13d163b..ce6823c2e18d 100644
 --- a/drivers/misc/Kconfig
 +++ b/drivers/misc/Kconfig
-@@ -824,3 +824,10 @@ source "drivers/misc/modem_v1/Kconfig"
+@@ -824,3 +824,9 @@ source "drivers/misc/modem_v1/Kconfig"
  source "drivers/misc/modem_if/Kconfig"
  source "drivers/misc/dev_ril_bridge/Kconfig"
  endmenu
@@ -34,9 +35,8 @@ index 5103a13..1b06e57 100644
 +	help
 +	  Kernel-resident /cache/darklor profile state consumed by procfs,
 +	  sysfs, boot_id, battery, and netdevice read paths for app UIDs.
-+
 diff --git a/drivers/misc/Makefile b/drivers/misc/Makefile
-index ff2d6d4..dc66503 100644
+index ff2d6d4ee8de..dc665035f270 100644
 --- a/drivers/misc/Makefile
 +++ b/drivers/misc/Makefile
 @@ -79,3 +79,4 @@ OBJCOPYFLAGS_lkdtm_rodata_objcopy.o := \
@@ -46,28 +46,46 @@ index ff2d6d4..dc66503 100644
 +obj-$(CONFIG_DARKLOR_STEALTH)	+= darklor_kern.o
 diff --git a/drivers/misc/darklor_kern.c b/drivers/misc/darklor_kern.c
 new file mode 100644
-index 0000000..5d40bfe
+index 000000000000..b20193cebfab
 --- /dev/null
 +++ b/drivers/misc/darklor_kern.c
-@@ -0,0 +1,197 @@
+@@ -0,0 +1,653 @@
 +// SPDX-License-Identifier: GPL-2.0
++#include <linux/bug.h>
 +#include <linux/capability.h>
 +#include <linux/cred.h>
 +#include <linux/darklor.h>
 +#include <linux/fs.h>
 +#include <linux/init.h>
 +#include <linux/kernel.h>
++#include <linux/math64.h>
 +#include <linux/miscdevice.h>
 +#include <linux/module.h>
 +#include <linux/mutex.h>
 +#include <linux/rcupdate.h>
 +#include <linux/slab.h>
 +#include <linux/spinlock.h>
++#include <linux/string.h>
++#include <linux/timekeeping.h>
 +#include <linux/uaccess.h>
++#include <linux/vmalloc.h>
 +#include <uapi/linux/darklor_ctl.h>
 +
 +static struct darklor_kstate_uapi darklor_state;
++static time64_t darklor_state_boottime_sec;
 +static DEFINE_SPINLOCK(darklor_state_lock);
++
++static inline time64_t darklor_boottime_seconds(void)
++{
++	struct timespec64 ts;
++
++	get_monotonic_boottime64(&ts);
++	return ts.tv_sec;
++}
++
++#ifndef ktime_get_boottime_seconds
++#define ktime_get_boottime_seconds() darklor_boottime_seconds()
++#endif
 +
 +bool darklor_has_state(void)
 +{
@@ -85,10 +103,13 @@ index 0000000..5d40bfe
 +{
 +	unsigned long flags;
 +	bool active;
++	uid_t uid;
 +
 +	rcu_read_lock();
++	uid = current_uid().val;
 +	spin_lock_irqsave(&darklor_state_lock, flags);
-+	active = darklor_state.valid && current_uid().val >= 10000;
++	active = darklor_state.valid &&
++		 ((uid % 100000) >= 10000 || uid == AID_WEBVIEW_ZYGOTE);
 +	spin_unlock_irqrestore(&darklor_state_lock, flags);
 +	rcu_read_unlock();
 +	return active;
@@ -137,6 +158,158 @@ index 0000000..5d40bfe
 +}
 +EXPORT_SYMBOL_GPL(darklor_get_mem_total_mb);
 +
++u32 darklor_get_storage_total_gb(void)
++{
++	unsigned long flags;
++	u32 value;
++
++	spin_lock_irqsave(&darklor_state_lock, flags);
++	value = darklor_state.storage_total_gb;
++	if (!value)
++		value = (darklor_state.mem_total_mb >= 8192) ? 256U : 128U;
++	spin_unlock_irqrestore(&darklor_state_lock, flags);
++	return value;
++}
++EXPORT_SYMBOL_GPL(darklor_get_storage_total_gb);
++
++u32 darklor_get_cpu_little_max_khz(void)
++{
++	unsigned long flags;
++	u32 value;
++
++	spin_lock_irqsave(&darklor_state_lock, flags);
++	value = darklor_state.cpu_little_max_khz ? darklor_state.cpu_little_max_khz : 2050000U;
++	spin_unlock_irqrestore(&darklor_state_lock, flags);
++	return value;
++}
++EXPORT_SYMBOL_GPL(darklor_get_cpu_little_max_khz);
++
++u32 darklor_get_cpu_big_max_khz(void)
++{
++	unsigned long flags;
++	u32 value;
++
++	spin_lock_irqsave(&darklor_state_lock, flags);
++	value = darklor_state.cpu_big_max_khz ? darklor_state.cpu_big_max_khz : 3200000U;
++	spin_unlock_irqrestore(&darklor_state_lock, flags);
++	return value;
++}
++EXPORT_SYMBOL_GPL(darklor_get_cpu_big_max_khz);
++
++u32 darklor_get_cpu_prime_max_khz(void)
++{
++	unsigned long flags;
++	u32 value;
++
++	spin_lock_irqsave(&darklor_state_lock, flags);
++	value = darklor_state.cpu_prime_max_khz;
++	spin_unlock_irqrestore(&darklor_state_lock, flags);
++	return value;
++}
++EXPORT_SYMBOL_GPL(darklor_get_cpu_prime_max_khz);
++
++u32 darklor_get_cpu_max_khz(unsigned int cpu, bool has_prime_cpu)
++{
++	unsigned long flags;
++	u32 little, big, prime;
++
++	spin_lock_irqsave(&darklor_state_lock, flags);
++	little = darklor_state.cpu_little_max_khz ? darklor_state.cpu_little_max_khz : 2050000U;
++	big = darklor_state.cpu_big_max_khz ? darklor_state.cpu_big_max_khz : 3200000U;
++	prime = darklor_state.cpu_prime_max_khz;
++	spin_unlock_irqrestore(&darklor_state_lock, flags);
++
++	if (cpu < 4)
++		return little;
++	if ((cpu >= 7 || has_prime_cpu) && prime > big)
++		return prime;
++	return big;
++}
++EXPORT_SYMBOL_GPL(darklor_get_cpu_max_khz);
++
++u32 darklor_get_spoofed_midr(unsigned int cpu, u32 fallback)
++{
++	unsigned long flags;
++	char s_imp[16], s_part[16], s_var[16], s_rev[16];
++	u32 imp = (fallback >> 24) & 0xffU;
++	u32 var = (fallback >> 20) & 0xfU;
++	u32 part = (fallback >> 4) & 0xfffU;
++	u32 rev = fallback & 0xfU;
++	u32 parsed;
++
++	spin_lock_irqsave(&darklor_state_lock, flags);
++	strlcpy(s_imp, darklor_state.cpu_implementer, sizeof(s_imp));
++	if (cpu < 4)
++		strlcpy(s_part, darklor_state.cpu_part_little[0] ?
++			darklor_state.cpu_part_little : darklor_state.cpu_part_big,
++			sizeof(s_part));
++	else
++		strlcpy(s_part, darklor_state.cpu_part_big[0] ?
++			darklor_state.cpu_part_big : darklor_state.cpu_part_little,
++			sizeof(s_part));
++	strlcpy(s_var, darklor_state.cpu_variant, sizeof(s_var));
++	strlcpy(s_rev, darklor_state.cpu_revision, sizeof(s_rev));
++	spin_unlock_irqrestore(&darklor_state_lock, flags);
++
++	if (s_imp[0] && !kstrtou32(s_imp, 0, &parsed))
++		imp = parsed & 0xffU;
++	if (s_part[0] && !kstrtou32(s_part, 0, &parsed))
++		part = parsed & 0xfffU;
++	if (s_var[0] && !kstrtou32(s_var, 0, &parsed))
++		var = parsed & 0xfU;
++	if (s_rev[0] && !kstrtou32(s_rev, 0, &parsed))
++		rev = parsed & 0xfU;
++
++	/* Never leak physical Samsung Exynos M3 (0x53) when spoofing is active */
++	if (!imp || imp == 0x53U) {
++		imp = 0x41U;
++		if (!s_part[0])
++			part = (cpu < 4) ? 0xd05U : 0xd41U;
++		if (!s_var[0])
++			var = 0x1U;
++		if (!s_rev[0])
++			rev = 0x0U;
++	}
++
++	return ((imp & 0xffU) << 24) |
++	       ((var & 0xfU) << 20) |
++	       (0xfU << 16) |
++	       ((part & 0xfffU) << 4) |
++	       (rev & 0xfU);
++}
++EXPORT_SYMBOL_GPL(darklor_get_spoofed_midr);
++
++u32 darklor_get_spoofed_revidr(u32 fallback)
++{
++	return 0;
++}
++EXPORT_SYMBOL_GPL(darklor_get_spoofed_revidr);
++
++bool darklor_is_qualcomm_profile(void)
++{
++	unsigned long flags;
++	char imp[16], hw[128], fam[64], mach[64];
++	u32 imp_val = 0;
++
++	spin_lock_irqsave(&darklor_state_lock, flags);
++	strlcpy(imp, darklor_state.cpu_implementer, sizeof(imp));
++	strlcpy(hw, darklor_state.cpu_hardware, sizeof(hw));
++	strlcpy(fam, darklor_state.soc_family, sizeof(fam));
++	strlcpy(mach, darklor_state.soc_machine, sizeof(mach));
++	spin_unlock_irqrestore(&darklor_state_lock, flags);
++
++	if (imp[0] && !kstrtou32(imp, 0, &imp_val) && imp_val == 0x51U)
++		return true;
++	if (strnstr(hw, "Qualcomm", sizeof(hw)) || strnstr(hw, "qualcomm", sizeof(hw)) ||
++	    strnstr(hw, "QCOM", sizeof(hw)) || strnstr(hw, "qcom", sizeof(hw)) ||
++	    strnstr(fam, "Snapdragon", sizeof(fam)) || strnstr(fam, "Qualcomm", sizeof(fam)) ||
++	    strnstr(mach, "Snapdragon", sizeof(mach)) || !strncmp(mach, "SM8", 3) ||
++	    !strncmp(mach, "SM7", 3) || !strncmp(mach, "SM6", 3))
++		return true;
++	return false;
++}
++EXPORT_SYMBOL_GPL(darklor_is_qualcomm_profile);
++
 +void darklor_get_boot_id(u8 out[16])
 +{
 +	unsigned long flags;
@@ -159,20 +332,59 @@ index 0000000..5d40bfe
 +
 +bool darklor_battery_hide_usb_charging(void)
 +{
-+	return darklor_state.valid && (darklor_state.battery_flags & 1U);
++	unsigned long flags;
++	bool hide;
++
++	spin_lock_irqsave(&darklor_state_lock, flags);
++	hide = darklor_state.valid && (darklor_state.battery_flags & 1U);
++	spin_unlock_irqrestore(&darklor_state_lock, flags);
++	return hide;
 +}
 +EXPORT_SYMBOL_GPL(darklor_battery_hide_usb_charging);
++
++s32 darklor_kern_get_battery(void)
++{
++	unsigned long flags;
++	s32 start, drain, level;
++	bool valid;
++	time64_t set_sec, now_sec, elapsed;
++	s64 drop;
++
++	now_sec = ktime_get_boottime_seconds();
++	spin_lock_irqsave(&darklor_state_lock, flags);
++	valid = darklor_state.valid;
++	start = darklor_state.battery_level_start;
++	drain = darklor_state.battery_drain_decipct_hour;
++	set_sec = darklor_state_boottime_sec;
++	spin_unlock_irqrestore(&darklor_state_lock, flags);
++
++	if (!valid || start <= 0)
++		return 0;
++	if (drain <= 0 || now_sec <= set_sec)
++		return start;
++
++	elapsed = now_sec - set_sec;
++	drop = div_s64((s64)elapsed * (s64)drain, 36000);
++	level = (drop >= start) ? 15 : (start - (s32)drop);
++	if (start >= 15 && level < 15)
++		level = 15;
++	else if (start < 15 && level < start)
++		level = start;
++	return level;
++}
++EXPORT_SYMBOL_GPL(darklor_kern_get_battery);
 +
 +static s32 darklor_battery_field(int field)
 +{
 +	s32 value = 0;
 +	unsigned long flags;
 +
++	if (field == 0)
++		return darklor_kern_get_battery();
++
 +	spin_lock_irqsave(&darklor_state_lock, flags);
 +	if (!darklor_state.valid)
 +		value = 0;
-+	else if (field == 0)
-+		value = darklor_state.battery_level_start;
 +	else if (field == 1)
 +		value = darklor_state.battery_temp_decidegc;
 +	else if (field == 2)
@@ -183,7 +395,7 @@ index 0000000..5d40bfe
 +
 +s32 darklor_battery_level(void)
 +{
-+	return darklor_battery_field(0);
++	return darklor_kern_get_battery();
 +}
 +EXPORT_SYMBOL_GPL(darklor_battery_level);
 +
@@ -199,29 +411,273 @@ index 0000000..5d40bfe
 +}
 +EXPORT_SYMBOL_GPL(darklor_battery_voltage_mv);
 +
++atomic_t darklor_trace_enabled_flag = ATOMIC_INIT(0);
++EXPORT_SYMBOL_GPL(darklor_trace_enabled_flag);
++
++#define DARKLOR_TRACE_BUF_SIZE (8U << 20)
++static DEFINE_SPINLOCK(darklor_trace_lock);
++static DEFINE_MUTEX(darklor_trace_cfg_mutex);
++static char *darklor_trace_buf;
++static u32 darklor_trace_head;
++static u32 darklor_trace_tail;
++static u32 darklor_trace_len;
++static u32 darklor_trace_dropped;
++static u32 darklor_trace_uid_count;
++static u32 darklor_trace_uids[DARKLOR_TRACE_MAX_UIDS];
++
++bool darklor_trace_uid_active_slow(void)
++{
++	unsigned long flags;
++	uid_t uid;
++	uid_t app_id;
++	bool match = false;
++	u32 i;
++
++	if (!atomic_read(&darklor_trace_enabled_flag))
++		return false;
++	if (!strncmp(current->comm, "crash_dump", 10))
++		return false;
++	uid = current_uid().val;
++	app_id = uid % 100000U;
++	spin_lock_irqsave(&darklor_trace_lock, flags);
++	if (!atomic_read(&darklor_trace_enabled_flag) || !darklor_trace_buf) {
++		spin_unlock_irqrestore(&darklor_trace_lock, flags);
++		return false;
++	}
++	if (darklor_trace_uid_count == 0) {
++		match = (app_id >= 10000U) || (uid == AID_WEBVIEW_ZYGOTE);
++	} else if (app_id >= 90000U && app_id <= 99999U) {
++		match = true;
++	} else {
++		for (i = 0; i < darklor_trace_uid_count && i < DARKLOR_TRACE_MAX_UIDS; i++) {
++			if (app_id == darklor_trace_uids[i]) {
++				match = true;
++				break;
++			}
++		}
++	}
++	spin_unlock_irqrestore(&darklor_trace_lock, flags);
++	return match;
++}
++EXPORT_SYMBOL_GPL(darklor_trace_uid_active_slow);
++
++static noinline void darklor_trace_append(const char *tag, long ret, const char *detail)
++{
++	char line[384];
++	struct timespec64 ts;
++	unsigned long flags;
++	int n;
++	u32 len;
++	u32 first;
++
++	if (!atomic_read(&darklor_trace_enabled_flag))
++		return;
++	ktime_get_ts64(&ts);
++	n = scnprintf(line, sizeof(line),
++		      "[%lld.%06ld pid=%d uid=%u comm=%.16s] %s ret=%ld %.240s\n",
++		      (long long)ts.tv_sec, ts.tv_nsec / 1000L,
++		      task_pid_nr(current), current_uid().val, current->comm,
++		      tag ? tag : "?", ret, detail ? detail : "");
++	if (n <= 0)
++		return;
++	len = (u32)n;
++	if (line[len - 1] != '\n')
++		line[len - 1] = '\n';
++
++	spin_lock_irqsave(&darklor_trace_lock, flags);
++	if (!atomic_read(&darklor_trace_enabled_flag) || !darklor_trace_buf ||
++	    len > DARKLOR_TRACE_BUF_SIZE) {
++		spin_unlock_irqrestore(&darklor_trace_lock, flags);
++		return;
++	}
++	if (darklor_trace_len + len > DARKLOR_TRACE_BUF_SIZE) {
++		u32 drop = (darklor_trace_len + len) - DARKLOR_TRACE_BUF_SIZE;
++		darklor_trace_tail = (darklor_trace_tail + drop) % DARKLOR_TRACE_BUF_SIZE;
++		darklor_trace_len -= drop;
++		darklor_trace_dropped += drop;
++	}
++	first = min_t(u32, len, DARKLOR_TRACE_BUF_SIZE - darklor_trace_head);
++	memcpy(darklor_trace_buf + darklor_trace_head, line, first);
++	if (len > first)
++		memcpy(darklor_trace_buf, line + first, len - first);
++	darklor_trace_head = (darklor_trace_head + len) % DARKLOR_TRACE_BUF_SIZE;
++	darklor_trace_len += len;
++	spin_unlock_irqrestore(&darklor_trace_lock, flags);
++}
++
++void darklor_trace_log(const char *tag, const char *detail, long ret)
++{
++	darklor_trace_append(tag, ret, detail);
++}
++EXPORT_SYMBOL_GPL(darklor_trace_log);
++
++void darklor_trace_log_fmt(const char *tag, long ret, const char *fmt, ...)
++{
++	char msg[256];
++	va_list ap;
++
++	if (!atomic_read(&darklor_trace_enabled_flag))
++		return;
++	va_start(ap, fmt);
++	vsnprintf(msg, sizeof(msg), fmt ? fmt : "", ap);
++	va_end(ap);
++	darklor_trace_append(tag, ret, msg);
++}
++EXPORT_SYMBOL_GPL(darklor_trace_log_fmt);
++
++static void darklor_apply_state_defaults(struct darklor_kstate_uapi *st)
++{
++	if (!st->storage_total_gb)
++		st->storage_total_gb = (st->mem_total_mb >= 8192) ? 256U : 128U;
++	if (!st->cpu_little_max_khz)
++		st->cpu_little_max_khz = 2050000U;
++	if (!st->cpu_big_max_khz)
++		st->cpu_big_max_khz = 3200000U;
++}
++
 +static long darklor_ctl_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 +{
-+	struct darklor_kstate_uapi next;
++	struct darklor_kstate_uapi *next;
 +	unsigned long flags;
++	time64_t now_sec;
++
++	BUILD_BUG_ON(sizeof(struct darklor_kstate_uapi_v2) != DARKLOR_KSTATE_V2_SIZE);
++	BUILD_BUG_ON(sizeof(struct darklor_kstate_uapi) != DARKLOR_KSTATE_V3_SIZE);
++	BUILD_BUG_ON(sizeof(struct darklor_trace_cfg_uapi) != 44);
++	BUILD_BUG_ON(sizeof(struct darklor_trace_read_uapi) != 24);
 +
 +	if (!capable(CAP_SYS_ADMIN))
 +		return -EPERM;
 +	switch (cmd) {
 +	case DARKLOR_IOC_SET_STATE:
-+		if (copy_from_user(&next, (void __user *)arg, sizeof(next)))
-+			return -EFAULT;
-+		if (next.version != DARKLOR_KSTATE_VERSION)
-+			return -EINVAL;
-+		next.valid = 1;
++	case DARKLOR_IOC_SET_STATE_V2:
++		next = kzalloc(sizeof(*next), GFP_KERNEL);
++		if (!next)
++			return -ENOMEM;
++		if (cmd == DARKLOR_IOC_SET_STATE_V2) {
++			if (copy_from_user(next, (void __user *)arg, DARKLOR_KSTATE_V2_SIZE)) {
++				kfree(next);
++				return -EFAULT;
++			}
++			if (next->version != DARKLOR_KSTATE_VERSION_V2) {
++				kfree(next);
++				return -EINVAL;
++			}
++		} else {
++			if (copy_from_user(next, (void __user *)arg, sizeof(*next))) {
++				kfree(next);
++				return -EFAULT;
++			}
++			if (next->version != DARKLOR_KSTATE_VERSION &&
++			    next->version != DARKLOR_KSTATE_VERSION_V2) {
++				kfree(next);
++				return -EINVAL;
++			}
++		}
++		darklor_apply_state_defaults(next);
++		next->valid = 1;
++		now_sec = ktime_get_boottime_seconds();
 +		spin_lock_irqsave(&darklor_state_lock, flags);
-+		darklor_state = next;
++		darklor_state = *next;
++		darklor_state_boottime_sec = now_sec;
 +		spin_unlock_irqrestore(&darklor_state_lock, flags);
++		kfree(next);
 +		return 0;
 +	case DARKLOR_IOC_CLEAR_STATE:
 +		spin_lock_irqsave(&darklor_state_lock, flags);
 +		memset(&darklor_state, 0, sizeof(darklor_state));
++		darklor_state_boottime_sec = 0;
 +		spin_unlock_irqrestore(&darklor_state_lock, flags);
 +		return 0;
++	case DARKLOR_IOC_SET_TRACE: {
++		struct darklor_trace_cfg_uapi tcfg;
++		char *new_buf = NULL;
++		char *old_buf = NULL;
++		u32 cnt;
++
++		if (copy_from_user(&tcfg, (void __user *)arg, sizeof(tcfg)))
++			return -EFAULT;
++		cnt = min_t(u32, tcfg.uid_count, DARKLOR_TRACE_MAX_UIDS);
++		mutex_lock(&darklor_trace_cfg_mutex);
++		if (tcfg.enable && !darklor_trace_buf) {
++			new_buf = vzalloc(DARKLOR_TRACE_BUF_SIZE);
++			if (!new_buf) {
++				mutex_unlock(&darklor_trace_cfg_mutex);
++				return -ENOMEM;
++			}
++		}
++		spin_lock_irqsave(&darklor_trace_lock, flags);
++		if (new_buf)
++			darklor_trace_buf = new_buf;
++		atomic_set(&darklor_trace_enabled_flag, tcfg.enable ? 1 : 0);
++		if (tcfg.clear) {
++			darklor_trace_head = 0;
++			darklor_trace_tail = 0;
++			darklor_trace_len = 0;
++			darklor_trace_dropped = 0;
++			if (!tcfg.enable && darklor_trace_buf) {
++				old_buf = darklor_trace_buf;
++				darklor_trace_buf = NULL;
++			}
++		}
++		darklor_trace_uid_count = cnt;
++		if (cnt > 0)
++			memcpy(darklor_trace_uids, tcfg.uids, cnt * sizeof(u32));
++		spin_unlock_irqrestore(&darklor_trace_lock, flags);
++		mutex_unlock(&darklor_trace_cfg_mutex);
++		if (old_buf)
++			vfree(old_buf);
++		return 0;
++	}
++	case DARKLOR_IOC_READ_TRACE: {
++		struct darklor_trace_read_uapi tr;
++		char *tmp = NULL;
++		u32 req;
++		u32 avail = 0;
++		u32 dropped_val = 0;
++		u32 first;
++
++		if (copy_from_user(&tr, (void __user *)arg, sizeof(tr)))
++			return -EFAULT;
++		req = min_t(u32, tr.buf_size, 524288U);
++		mutex_lock(&darklor_trace_cfg_mutex);
++		if (req > 0) {
++			tmp = vmalloc(req);
++			if (!tmp) {
++				mutex_unlock(&darklor_trace_cfg_mutex);
++				return -ENOMEM;
++			}
++		}
++		spin_lock_irqsave(&darklor_trace_lock, flags);
++		if (darklor_trace_buf && req > 0 && darklor_trace_len > 0) {
++			avail = min_t(u32, darklor_trace_len, req);
++			first = min_t(u32, avail, DARKLOR_TRACE_BUF_SIZE - darklor_trace_tail);
++			memcpy(tmp, darklor_trace_buf + darklor_trace_tail, first);
++			if (avail > first)
++				memcpy(tmp + first, darklor_trace_buf, avail - first);
++			if (tr.consume) {
++				darklor_trace_tail = (darklor_trace_tail + avail) % DARKLOR_TRACE_BUF_SIZE;
++				darklor_trace_len -= avail;
++			}
++		}
++		dropped_val = darklor_trace_dropped;
++		if (tr.consume)
++			darklor_trace_dropped = 0;
++		spin_unlock_irqrestore(&darklor_trace_lock, flags);
++
++		if (avail > 0 && copy_to_user((void __user *)(unsigned long)tr.buf_ptr, tmp, avail)) {
++			vfree(tmp);
++			mutex_unlock(&darklor_trace_cfg_mutex);
++			return -EFAULT;
++		}
++		vfree(tmp);
++		tr.out_len = avail;
++		tr.dropped = dropped_val;
++		mutex_unlock(&darklor_trace_cfg_mutex);
++		if (copy_to_user((void __user *)arg, &tr, sizeof(tr)))
++			return -EFAULT;
++		return 0;
++	}
 +	default:
 +		return -ENOTTY;
 +	}
@@ -249,14 +705,46 @@ index 0000000..5d40bfe
 +device_initcall(darklor_kern_init);
 diff --git a/include/linux/darklor.h b/include/linux/darklor.h
 new file mode 100644
-index 0000000..fc1256d
+index 000000000000..d3df6010aefa
 --- /dev/null
 +++ b/include/linux/darklor.h
-@@ -0,0 +1,51 @@
+@@ -0,0 +1,114 @@
 +#ifndef _LINUX_DARKLOR_H
 +#define _LINUX_DARKLOR_H
 +
++#include <linux/cred.h>
++#include <linux/sched.h>
++#include <linux/string.h>
++#include <linux/atomic.h>
 +#include <linux/types.h>
++
++#define AID_WEBVIEW_ZYGOTE 1053
++
++static inline bool darklor_uid_is_app(kuid_t uid)
++{
++	/* Match per-user app UIDs (uid.val >= 10000 in user 0) and AID_WEBVIEW_ZYGOTE */
++	return (uid.val % 100000) >= 10000 || uid.val == AID_WEBVIEW_ZYGOTE;
++}
++
++static inline bool darklor_current_is_app(void)
++{
++	return darklor_uid_is_app(current_uid());
++}
++
++static inline bool darklor_is_hidden_netdev_name(const char *name)
++{
++	return name && (!strncmp(name, "rndis", 5) || !strncmp(name, "ncm", 3));
++}
++
++static inline bool darklor_is_hidden_port(u16 port)
++{
++	return port == 41935 || port == 41936 || port == 12345;
++}
++
++static inline bool darklor_is_hidden_misc_name(const char *name)
++{
++	return name && !strcmp(name, "darklor_ctl");
++}
 +
 +enum darklor_string_field {
 +	DARKLOR_STR_CMDLINE,
@@ -281,12 +769,31 @@ index 0000000..fc1256d
 +bool darklor_should_spoof_current(void);
 +void darklor_get_string(enum darklor_string_field field, char *out, size_t size);
 +u32 darklor_get_mem_total_mb(void);
++u32 darklor_get_storage_total_gb(void);
++u32 darklor_get_cpu_little_max_khz(void);
++u32 darklor_get_cpu_big_max_khz(void);
++u32 darklor_get_cpu_prime_max_khz(void);
++u32 darklor_get_cpu_max_khz(unsigned int cpu, bool has_prime_cpu);
++u32 darklor_get_spoofed_midr(unsigned int cpu, u32 fallback);
++u32 darklor_get_spoofed_revidr(u32 fallback);
++bool darklor_is_qualcomm_profile(void);
 +void darklor_get_boot_id(u8 out[16]);
 +void darklor_get_wlan_mac(u8 out[6]);
 +bool darklor_battery_hide_usb_charging(void);
++s32 darklor_kern_get_battery(void);
 +s32 darklor_battery_level(void);
 +s32 darklor_battery_temp_decidegc(void);
 +s32 darklor_battery_voltage_mv(void);
++extern atomic_t darklor_trace_enabled_flag;
++bool darklor_trace_uid_active_slow(void);
++static inline bool darklor_trace_uid_active(void)
++{
++	if (likely(!atomic_read(&darklor_trace_enabled_flag)))
++		return false;
++	return darklor_trace_uid_active_slow();
++}
++void darklor_trace_log(const char *tag, const char *detail, long ret);
++void darklor_trace_log_fmt(const char *tag, long ret, const char *fmt, ...);
 +#else
 +static inline bool darklor_has_state(void) { return false; }
 +static inline bool darklor_should_spoof_current(void) { return false; }
@@ -295,32 +802,47 @@ index 0000000..fc1256d
 +	if (size) out[0] = '\0';
 +}
 +static inline u32 darklor_get_mem_total_mb(void) { return 0; }
++static inline u32 darklor_get_storage_total_gb(void) { return 0; }
++static inline u32 darklor_get_cpu_little_max_khz(void) { return 0; }
++static inline u32 darklor_get_cpu_big_max_khz(void) { return 0; }
++static inline u32 darklor_get_cpu_prime_max_khz(void) { return 0; }
++static inline u32 darklor_get_cpu_max_khz(unsigned int cpu, bool has_prime_cpu) { return 0; }
++static inline u32 darklor_get_spoofed_midr(unsigned int cpu, u32 fallback) { return fallback; }
++static inline u32 darklor_get_spoofed_revidr(u32 fallback) { return fallback; }
++static inline bool darklor_is_qualcomm_profile(void) { return false; }
 +static inline void darklor_get_boot_id(u8 out[16]) { memset(out, 0, 16); }
 +static inline void darklor_get_wlan_mac(u8 out[6]) { memset(out, 0, 6); }
 +static inline bool darklor_battery_hide_usb_charging(void) { return false; }
++static inline s32 darklor_kern_get_battery(void) { return 0; }
 +static inline s32 darklor_battery_level(void) { return 0; }
 +static inline s32 darklor_battery_temp_decidegc(void) { return 0; }
 +static inline s32 darklor_battery_voltage_mv(void) { return 0; }
++static inline bool darklor_trace_uid_active(void) { return false; }
++static inline void darklor_trace_log(const char *tag, const char *detail, long ret) {}
++static inline void darklor_trace_log_fmt(const char *tag, long ret, const char *fmt, ...) {}
 +#endif
 +
 +#endif
 diff --git a/include/uapi/linux/darklor_ctl.h b/include/uapi/linux/darklor_ctl.h
 new file mode 100644
-index 0000000..a89c2fc
+index 000000000000..58fafcb2727f
 --- /dev/null
 +++ b/include/uapi/linux/darklor_ctl.h
-@@ -0,0 +1,43 @@
+@@ -0,0 +1,100 @@
 +#ifndef _UAPI_LINUX_DARKLOR_CTL_H
 +#define _UAPI_LINUX_DARKLOR_CTL_H
 +
 +#include <linux/ioctl.h>
 +#include <linux/types.h>
 +
-+#define DARKLOR_KSTATE_VERSION 2
++#define DARKLOR_KSTATE_VERSION_V2 2
++#define DARKLOR_KSTATE_VERSION 3
++#define DARKLOR_KSTATE_V2_SIZE 2216
++#define DARKLOR_KSTATE_V3_SIZE 2232
 +#define DARKLOR_MAX_CMDLINE 1024
 +#define DARKLOR_MAX_STRING 128
 +
-+struct darklor_kstate_uapi {
++struct darklor_kstate_uapi_v2 {
 +	__u32 version;
 +	__u32 valid;
 +	__u32 mem_total_mb;
@@ -349,7 +871,61 @@ index 0000000..a89c2fc
 +	char soc_revision[32];
 +};
 +
++struct darklor_kstate_uapi {
++	__u32 version;
++	__u32 valid;
++	__u32 mem_total_mb;
++	__u32 battery_flags;
++	__s32 battery_level_start;
++	__s32 battery_drain_decipct_hour;
++	__s32 battery_temp_decidegc;
++	__s32 battery_voltage_mv;
++	__u8 boot_id[16];
++	__u8 wlan_mac[6];
++	__u8 reserved[2];
++	char cmdline[DARKLOR_MAX_CMDLINE];
++	char cpu_hardware[DARKLOR_MAX_STRING];
++	char cpu_model_name[DARKLOR_MAX_STRING];
++	char soc_id[DARKLOR_MAX_STRING];
++	char kernel_release[DARKLOR_MAX_STRING];
++	char kernel_version[DARKLOR_MAX_STRING];
++	char cpu_implementer[16];
++	char cpu_part_little[16];
++	char cpu_part_big[16];
++	char cpu_variant[16];
++	char cpu_revision[16];
++	char cpu_features[256];
++	char soc_family[64];
++	char soc_machine[64];
++	char soc_revision[32];
++	__u32 storage_total_gb;
++	__u32 cpu_little_max_khz;
++	__u32 cpu_big_max_khz;
++	__u32 cpu_prime_max_khz;
++};
++
++#define DARKLOR_IOC_SET_STATE_V2 _IOW('D', 0x1, struct darklor_kstate_uapi_v2)
 +#define DARKLOR_IOC_SET_STATE _IOW('D', 0x1, struct darklor_kstate_uapi)
 +#define DARKLOR_IOC_CLEAR_STATE _IO('D', 0x2)
++
++#define DARKLOR_TRACE_MAX_UIDS 8
++
++struct darklor_trace_cfg_uapi {
++	__u32 enable;
++	__u32 uid_count;
++	__u32 uids[DARKLOR_TRACE_MAX_UIDS];
++	__u32 clear;
++};
++
++struct darklor_trace_read_uapi {
++	__u64 buf_ptr;
++	__u32 buf_size;
++	__u32 out_len;
++	__u32 dropped;
++	__u32 consume;
++};
++
++#define DARKLOR_IOC_SET_TRACE _IOW('D', 0x3, struct darklor_trace_cfg_uapi)
++#define DARKLOR_IOC_READ_TRACE _IOWR('D', 0x4, struct darklor_trace_read_uapi)
 +
 +#endif

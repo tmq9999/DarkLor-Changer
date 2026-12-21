@@ -330,3 +330,16 @@ def test_tproxy_sni_sniffing_and_netutils_wrapper_avc_cleanup():
     te_src = (ROOT / "vendor" / "darklor" / "sepolicy" / "private" / "darklord.te").read_text(encoding="utf-8")
     assert "dontaudit netutils_wrapper cache_file:dir search;" in te_src
 
+
+def test_0001_and_0004_non_pixel_feature_hiding_and_http_agent_sync():
+    p0001 = _patch("frameworks_base", "0001-darklor-profile-cache-and-build-pif-sdk.patch")
+    assert "public static boolean isPixelExclusiveFeature(String featureName)" in p0001
+    assert '"com.google.android.feature.GOOGLE_EXPERIENCE".equals(featureName)' in p0001
+    assert '"com.google.android.apps.dialer.SUPPORTED".equals(featureName)' in p0001
+    assert "private static void updateHttpAgentProperty(Map<String, String> values)" in p0001
+    assert 'System.setProperty("http.agent"' in p0001
+
+    p0004 = _patch("frameworks_base", "0004-darklor-sensors-battery-pm-hide.patch")
+    assert "!DarkLorProfileCache.isPixelTarget()\n+                && DarkLorProfileCache.isPixelExclusiveFeature(name)" in p0004
+    assert "DarkLorProfileCache.isPixelExclusiveFeature(feat.name)" in p0004
+

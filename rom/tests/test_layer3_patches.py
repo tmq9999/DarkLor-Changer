@@ -29,6 +29,25 @@ def test_mediadrm_patch_uses_deterministic_widevine_id():
     assert "DeriveWidevineUniqueId" in p
     assert "getUniqueId" in p or "uniqueId" in p
     assert "package_name" in p
+    assert "__attribute__((constructor))" in p
+    assert "mprotect(" in p and "PROT_READ" in p
+    assert '"systemId"' in p and '"provisioningUniqueId"' in p and '"securityLevel"' in p
+
+
+def test_mediacodec_patch_enforces_soc_aware_vendor_aliasing_and_raw_exynos_rejection():
+    p = _patch("frameworks_av", "0002-mediacodec-vendor-alias.patch")
+    for needle in (
+        '"c2.qti."',
+        '"c2.google."',
+        '"c2.mtk."',
+        '"OMX.Exynos."',
+        '"OMX.SEC."',
+        '"c2.exynos."',
+        "NAME_NOT_FOUND",
+        "darklorDetectCodecVendor",
+        "darklorUnaliasCodecName",
+    ):
+        assert needle in p, f"frameworks_av/0002 missing {needle}"
 
 
 def test_keystore2_patch_enforces_virtual_strongbox_and_no_unlocked_tee_fallback():
@@ -115,6 +134,7 @@ def test_keystore2_patch_handles_pending_keystore_wipe_before_db_open():
         assert db_name in p
     assert p.index("/cache/darklor/ks/pending_wipe") < p.index("IdRotationState::new(db_path)")
     assert p.index("persistent.sqlite-journal") < p.index("std::fs::remove_file(DARKLOR_PENDING_KEYSTORE_WIPE)")
+    assert "CAST(alias AS BLOB)" in p, "keyentry scan must cast TEXT alias column cleanly to BLOB"
 
 
 def test_native_gfx_patch_preloads_gpu_and_vulkan_in_zygote_before_fork():
@@ -125,9 +145,14 @@ def test_native_gfx_patch_preloads_gpu_and_vulkan_in_zygote_before_fork():
     assert "getuid() != 0" in p or "getuid() >= 10000" in p
     assert "alignas(4096)" in p
     assert "EGL/egl_platform_entries.cpp" in p
+    assert "EGL/egl_object.cpp" in p
     assert "glGetStringImpl" in p
     assert "GLES_CM/gl.cpp" in p
     assert "GetPhysicalDeviceProperties2" in p
+    assert "darklor_gpu_is_arm_extension_token" in p
+    assert "kGlNumShaderBinaryFormats" in p
+    assert "VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES" in p
+    assert "VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES" in p
 
 
 def test_vulkan_get_instance_proc_addr_intercepts_all_properties_variants():
@@ -166,6 +191,16 @@ def test_privileged_readers_grants_cache_traversal_and_keeps_untrusted_neverallo
     assert "allow keystore cache_file:dir search;" in pr
     assert "allow keystore darklor_data_file:file { r_file_perms unlink };" in pr
     assert "allow keystore darklor_data_file:dir { search read open getattr write remove_name };" in pr
+
+    ks = _patch("system_security_keystore2", "0001-keystore2-virtual-strongbox-and-keybox-attest.patch")
+    assert "pub mod darklor_attest;" in ks
+    assert "purge_stale_attested_keys_on_boot" in ks
+    assert "/cache/darklor/ks/pending_attest_purge" in ks
+    assert ".darklor_kb_sha256" in ks
+    assert "stype == 2" in ks
+    assert "-1879047484" in ks
+    assert "sanitize_alias_for_log" in ks
+    assert "parse_explicit_purge_ids" in ks
     for domain in ("mediadrmserver", "wificond", "bluetooth"):
         assert re.search(
             rf"allow\s+(?:\{{[^}}]*\b{domain}\b[^}}]*\}}|{domain})\s+darklor_data_file:dir\s+r_dir_perms;",
@@ -180,3 +215,18 @@ def test_privileged_readers_grants_cache_traversal_and_keeps_untrusted_neverallo
         "neverallow { untrusted_app_all isolated_app ephemeral_app priv_app platform_app } darklor_ctl_device:chr_file *;",
     ):
         assert expected_neverallow in ua
+
+
+def test_keystore2_patch_runs_attested_key_purge_in_globals_before_db_open():
+    p = _patch("system_security_keystore2", "0001-keystore2-virtual-strongbox-and-keybox-attest.patch")
+    assert "keystore2/src/globals.rs" in p
+    assert "static DARKLOR_PURGE_INIT: Once = Once::new();" in p
+    globals_idx = p.index("diff --git a/keystore2/src/globals.rs")
+    globals_body = p[globals_idx:]
+    assert "crate::darklor_attest::purge_stale_attested_keys_on_boot(&db_path);" in globals_body
+    assert "KeystoreDB::new(&db_path" in globals_body
+    assert globals_body.index("purge_stale_attested_keys_on_boot") < globals_body.index("KeystoreDB::new")
+    main_idx = p.index("diff --git a/keystore2/src/keystore2_main.rs")
+    main_body = p[main_idx:globals_idx]
+    assert "if pending_wipe && db_path.is_dir()" in main_body
+    assert "purge_stale_attested_keys_on_boot" not in main_body

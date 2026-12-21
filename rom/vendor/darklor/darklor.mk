@@ -2,10 +2,15 @@
 
 DARKLOR_GENERATED_DIR := vendor/darklor/generated
 
+# Custom DarkLor boot animation (overrides LineageOS default in /product/media/bootanimation.zip)
+TARGET_BOOTANIMATION := vendor/darklor/branding/bootanimation.zip
+
 PRODUCT_PACKAGES += \
     darklord \
     hev-socks5-tproxy \
-    DarkLorAudit
+    DarkLorAudit \
+    SetupWizardPartnerProvider \
+    DarkLorWallpaperOverlay
 
 PRODUCT_COPY_FILES += \
     vendor/darklor/init/init.darklor.rc:$(TARGET_COPY_OUT_SYSTEM)/etc/init/init.darklor.rc \

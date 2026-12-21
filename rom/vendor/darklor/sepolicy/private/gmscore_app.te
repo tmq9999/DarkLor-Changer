@@ -1,0 +1,1 @@
+dontaudit gmscore_app { system_adbd_prop adbd_prop }:file r_file_perms;

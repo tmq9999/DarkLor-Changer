@@ -43,8 +43,19 @@ struct DiscoveryDeviceInfo {
     bool adbd_running = false;
 };
 
-// Derives a deterministic /30 point-to-point subnet in 10.99.0.0/16 from hw_serial.
-UsbNetSubnet DeriveUsbNetSubnet(std::string_view hw_serial);
+// Derives a deterministic /30 point-to-point subnet in 10.99.0.0/16 from seed.
+UsbNetSubnet DeriveUsbNetSubnet(std::string_view seed);
+
+// Returns a per-boot randomized /30 point-to-point subnet in 10.99.0.0/16 (never derived
+// from immutable hardware serialro.boot.serialno). Stable across calls within the same boot.
+UsbNetSubnet GetBootUsbNetSubnet();
+
+// Identifies the local UID owning the client side of an accepted loopback/local TCP socket
+// via SO_PEERCRED (when supported) or /proc/net/tcp{,6} socket table lookup.
+std::optional<uint32_t> LookupLocalTcpPeerUid(int client_fd);
+
+// Returns true if a local peer UID belongs to an unprivileged/app sandbox or webview_zygote.
+bool IsRejectedLocalAppPeerUid(uint32_t uid);
 
 // Formats a host-byte-order IPv4 address as dotted quad.
 std::string FormatIpv4Host(uint32_t ip_host);

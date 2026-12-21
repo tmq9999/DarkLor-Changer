@@ -14,6 +14,7 @@ allow wificond darklor_data_file:file r_file_perms;
 allow wificond darklor_data_file:dir r_dir_perms;
 allow bluetooth darklor_data_file:file r_file_perms;
 allow bluetooth darklor_data_file:dir r_dir_perms;
-# Zero-ADB Scrcpy (u:r:shell:s0) reads staged scrcpy-server.jar & darklor_scrcpy.args from /cache/darklor
+# Zero-ADB Scrcpy and boot screen helper scripts (u:r:shell:s0)
 allow shell darklor_data_file:file r_file_perms;
 allow shell darklor_data_file:dir r_dir_perms;
+allow shell darklor_sys_file:file rx_file_perms;

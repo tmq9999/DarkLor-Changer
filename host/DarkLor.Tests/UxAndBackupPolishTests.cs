@@ -202,20 +202,29 @@ public class UxAndBackupPolishTests
                 foreach (var banned in removedDuplicates)
                     Assert.DoesNotContain(buttons, b => b.Text.Equals(banned, StringComparison.OrdinalIgnoreCase));
 
-                Assert.Single(buttons, b => b.Text.StartsWith("Package Manager", StringComparison.OrdinalIgnoreCase));
+                var manager = Assert.Single(buttons, b => b.Name == "btnPackageManager");
+                Assert.Contains(manager.Text, new[] { "Quản lý ứng dụng", "Package Manager" });
+                var delete = Assert.Single(buttons, b => b.Name == "btnDeleteBackup");
+                Assert.Equal(DarkLorTheme.Danger, delete.ForeColor);
 
                 foreach (var btn in buttons)
                 {
                     if (DarkLorTheme.IsDarkFill(btn.BackColor))
+                    {
+                        Assert.Equal(DarkLorTheme.AccentBlue, btn.BackColor);
                         Assert.Equal(Color.White, btn.ForeColor);
-                    else
+                    }
+                    else if (btn.Name is "changeWipe" or "changeFactory")
+                        Assert.Equal(DarkLorTheme.Danger, btn.ForeColor);
+                    else if (btn != delete)
                         Assert.Equal(DarkLorTheme.TextPrimary, btn.ForeColor);
                 }
 
                 var backupTab = allControls.OfType<BackupRestoreTab>().Single();
                 Assert.Equal(DockStyle.Fill, backupTab.Dock);
-                Assert.True(backupTab.IsBackupButtonEnabled);
-                Assert.True(backupTab.IsRestoreButtonEnabled);
+                // Without a connection and one selected target both operations must be inert.
+                Assert.False(backupTab.IsBackupButtonEnabled);
+                Assert.False(backupTab.IsRestoreButtonEnabled);
             }
             catch (Exception ex)
             {
@@ -235,6 +244,65 @@ public class UxAndBackupPolishTests
         using var decoder = new H264Decoder();
         decoder.Open();
         Assert.Equal("sw:libavcodec", decoder.Backend);
+    }
+
+    [Fact]
+    public void MainForm_AndTheme_LoadProjectAppIconAndLogo()
+    {
+        Exception? error = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                Assert.NotNull(DarkLorTheme.AppIcon);
+                Assert.NotNull(DarkLorTheme.AppLogo);
+                Assert.True(DarkLorTheme.AppLogo!.Width >= 128);
+                Assert.True(DarkLorTheme.AppLogo.Height >= 128);
+
+                using (var first = new MainForm())
+                {
+                    first.CreateControl();
+                    Assert.NotNull(first.Icon);
+                    Assert.Equal(DarkLorTheme.AppIcon!.Handle, first.Icon!.Handle);
+                }
+
+                using (var second = new MainForm())
+                {
+                    second.CreateControl();
+                    Assert.NotNull(second.Icon);
+                    Assert.NotEqual(IntPtr.Zero, second.Icon!.Handle);
+                }
+            }
+            catch (Exception ex)
+            {
+                error = ex;
+            }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        Assert.True(thread.Join(TimeSpan.FromSeconds(15)), "STA thread hung");
+        Assert.Null(error);
+    }
+
+    [Fact]
+    public async Task DevicesChangeTab_FactoryResetOverride_SendsFactoryResetMode()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString());
+        await using var daemon = new MockDarkLordServer(Secret) { CloseOnApplyAndReboot = true };
+        await daemon.StartAsync();
+        var (services, transport) = MakeServices(daemon.Port, dir);
+        transport.DevicesOutput = "List of devices attached\nDEV_FAC_1\tdevice\n";
+
+        using var tab = CreateHeadless(() => new DevicesChangeTab(services));
+        await tab.RefreshDevicesAsync();
+
+        tab.SelectedWipeMode = "factory_reset";
+        Assert.Equal("factory_reset", tab.SelectedWipeMode);
+
+        var res = await tab.ChangeWithOverrideAsync(randomFresh: false, deepWipe: false, wipeModeOverride: "factory_reset");
+        Assert.NotNull(res);
+        Assert.Equal(OperationOutcome.Verified, res!.Outcome);
+        Assert.Equal("factory_reset", daemon.LastWipeMode);
     }
 
     private static IEnumerable<Control> EnumerateControls(Control root)

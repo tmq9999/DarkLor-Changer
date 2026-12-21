@@ -105,8 +105,12 @@ void TestStandardWipePreservesKeystoreAndTargetsOnlySafeStateAndPackages() {
     Check(!Contains(plan, "/data/user_de/"), "standard wipe never emits direct /data/user_de rm");
     Check(Contains(plan, "com.google.android.gms"), "standard wipe clears GMS");
     Check(Contains(plan, "com.google.android.gsf"), "standard wipe clears GSF");
+    Check(Contains(plan, "com.google.android.gsf.login"), "standard wipe clears GSF login");
     Check(Contains(plan, "com.android.vending"), "standard wipe clears Vending");
+    Check(Contains(plan, "com.google.android.apps.subscriptions.red"), "standard wipe clears Google One");
     Check(Contains(plan, "com.android.providers.media"), "standard wipe resets MediaStore DB");
+    Check(Contains(plan, "com.google.android.adservices.api"), "standard wipe clears AdServices GAID");
+    Check(Contains(plan, "com.android.chrome"), "standard wipe clears Chrome");
     Check(Contains(plan, "/sdcard/.utdid"), "standard wipe removes .utdid tracker");
     Check(Contains(plan, "/sdcard/.DataStorage"), "standard wipe removes .DataStorage tracker");
     Check(Contains(plan, "pm clear com.target.app"), "explicit package wipe included");
@@ -224,6 +228,8 @@ void TestExecuteWipePlanPreservesFbeMountRootsAndCleansTelemetry() {
     Check(MakeDirs(root + "/sdcard/DCIM"), "create sandbox sdcard DCIM");
 
     Check(WriteDummyFile(root + "/data/user/0/keep.txt"), "seed user/0");
+    Check(WriteDummyFile(root + "/data/user/0/com.target.shop/shared_prefs/auth.xml"), "seed surviving 3p prefs");
+    Check(WriteDummyFile(root + "/data/user/0/com.target.shop/app_webview/Default/Cookies"), "seed surviving 3p webview cookies");
     Check(WriteDummyFile(root + "/data/user_de/0/keep.txt"), "seed user_de/0");
     Check(WriteDummyFile(root + "/data/data/com.android.settings/keep.txt"), "seed settings");
     Check(WriteDummyFile(root + "/data/vendor/mcRegistry/00000000.tlbin"), "seed mcRegistry");
@@ -261,6 +267,8 @@ void TestExecuteWipePlanPreservesFbeMountRootsAndCleansTelemetry() {
 
     // Protected FBE, vendor, system, keystore2 (standard mode), and user media must survive.
     Check(PathExists(root + "/data/user/0/keep.txt"), "user/0 preserved");
+    Check(PathExists(root + "/data/user/0/com.target.shop/shared_prefs/auth.xml"), "surviving 3p prefs preserved");
+    Check(!PathExists(root + "/data/user/0/com.target.shop/app_webview/Default/Cookies"), "per-app app_webview cookies cleaned");
     Check(PathExists(root + "/data/user_de/0/keep.txt"), "user_de/0 preserved");
     Check(PathExists(root + "/data/data/com.android.settings/keep.txt"), "system app data preserved");
     Check(PathExists(root + "/data/vendor/mcRegistry/00000000.tlbin"), "mcRegistry preserved");
@@ -506,6 +514,24 @@ void TestTproxyRulesBlockIpv6AndSwapFailClosedAtomic() {
     spec.pass = "p";
     spec.fail_closed = true;
     const auto rules = darklor::BuildTproxyRules(spec, 12345);
+    Check(Contains(rules, "-t nat -A oem_darklor_dns -p udp --dport 53 -j REDIRECT --to-ports 12345"),
+          "global netd/system DNS UDP 53 redirected");
+    Check(Contains(rules, "-t nat -A oem_darklor_dns -p tcp --dport 53 -j REDIRECT --to-ports 12345"),
+          "global netd/system DNS TCP 53 redirected");
+    Check(Contains(rules, "! --gid-owner 2999 -j oem_darklor_dns"),
+          "global DNS chain exempts GID 2999 tproxy worker");
+    Check(Contains(rules, "-A oem_darklor_dns_blk -p tcp --dport 853 -j REJECT --reject-with tcp-reset"),
+          "DoT TCP 853 rejected so netd falls back to tunneled :53");
+    Check(Contains(rules, "-A oem_darklor_guard -d 10.99.0.0/16"),
+          "permanent guard blocks app access to USB-Direct 10.99.0.0/16");
+    Check(Contains(rules, "-A oem_darklor_guard -p tcp --dport 41935 -j REJECT"),
+          "permanent guard blocks app access to darklord :41935");
+    Check(Contains(rules, "-A oem_darklor_guard -p udp --dport 41936 -j REJECT"),
+          "permanent guard blocks app access to discovery :41936");
+    Check(Contains(rules, "--dport 12345 -m conntrack ! --ctstate DNAT -j REJECT"),
+          "permanent guard blocks direct :12345 probes while permitting DNAT-redirected traffic");
+    Check(Contains(rules, "-A oem_darklor_lan -d 192.168.0.0/16"),
+          "RFC1918 LAN blocked for app UIDs while proxy active");
     Check(Contains(rules, "-t nat -A oem_darklor_nat -p tcp -j REDIRECT --to-ports 12345"), "NAT REDIRECT TCP rule uses local port");
     Check(Contains(rules, "-t nat -A oem_darklor_nat -p udp --dport 53 -j REDIRECT --to-ports 12345"), "NAT REDIRECT DNS UDP 53 rule uses local port");
     Check(Contains(rules, "-A oem_darklor_udp -p udp -j REJECT --reject-with icmp-port-unreachable"), "QUIC/WebRTC UDP rejected fast");

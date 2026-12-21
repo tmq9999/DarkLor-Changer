@@ -192,7 +192,8 @@ public class KeyboxInspectorTests
         Assert.False(rotReport.IsEligibleForPlayIntegrity);
         Assert.Equal(KeyboxVerdict.UnlockedBootloader, rotReport.Verdict);
 
-        // And via RKP CBOR "orange"/"yellow"/"red" alone (without KeyDescription).
+        // Via RKP CBOR "orange"/"yellow"/"red" on a CA:TRUE RKP signing key (evokerrkey75/76-style, without leaf OID .17):
+        // remains eligible for Play Integrity when paired with legacy <= API 32 Canary PIF (RequiresLegacyFirstApiPif=true).
         foreach (var badColor in new[] { "orange", "yellow", "red" })
         {
             var xmlColorOnly = BuildSyntheticRkpKeybox(
@@ -203,10 +204,20 @@ public class KeyboxInspectorTests
                 corruptPrivateKey: false);
             var colorReport = await inspector.InspectXmlAsync(xmlColorOnly, checkOnlineCrl: false);
             Assert.True(colorReport.IsBootloaderUnlocked);
-            Assert.False(colorReport.IsEligibleForPlayIntegrity);
-            Assert.Equal(KeyboxVerdict.UnlockedBootloader, colorReport.Verdict);
+            Assert.True(colorReport.RequiresLegacyFirstApiPif);
+            Assert.True(colorReport.IsEligibleForPlayIntegrity);
             Assert.Equal(badColor, colorReport.BootState);
+            Assert.Contains("PIF=Canary32", colorReport.Summary);
         }
+
+        // CA:FALSE leaf key (ATTEST_KEY leaf without CA:TRUE, even without unlocked OID .17) must be rejected as InvalidChain.
+        var xmlCaFalseLeaf = BuildAttestKeyChainXml(
+            cert0AttestationDer: null,
+            cert1RkpCbor: BuildSampleRkpCbor(SampleVbh, entity: "TEE", bootStateColor: "green"));
+        var caFalseReport = await inspector.InspectXmlAsync(xmlCaFalseLeaf, checkOnlineCrl: false);
+        Assert.False(caFalseReport.Keys[0].LeafIsCa);
+        Assert.Equal(KeyboxVerdict.InvalidChain, caFalseReport.Verdict);
+        Assert.False(caFalseReport.IsEligibleForPlayIntegrity);
     }
 
     [Fact]
@@ -226,9 +237,39 @@ public class KeyboxInspectorTests
         Assert.True(report.Ok);
         Assert.True(report.IsRkp);
         Assert.False(report.IsBootloaderUnlocked);
+        Assert.True(report.RequiresLegacyFirstApiPif);
         Assert.True(report.IsEligibleForPlayIntegrity);
         Assert.Equal("NOT_APPROVED", report.RkpStatus);
         Assert.Contains("RKP=NOT_APPROVED", report.Summary);
+        Assert.Contains("PIF=Canary32", report.Summary);
+    }
+
+    [Fact]
+    public async Task InspectXml_AcceptsEcOnlyRkpApprovedOrangeKeybox()
+    {
+        var xml = BuildSyntheticRkpKeybox(
+            leafSubject: "CN=ec-orange-leaf, O=TEE",
+            cborPayload: BuildSampleRkpCbor(
+                SampleVbh,
+                manufacturer: "OnePlus",
+                verifiedBootVerdict: "APPROVED",
+                bootStateColor: "orange"),
+            notBefore: DateTimeOffset.UtcNow.AddDays(-1),
+            notAfter: DateTimeOffset.UtcNow.AddDays(10),
+            corruptPrivateKey: false);
+
+        using var inspector = new KeyboxInspector();
+        var report = await inspector.InspectXmlAsync(xml, checkOnlineCrl: false);
+
+        Assert.True(report.Ok);
+        Assert.True(report.IsRkp);
+        Assert.Single(report.Keys);
+        Assert.Equal("ecdsa", report.Keys[0].Algorithm);
+        Assert.Equal("APPROVED", report.RkpStatus);
+        Assert.Equal("orange", report.BootState);
+        Assert.True(report.IsBootloaderUnlocked);
+        Assert.True(report.RequiresLegacyFirstApiPif);
+        Assert.True(report.IsEligibleForPlayIntegrity);
     }
 
     [Fact]

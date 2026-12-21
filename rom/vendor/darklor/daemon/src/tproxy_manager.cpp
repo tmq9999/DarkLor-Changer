@@ -211,15 +211,81 @@ std::string GenerateHevSocks5Yaml(const ProxySpec& spec, uint16_t local_port) {
     return out;
 }
 
+std::vector<RuleStep> BuildPermanentGuardSteps(uint16_t local_port) {
+    const std::string port = U64ToString(local_port == 0 ? 12345 : local_port);
+    return {
+        // Permanent app-isolation guard (active even when proxy is disabled):
+        // blocks app UIDs (10000-99999) from probing darklord (:41935), discovery (:41936),
+        // direct TPROXY listener (:12345 without DNAT state), and USB-Direct 10.99.0.0/16.
+        {{kIptablesBin, "-w", "-N", "oem_darklor_guard"}, true},
+        {{kIptablesBin, "-w", "-F", "oem_darklor_guard"}, false},
+        {{kIptablesBin, "-w", "-A", "oem_darklor_guard", "-d", "10.99.0.0/16", "-p", "tcp",
+          "-j", "REJECT", "--reject-with", "tcp-reset"}, false},
+        {{kIptablesBin, "-w", "-A", "oem_darklor_guard", "-d", "10.99.0.0/16",
+          "-j", "REJECT", "--reject-with", "icmp-port-unreachable"}, false},
+        {{kIptablesBin, "-w", "-A", "oem_darklor_guard", "-p", "tcp", "--dport", "41935",
+          "-j", "REJECT", "--reject-with", "tcp-reset"}, false},
+        {{kIptablesBin, "-w", "-A", "oem_darklor_guard", "-p", "udp", "--dport", "41935",
+          "-j", "REJECT", "--reject-with", "icmp-port-unreachable"}, false},
+        {{kIptablesBin, "-w", "-A", "oem_darklor_guard", "-p", "tcp", "--dport", "41936",
+          "-j", "REJECT", "--reject-with", "tcp-reset"}, false},
+        {{kIptablesBin, "-w", "-A", "oem_darklor_guard", "-p", "udp", "--dport", "41936",
+          "-j", "REJECT", "--reject-with", "icmp-port-unreachable"}, false},
+        {{kIptablesBin, "-w", "-A", "oem_darklor_guard", "-p", "tcp", "--dport", port,
+          "-m", "conntrack", "!", "--ctstate", "DNAT",
+          "-j", "REJECT", "--reject-with", "tcp-reset"}, false},
+        {{kIptablesBin, "-w", "-A", "oem_darklor_guard", "-p", "udp", "--dport", port,
+          "-m", "conntrack", "!", "--ctstate", "DNAT",
+          "-j", "REJECT", "--reject-with", "icmp-port-unreachable"}, false},
+        {{kIptablesBin, "-w", "-D", "OUTPUT", "-m", "owner", "--uid-owner", "10000-99999",
+          "-j", "oem_darklor_guard"}, true},
+        {{kIptablesBin, "-w", "-I", "OUTPUT", "1", "-m", "owner", "--uid-owner", "10000-99999",
+          "-j", "oem_darklor_guard"}, false},
+
+        {{kIp6tablesBin, "-w", "-N", "oem_darklor_guard"}, true},
+        {{kIp6tablesBin, "-w", "-F", "oem_darklor_guard"}, false},
+        {{kIp6tablesBin, "-w", "-A", "oem_darklor_guard", "-p", "tcp", "--dport", "41935",
+          "-j", "REJECT", "--reject-with", "tcp-reset"}, false},
+        {{kIp6tablesBin, "-w", "-A", "oem_darklor_guard", "-p", "udp", "--dport", "41935",
+          "-j", "REJECT", "--reject-with", "icmp6-port-unreachable"}, false},
+        {{kIp6tablesBin, "-w", "-A", "oem_darklor_guard", "-p", "tcp", "--dport", "41936",
+          "-j", "REJECT", "--reject-with", "tcp-reset"}, false},
+        {{kIp6tablesBin, "-w", "-A", "oem_darklor_guard", "-p", "udp", "--dport", "41936",
+          "-j", "REJECT", "--reject-with", "icmp6-port-unreachable"}, false},
+        {{kIp6tablesBin, "-w", "-A", "oem_darklor_guard", "-p", "tcp", "--dport", port,
+          "-j", "REJECT", "--reject-with", "tcp-reset"}, false},
+        {{kIp6tablesBin, "-w", "-A", "oem_darklor_guard", "-p", "udp", "--dport", port,
+          "-j", "REJECT", "--reject-with", "icmp6-port-unreachable"}, false},
+        {{kIp6tablesBin, "-w", "-D", "OUTPUT", "-m", "owner", "--uid-owner", "10000-99999",
+          "-j", "oem_darklor_guard"}, true},
+        {{kIp6tablesBin, "-w", "-I", "OUTPUT", "1", "-m", "owner", "--uid-owner", "10000-99999",
+          "-j", "oem_darklor_guard"}, false},
+    };
+}
+
 std::vector<RuleStep> BuildTproxyApplySteps(uint16_t local_port) {
     const std::string port = U64ToString(local_port);
-    return {
-        // 1. IPv4 NAT REDIRECT for app UIDs (10000-99999): tunnels DNS (UDP 53, even if sent to LAN
-        //    router DNS) and all public TCP to 127.0.0.1:local_port without touching netd Fwmark.netId.
+    const std::string gid = U64ToString(kTproxyBypassGid);
+    std::vector<RuleStep> steps = BuildPermanentGuardSteps(local_port);
+
+    const std::vector<RuleStep> proxy_steps = {
+        // 1. Global DNS interception (oem_darklor_dns) for ALL non-tproxy processes (! --gid-owner 2999),
+        //    including netd (UID 0 / AID_DNS 1051) and DNS queries targeting LAN routers (:53).
+        {{kIptablesBin, "-w", "-t", "nat", "-N", "oem_darklor_dns"}, true},
+        {{kIptablesBin, "-w", "-t", "nat", "-F", "oem_darklor_dns"}, false},
+        {{kIptablesBin, "-w", "-t", "nat", "-A", "oem_darklor_dns", "-p", "udp", "--dport", "53",
+          "-j", "REDIRECT", "--to-ports", port}, false},
+        {{kIptablesBin, "-w", "-t", "nat", "-A", "oem_darklor_dns", "-p", "tcp", "--dport", "53",
+          "-j", "REDIRECT", "--to-ports", port}, false},
+
+        // 2. IPv4 NAT REDIRECT for app UIDs (10000-99999): tunnels DNS (UDP/TCP 53) and all public
+        //    TCP to 127.0.0.1:local_port without touching netd Fwmark.netId.
         {{kIptablesBin, "-w", "-t", "nat", "-N", "oem_darklor_nat"}, true},
         {{kIptablesBin, "-w", "-t", "nat", "-F", "oem_darklor_nat"}, false},
         {{kIptablesBin, "-w", "-t", "nat", "-A", "oem_darklor_nat", "-d", "127.0.0.0/8", "-j", "RETURN"}, false},
         {{kIptablesBin, "-w", "-t", "nat", "-A", "oem_darklor_nat", "-p", "udp", "--dport", "53",
+          "-j", "REDIRECT", "--to-ports", port}, false},
+        {{kIptablesBin, "-w", "-t", "nat", "-A", "oem_darklor_nat", "-p", "tcp", "--dport", "53",
           "-j", "REDIRECT", "--to-ports", port}, false},
         {{kIptablesBin, "-w", "-t", "nat", "-A", "oem_darklor_nat", "-d", "10.0.0.0/8", "-j", "RETURN"}, false},
         {{kIptablesBin, "-w", "-t", "nat", "-A", "oem_darklor_nat", "-d", "172.16.0.0/12", "-j", "RETURN"}, false},
@@ -232,18 +298,70 @@ std::vector<RuleStep> BuildTproxyApplySteps(uint16_t local_port) {
           "-j", "oem_darklor_nat"}, true},
         {{kIptablesBin, "-w", "-t", "nat", "-I", "OUTPUT", "1", "-m", "owner", "--uid-owner", "10000-99999",
           "-j", "oem_darklor_nat"}, false},
+        {{kIptablesBin, "-w", "-t", "nat", "-D", "OUTPUT", "-m", "owner", "!", "--gid-owner", gid,
+          "-j", "oem_darklor_dns"}, true},
+        {{kIptablesBin, "-w", "-t", "nat", "-I", "OUTPUT", "1", "-m", "owner", "!", "--gid-owner", gid,
+          "-j", "oem_darklor_dns"}, false},
 
-        // 2. IPv4 UDP leak & QUIC (UDP 443) fast-reject so Cronet/Play Store/GMS/Google One
+        // 3. Reject DoT (:853) in IPv4 and both :53/:853 in IPv6 for ! --gid-owner 2999 so netd
+        //    Private DNS / IPv6 resolver immediately falls back to IPv4 :53 through hev-socks5-tproxy.
+        {{kIptablesBin, "-w", "-N", "oem_darklor_dns_blk"}, true},
+        {{kIptablesBin, "-w", "-F", "oem_darklor_dns_blk"}, false},
+        {{kIptablesBin, "-w", "-A", "oem_darklor_dns_blk", "-p", "tcp", "--dport", "853",
+          "-j", "REJECT", "--reject-with", "tcp-reset"}, false},
+        {{kIptablesBin, "-w", "-A", "oem_darklor_dns_blk", "-p", "udp", "--dport", "853",
+          "-j", "REJECT", "--reject-with", "icmp-port-unreachable"}, false},
+        {{kIptablesBin, "-w", "-D", "OUTPUT", "-m", "owner", "!", "--gid-owner", gid,
+          "-j", "oem_darklor_dns_blk"}, true},
+        {{kIptablesBin, "-w", "-I", "OUTPUT", "1", "-m", "owner", "!", "--gid-owner", gid,
+          "-j", "oem_darklor_dns_blk"}, false},
+
+        {{kIp6tablesBin, "-w", "-N", "oem_darklor_dns_blk"}, true},
+        {{kIp6tablesBin, "-w", "-F", "oem_darklor_dns_blk"}, false},
+        {{kIp6tablesBin, "-w", "-A", "oem_darklor_dns_blk", "-p", "udp", "--dport", "53",
+          "-j", "REJECT", "--reject-with", "icmp6-port-unreachable"}, false},
+        {{kIp6tablesBin, "-w", "-A", "oem_darklor_dns_blk", "-p", "tcp", "--dport", "53",
+          "-j", "REJECT", "--reject-with", "tcp-reset"}, false},
+        {{kIp6tablesBin, "-w", "-A", "oem_darklor_dns_blk", "-p", "tcp", "--dport", "853",
+          "-j", "REJECT", "--reject-with", "tcp-reset"}, false},
+        {{kIp6tablesBin, "-w", "-A", "oem_darklor_dns_blk", "-p", "udp", "--dport", "853",
+          "-j", "REJECT", "--reject-with", "icmp6-port-unreachable"}, false},
+        {{kIp6tablesBin, "-w", "-D", "OUTPUT", "-m", "owner", "!", "--gid-owner", gid,
+          "-j", "oem_darklor_dns_blk"}, true},
+        {{kIp6tablesBin, "-w", "-I", "OUTPUT", "1", "-m", "owner", "!", "--gid-owner", gid,
+          "-j", "oem_darklor_dns_blk"}, false},
+
+        // 4. Block direct RFC1918 / link-local LAN access from app UIDs while proxy is active
+        //    (note: DNS to LAN router :53 was already DNAT-redirected to 127.0.0.1:local_port in nat OUTPUT).
+        {{kIptablesBin, "-w", "-N", "oem_darklor_lan"}, true},
+        {{kIptablesBin, "-w", "-F", "oem_darklor_lan"}, false},
+        {{kIptablesBin, "-w", "-A", "oem_darklor_lan", "-d", "10.0.0.0/8", "-p", "tcp",
+          "-j", "REJECT", "--reject-with", "tcp-reset"}, false},
+        {{kIptablesBin, "-w", "-A", "oem_darklor_lan", "-d", "10.0.0.0/8",
+          "-j", "REJECT", "--reject-with", "icmp-port-unreachable"}, false},
+        {{kIptablesBin, "-w", "-A", "oem_darklor_lan", "-d", "172.16.0.0/12", "-p", "tcp",
+          "-j", "REJECT", "--reject-with", "tcp-reset"}, false},
+        {{kIptablesBin, "-w", "-A", "oem_darklor_lan", "-d", "172.16.0.0/12",
+          "-j", "REJECT", "--reject-with", "icmp-port-unreachable"}, false},
+        {{kIptablesBin, "-w", "-A", "oem_darklor_lan", "-d", "192.168.0.0/16", "-p", "tcp",
+          "-j", "REJECT", "--reject-with", "tcp-reset"}, false},
+        {{kIptablesBin, "-w", "-A", "oem_darklor_lan", "-d", "192.168.0.0/16",
+          "-j", "REJECT", "--reject-with", "icmp-port-unreachable"}, false},
+        {{kIptablesBin, "-w", "-A", "oem_darklor_lan", "-d", "169.254.0.0/16", "-p", "tcp",
+          "-j", "REJECT", "--reject-with", "tcp-reset"}, false},
+        {{kIptablesBin, "-w", "-A", "oem_darklor_lan", "-d", "169.254.0.0/16",
+          "-j", "REJECT", "--reject-with", "icmp-port-unreachable"}, false},
+        {{kIptablesBin, "-w", "-D", "OUTPUT", "-m", "owner", "--uid-owner", "10000-99999",
+          "-j", "oem_darklor_lan"}, true},
+        {{kIptablesBin, "-w", "-I", "OUTPUT", "1", "-m", "owner", "--uid-owner", "10000-99999",
+          "-j", "oem_darklor_lan"}, false},
+
+        // 5. IPv4 UDP leak & QUIC (UDP 443) fast-reject so Cronet/Play Store/GMS/Google One
         //    immediately fall back to TCP 443 through the proxy and WebRTC STUN never leaks direct IP.
         {{kIptablesBin, "-w", "-N", "oem_darklor_udp"}, true},
         {{kIptablesBin, "-w", "-F", "oem_darklor_udp"}, false},
         {{kIptablesBin, "-w", "-A", "oem_darklor_udp", "-d", "127.0.0.0/8", "-j", "RETURN"}, false},
         {{kIptablesBin, "-w", "-A", "oem_darklor_udp", "-p", "udp", "--dport", "53", "-j", "RETURN"}, false},
-        {{kIptablesBin, "-w", "-A", "oem_darklor_udp", "-d", "10.0.0.0/8", "-j", "RETURN"}, false},
-        {{kIptablesBin, "-w", "-A", "oem_darklor_udp", "-d", "172.16.0.0/12", "-j", "RETURN"}, false},
-        {{kIptablesBin, "-w", "-A", "oem_darklor_udp", "-d", "192.168.0.0/16", "-j", "RETURN"}, false},
-        {{kIptablesBin, "-w", "-A", "oem_darklor_udp", "-d", "169.254.0.0/16", "-j", "RETURN"}, false},
-        {{kIptablesBin, "-w", "-A", "oem_darklor_udp", "-d", "224.0.0.0/4", "-j", "RETURN"}, false},
         {{kIptablesBin, "-w", "-A", "oem_darklor_udp", "-p", "udp",
           "-j", "REJECT", "--reject-with", "icmp-port-unreachable"}, false},
         {{kIptablesBin, "-w", "-D", "OUTPUT", "-p", "udp", "-m", "owner", "--uid-owner", "10000-99999",
@@ -251,12 +369,10 @@ std::vector<RuleStep> BuildTproxyApplySteps(uint16_t local_port) {
         {{kIptablesBin, "-w", "-I", "OUTPUT", "1", "-p", "udp", "-m", "owner", "--uid-owner", "10000-99999",
           "-j", "oem_darklor_udp"}, false},
 
-        // 3. IPv6 app traffic block (Happy Eyeballs TCP reset + UDP drop so IPv6 never leaks).
+        // 6. IPv6 app traffic block (Happy Eyeballs TCP reset + UDP drop, including ULA/link-local LAN).
         {{kIp6tablesBin, "-w", "-N", "oem_darklor_v6"}, true},
         {{kIp6tablesBin, "-w", "-F", "oem_darklor_v6"}, false},
         {{kIp6tablesBin, "-w", "-A", "oem_darklor_v6", "-d", "::1/128", "-j", "RETURN"}, false},
-        {{kIp6tablesBin, "-w", "-A", "oem_darklor_v6", "-d", "fc00::/7", "-j", "RETURN"}, false},
-        {{kIp6tablesBin, "-w", "-A", "oem_darklor_v6", "-d", "fe80::/10", "-j", "RETURN"}, false},
         {{kIp6tablesBin, "-w", "-A", "oem_darklor_v6", "-p", "tcp",
           "-j", "REJECT", "--reject-with", "tcp-reset"}, false},
         {{kIp6tablesBin, "-w", "-A", "oem_darklor_v6", "-j", "DROP"}, false},
@@ -265,6 +381,8 @@ std::vector<RuleStep> BuildTproxyApplySteps(uint16_t local_port) {
         {{kIp6tablesBin, "-w", "-I", "OUTPUT", "1", "-m", "owner", "--uid-owner", "10000-99999",
           "-j", "oem_darklor_v6"}, false},
     };
+    steps.insert(steps.end(), proxy_steps.begin(), proxy_steps.end());
+    return steps;
 }
 
 std::vector<RuleStep> BuildFailClosedArmSteps() {
@@ -303,10 +421,23 @@ std::vector<RuleStep> BuildFailClosedDisarmSteps() {
 }
 
 std::vector<RuleStep> BuildTproxyTeardownSteps() {
+    const std::string gid = U64ToString(kTproxyBypassGid);
     return {
+        {{kIptablesBin, "-w", "-t", "nat", "-D", "OUTPUT", "-m", "owner", "!", "--gid-owner", gid, "-j", "oem_darklor_dns"}, true},
+        {{kIptablesBin, "-w", "-t", "nat", "-F", "oem_darklor_dns"}, true},
+        {{kIptablesBin, "-w", "-t", "nat", "-X", "oem_darklor_dns"}, true},
         {{kIptablesBin, "-w", "-t", "nat", "-D", "OUTPUT", "-m", "owner", "--uid-owner", "10000-99999", "-j", "oem_darklor_nat"}, true},
         {{kIptablesBin, "-w", "-t", "nat", "-F", "oem_darklor_nat"}, true},
         {{kIptablesBin, "-w", "-t", "nat", "-X", "oem_darklor_nat"}, true},
+        {{kIptablesBin, "-w", "-D", "OUTPUT", "-m", "owner", "!", "--gid-owner", gid, "-j", "oem_darklor_dns_blk"}, true},
+        {{kIptablesBin, "-w", "-F", "oem_darklor_dns_blk"}, true},
+        {{kIptablesBin, "-w", "-X", "oem_darklor_dns_blk"}, true},
+        {{kIp6tablesBin, "-w", "-D", "OUTPUT", "-m", "owner", "!", "--gid-owner", gid, "-j", "oem_darklor_dns_blk"}, true},
+        {{kIp6tablesBin, "-w", "-F", "oem_darklor_dns_blk"}, true},
+        {{kIp6tablesBin, "-w", "-X", "oem_darklor_dns_blk"}, true},
+        {{kIptablesBin, "-w", "-D", "OUTPUT", "-m", "owner", "--uid-owner", "10000-99999", "-j", "oem_darklor_lan"}, true},
+        {{kIptablesBin, "-w", "-F", "oem_darklor_lan"}, true},
+        {{kIptablesBin, "-w", "-X", "oem_darklor_lan"}, true},
         {{kIptablesBin, "-w", "-D", "OUTPUT", "-p", "udp", "-m", "owner", "--uid-owner", "10000-99999", "-j", "oem_darklor_udp"}, true},
         {{kIptablesBin, "-w", "-F", "oem_darklor_udp"}, true},
         {{kIptablesBin, "-w", "-X", "oem_darklor_udp"}, true},
@@ -394,6 +525,10 @@ bool TproxyManager::IsActive() const {
     const pid_t pid = ReadPidFile();
     if (pid <= 1) return false;
     return runner_.is_alive(pid);
+}
+
+bool TproxyManager::InstallPermanentGuard() const {
+    return RunSteps(BuildPermanentGuardSteps(local_port_), nullptr, nullptr);
 }
 
 TproxyResult TproxyManager::Apply(const ProxySpec& spec) {

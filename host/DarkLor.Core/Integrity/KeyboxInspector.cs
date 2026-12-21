@@ -93,7 +93,10 @@ public sealed record KeyboxKeyReport(
     string? Error,
     bool IsBootloaderUnlocked = false,
     string? RkpStatus = null,
-    string? BootState = null);
+    string? BootState = null,
+    bool LeafIsCa = true,
+    bool HasAttestationRotUnlocked = false,
+    bool RequiresLegacyFirstApiPif = false);
 
 public sealed record KeyboxInspectionReport(
     bool Ok,
@@ -112,11 +115,11 @@ public sealed record KeyboxInspectionReport(
     string Summary,
     bool IsBootloaderUnlocked = false,
     string? RkpStatus = null,
-    string? BootState = null)
+    string? BootState = null,
+    bool RequiresLegacyFirstApiPif = false)
 {
     public bool IsEligibleForPlayIntegrity =>
         Ok &&
-        !IsBootloaderUnlocked &&
         Verdict is not (KeyboxVerdict.UnlockedBootloader
             or KeyboxVerdict.Revoked
             or KeyboxVerdict.Expired
@@ -290,8 +293,9 @@ public sealed class KeyboxInspector : IDisposable
         var isBootloaderUnlocked = reports.Any(r => r.IsBootloaderUnlocked);
         var rkpStatus = reports.Select(r => r.RkpStatus).FirstOrDefault(s => !string.IsNullOrEmpty(s));
         var bootState = reports.Select(r => r.BootState).FirstOrDefault(s => !string.IsNullOrEmpty(s));
+        var requiresLegacyFirstApiPif = reports.Any(r => r.RequiresLegacyFirstApiPif);
 
-        var summary = BuildSummary(overallVerdict, isRkp, secLevel, rootAuth, revChecked, anyRevoked, vbh, earliestExpiry, isBootloaderUnlocked, rkpStatus, bootState);
+        var summary = BuildSummary(overallVerdict, isRkp, secLevel, rootAuth, revChecked, anyRevoked, vbh, earliestExpiry, isBootloaderUnlocked, rkpStatus, bootState, requiresLegacyFirstApiPif);
         return new KeyboxInspectionReport(
             Ok: true,
             DeviceId: deviceId,
@@ -309,7 +313,8 @@ public sealed class KeyboxInspector : IDisposable
             Summary: summary,
             IsBootloaderUnlocked: isBootloaderUnlocked,
             RkpStatus: rkpStatus,
-            BootState: bootState);
+            BootState: bootState,
+            RequiresLegacyFirstApiPif: requiresLegacyFirstApiPif);
     }
 
     private KeyboxKeyReport InspectKeyElement(
@@ -373,6 +378,7 @@ public sealed class KeyboxInspector : IDisposable
             var anyNotYetValid = false;
             var anyRevoked = false;
             var isBootloaderUnlocked = false;
+            var hasAttestationRotUnlocked = false;
             string? bootState = null;
             RkpProvisioningReport? rkpProv = null;
 
@@ -441,6 +447,7 @@ public sealed class KeyboxInspector : IDisposable
                 if (rot is { DeviceLocked: false } or { VerifiedBootState: > 0 })
                 {
                     isBootloaderUnlocked = true;
+                    hasAttestationRotUnlocked = true;
                     bootState ??= rot.VerifiedBootState switch
                     {
                         1 => "yellow",
@@ -472,15 +479,20 @@ public sealed class KeyboxInspector : IDisposable
             }
 
             var leaf = parsedCerts[0];
+            var leafIsCa = IsLeafSigningCa(leaf);
             bool? matchesLeaf = privPresent ? VerifyPrivateKeyMatchesLeaf(privText!, leaf) : null;
             var rootAuthority = ClassifyRoot(parsedCerts[^1]);
             var isRkp = rkpProv != null || parsedCerts.Any(c => c.Issuer.Contains("Droid CA", StringComparison.OrdinalIgnoreCase));
             var secLevel = DetectSecurityLevel(parsedCerts, rkpProv);
             var rkpStatus = ResolveRkpStatus(rkpProv);
+            var requiresLegacyFirstApiPif = isRkp &&
+                leafIsCa &&
+                !hasAttestationRotUnlocked &&
+                (isBootloaderUnlocked || string.Equals(rkpStatus, "NOT_APPROVED", StringComparison.OrdinalIgnoreCase));
 
             var verdict = ClassifyKeyVerdict(
                 privPresent, matchesLeaf, chainLinkageValid, chainSigsValid,
-                anyRevoked, anyExpired, anyNotYetValid, isBootloaderUnlocked, rootAuthority);
+                anyRevoked, anyExpired, anyNotYetValid, hasAttestationRotUnlocked, leafIsCa, rootAuthority);
 
             return new KeyboxKeyReport(
                 Algorithm: algo,
@@ -503,7 +515,10 @@ public sealed class KeyboxInspector : IDisposable
                 Error: null,
                 IsBootloaderUnlocked: isBootloaderUnlocked,
                 RkpStatus: rkpStatus,
-                BootState: bootState);
+                BootState: bootState,
+                LeafIsCa: leafIsCa,
+                HasAttestationRotUnlocked: hasAttestationRotUnlocked,
+                RequiresLegacyFirstApiPif: requiresLegacyFirstApiPif);
         }
         finally
         {
@@ -551,16 +566,24 @@ public sealed class KeyboxInspector : IDisposable
         }
     }
 
+    private static bool IsLeafSigningCa(X509Certificate2 leaf)
+    {
+        var bc = leaf.Extensions.OfType<X509BasicConstraintsExtension>().FirstOrDefault();
+        if (bc != null) return bc.CertificateAuthority;
+        return leaf.Extensions[KeyAttestationOid] == null;
+    }
+
     private static KeyboxVerdict ClassifyKeyVerdict(
         bool privPresent, bool? matchesLeaf, bool linkage, bool sigs,
-        bool revoked, bool expired, bool notYetValid, bool bootloaderUnlocked, KeyboxRootAuthority root)
+        bool revoked, bool expired, bool notYetValid, bool attestationRotUnlocked, bool leafIsCa, KeyboxRootAuthority root)
     {
         if (!privPresent || matchesLeaf == false) return KeyboxVerdict.KeyMismatch;
         if (!linkage || !sigs) return KeyboxVerdict.InvalidChain;
         if (revoked) return KeyboxVerdict.Revoked;
         if (expired) return KeyboxVerdict.Expired;
         if (notYetValid) return KeyboxVerdict.NotYetValid;
-        if (bootloaderUnlocked) return KeyboxVerdict.UnlockedBootloader;
+        if (attestationRotUnlocked) return KeyboxVerdict.UnlockedBootloader;
+        if (!leafIsCa) return KeyboxVerdict.InvalidChain;
         return root switch
         {
             KeyboxRootAuthority.Google => KeyboxVerdict.ValidHardware,
@@ -997,7 +1020,8 @@ public sealed class KeyboxInspector : IDisposable
     private static string BuildSummary(
         KeyboxVerdict verdict, bool isRkp, string secLevel, KeyboxRootAuthority root,
         bool revChecked, bool anyRevoked, string? vbh, DateTimeOffset? earliestExpiry,
-        bool isBootloaderUnlocked = false, string? rkpStatus = null, string? bootState = null)
+        bool isBootloaderUnlocked = false, string? rkpStatus = null, string? bootState = null,
+        bool requiresLegacyFirstApiPif = false)
     {
         var parts = new List<string>
         {
@@ -1011,6 +1035,8 @@ public sealed class KeyboxInspector : IDisposable
             parts.Add(string.IsNullOrEmpty(bootState) ? "BOOT=UNLOCKED" : $"BOOT=UNLOCKED({bootState})");
         if (!string.IsNullOrEmpty(rkpStatus))
             parts.Add($"RKP={rkpStatus}");
+        if (requiresLegacyFirstApiPif)
+            parts.Add("PIF=Canary32");
         if (earliestExpiry.HasValue)
             parts.Add($"Exp={earliestExpiry.Value:yyyy-MM-dd}");
         if (!string.IsNullOrEmpty(vbh))

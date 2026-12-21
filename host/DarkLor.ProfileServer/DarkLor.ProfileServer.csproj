@@ -8,4 +8,9 @@
   <ItemGroup>
     <ProjectReference Include="..\DarkLor.Core\DarkLor.Core.csproj" />
   </ItemGroup>
+  <Target Name="CopyServerCatalogAndPif" AfterTargets="Publish">
+    <Copy SourceFiles="..\..\shared\catalogs\audited-profiles.json" DestinationFiles="$(PublishDir)\shared\catalogs\audited-profiles.json" Condition="Exists('..\..\shared\catalogs\audited-profiles.json')" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="..\..\shared\pif\pixel_beta_latest.json" DestinationFiles="$(PublishDir)\shared\pif\pixel_beta_latest.json" Condition="Exists('..\..\shared\pif\pixel_beta_latest.json')" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="..\..\shared\pif\pixel_beta_pool.json" DestinationFiles="$(PublishDir)\shared\pif\pixel_beta_pool.json" Condition="Exists('..\..\shared\pif\pixel_beta_pool.json')" SkipUnchangedFiles="true" />
+  </Target>
 </Project>

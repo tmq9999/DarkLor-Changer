@@ -23,6 +23,7 @@
 #include <random>
 #include <set>
 #include <stdexcept>
+#include <sys/ioctl.h>
 #include <sys/random.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -262,7 +263,8 @@ std::map<std::string, std::string> ParseStringMap(std::string_view object) {
 }
 
 std::optional<std::string_view> ParseHeader(std::span<const uint8_t> frame, size_t* consumed) {
-    if (frame.size() < 4 || frame.size() > 4 + kRpcMaxHeaderBytes) {
+    if (frame.size() < 4 ||
+        static_cast<uint64_t>(frame.size()) > 4ULL + kRpcMaxHeaderBytes + kRpcMaxStreamBytes) {
         return std::nullopt;
     }
     const uint32_t len = (static_cast<uint32_t>(frame[0]) << 24U) |
@@ -718,6 +720,10 @@ bool ApplyUsbModeDefault(const std::string& mode, const ProcessRunner& runner,
     }
     const bool p1 = android::base::SetProperty("persist.sys.usb.config", usb_cfg);
     (void)android::base::SetProperty("sys.darklor.usb_mode", mode);
+    if (android::base::GetProperty("sys.usb.config", "") != usb_cfg) {
+        (void)android::base::SetProperty("sys.usb.config", "none");
+        ::usleep(120 * 1000);
+    }
     const bool p2 = android::base::SetProperty("sys.usb.config", usb_cfg);
     if (enable_adb) {
         (void)android::base::SetProperty("ctl.start", "adbd");
@@ -740,6 +746,157 @@ bool TriggerScrcpyServiceDefault(const std::string& action) {
 #endif
 }
 
+void TriggerPostBootPropResync() {
+#ifdef __ANDROID__
+    (void)android::base::SetProperty("sys.darklor.resync_props", "1");
+#endif
+}
+
+struct DarklorTraceCfgUapi {
+    uint32_t enable;
+    uint32_t uid_count;
+    uint32_t uids[8];
+    uint32_t clear;
+};
+
+struct DarklorTraceReadUapi {
+    uint64_t buf_ptr;
+    uint32_t buf_size;
+    uint32_t out_len;
+    uint32_t dropped;
+    uint32_t consume;
+};
+
+static_assert(sizeof(DarklorTraceCfgUapi) == 44, "DarklorTraceCfgUapi ABI mismatch");
+static_assert(sizeof(DarklorTraceReadUapi) == 24, "DarklorTraceReadUapi ABI mismatch");
+
+constexpr unsigned long kIocSetTrace = 0x402c4403UL;
+constexpr unsigned long kIocReadTrace = 0xc0184404UL;
+
+std::vector<uint32_t> ResolvePackageAppIds(const std::string& pkg_list_path,
+                                           const std::vector<std::string>& packages) {
+    std::vector<uint32_t> out;
+    if (packages.empty()) return out;
+    const int fd = ::open(pkg_list_path.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return out;
+    std::string raw;
+    char buf[8192];
+    for (;;) {
+        const ssize_t n = ::read(fd, buf, sizeof(buf));
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            break;
+        }
+        if (n == 0) break;
+        raw.append(buf, static_cast<size_t>(n));
+        if (raw.size() > 4U * 1024U * 1024U) break;
+    }
+    ::close(fd);
+    size_t pos = 0;
+    while (pos < raw.size() && out.size() < 8U) {
+        const size_t end = raw.find('\n', pos);
+        const std::string_view line = (end == std::string_view::npos)
+                                          ? std::string_view(raw).substr(pos)
+                                          : std::string_view(raw).substr(pos, end - pos);
+        const size_t sp1 = line.find(' ');
+        if (sp1 != std::string_view::npos) {
+            const std::string_view pkg = line.substr(0, sp1);
+            size_t ustart = sp1 + 1;
+            while (ustart < line.size() && line[ustart] == ' ') ++ustart;
+            size_t uend = ustart;
+            while (uend < line.size() && line[uend] >= '0' && line[uend] <= '9') ++uend;
+            if (uend > ustart &&
+                std::find(packages.begin(), packages.end(), pkg) != packages.end()) {
+                const uint32_t app_id = static_cast<uint32_t>(
+                    ParseUlong(line.substr(ustart, uend - ustart), 0) % 100000UL);
+                if (app_id >= 10000U &&
+                    std::find(out.begin(), out.end(), app_id) == out.end()) {
+                    out.push_back(app_id);
+                }
+            }
+        }
+        if (end == std::string_view::npos) break;
+        pos = end + 1;
+    }
+    return out;
+}
+
+bool ApplyKernelTraceConfigDefault(const std::string& ctl_path,
+                                   bool enable,
+                                   bool clear,
+                                   const std::vector<uint32_t>& uids,
+                                   bool* out_unsupported) {
+    if (out_unsupported != nullptr) *out_unsupported = false;
+    const int fd = ::open(ctl_path.c_str(), O_RDWR | O_CLOEXEC);
+    if (fd < 0) {
+        if (out_unsupported != nullptr &&
+            (errno == ENOENT || errno == ENODEV || errno == ENOTTY)) {
+            *out_unsupported = true;
+        }
+        return false;
+    }
+    DarklorTraceCfgUapi cfg{};
+    cfg.enable = enable ? 1U : 0U;
+    cfg.clear = clear ? 1U : 0U;
+    const size_t n = std::min<size_t>(uids.size(), 8U);
+    cfg.uid_count = static_cast<uint32_t>(n);
+    for (size_t i = 0; i < n; ++i) {
+        cfg.uids[i] = uids[i];
+    }
+    const int rc = ::ioctl(fd, kIocSetTrace, &cfg);
+    if (rc != 0 && out_unsupported != nullptr && errno == ENOTTY) {
+        *out_unsupported = true;
+    }
+    ::close(fd);
+    return rc == 0;
+}
+
+bool ReadKernelTraceBufferDefault(const std::string& ctl_path,
+                                  bool consume,
+                                  uint32_t max_bytes,
+                                  std::vector<uint8_t>* out_data,
+                                  uint32_t* out_dropped,
+                                  bool* out_unsupported) {
+    if (out_unsupported != nullptr) *out_unsupported = false;
+    if (out_dropped != nullptr) *out_dropped = 0;
+    if (out_data == nullptr) return false;
+    out_data->clear();
+    const int fd = ::open(ctl_path.c_str(), O_RDWR | O_CLOEXEC);
+    if (fd < 0) {
+        if (out_unsupported != nullptr &&
+            (errno == ENOENT || errno == ENODEV || errno == ENOTTY)) {
+            *out_unsupported = true;
+        }
+        return false;
+    }
+    constexpr uint32_t kChunkBytes = 65536U;
+    std::vector<uint8_t> chunk(kChunkBytes);
+    uint32_t total_dropped = 0;
+    while (out_data->size() < max_bytes) {
+        const uint32_t remaining = max_bytes - static_cast<uint32_t>(out_data->size());
+        const uint32_t req_sz = std::min(kChunkBytes, remaining);
+        DarklorTraceReadUapi tr{};
+        tr.buf_ptr = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(chunk.data()));
+        tr.buf_size = req_sz;
+        tr.consume = consume ? 1U : 0U;
+        if (::ioctl(fd, kIocReadTrace, &tr) != 0) {
+            if (out_unsupported != nullptr && errno == ENOTTY) {
+                *out_unsupported = true;
+            }
+            ::close(fd);
+            return false;
+        }
+        total_dropped += tr.dropped;
+        if (tr.out_len == 0) break;
+        const uint32_t got = std::min(tr.out_len, req_sz);
+        out_data->insert(out_data->end(), chunk.begin(), chunk.begin() + got);
+        if (got < req_sz || !consume) break;
+    }
+    ::close(fd);
+    if (out_dropped != nullptr) *out_dropped = total_dropped;
+    return true;
+}
+
 bool SyncDirectory(const std::string& dir) {
     const int dir_fd = ::open(dir.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     if (dir_fd < 0) return false;
@@ -757,7 +914,7 @@ bool IsKnownCommand(std::string_view cmd) {
         "LIST_PACKAGES", "INSTALL_APK", "UNINSTALL_PACKAGE", "WIPE_PACKAGE",
         "PUSH_FILE", "INPUT_TEXT", "OPEN_URL", "REBOOT", "SET_ADB_MODE",
         "SET_HIDE_DEV_OPTIONS", "START_SCREEN_STREAM", "STOP_SCREEN_STREAM",
-        "ATTACH_SCREEN_STREAM",
+        "ATTACH_SCREEN_STREAM", "SET_TRACE_DG", "READ_TRACE_DG",
     };
     return std::find(std::begin(kCommands), std::end(kCommands), cmd) != std::end(kCommands);
 }
@@ -796,6 +953,15 @@ RpcSessionOptions NormalizeOptions(RpcSessionOptions opts) {
     if (opts.scrcpy_args_path.empty()) {
         opts.scrcpy_args_path = opts.cache_dir + "/darklor_scrcpy.args";
     }
+    if (opts.packages_list_path.empty()) {
+        opts.packages_list_path = "/data/system/packages.list";
+    }
+    if (!opts.trace_cfg_setter) {
+        opts.trace_cfg_setter = ApplyKernelTraceConfigDefault;
+    }
+    if (!opts.trace_reader) {
+        opts.trace_reader = ReadKernelTraceBufferDefault;
+    }
     ProcessRunner defaults = DefaultProcessRunner();
     if (!opts.process_runner.run) opts.process_runner.run = std::move(defaults.run);
     if (!opts.process_runner.spawn) opts.process_runner.spawn = std::move(defaults.spawn);
@@ -816,6 +982,158 @@ RpcSessionOptions MakeCacheDirOptions(std::string cache_dir) {
 }
 
 }  // namespace
+
+bool KeyboxXmlHasStrongBoxCert(std::string_view xml) {
+    auto b64_val = [](unsigned char c) -> int {
+        if (c >= 'A' && c <= 'Z') return c - 'A';
+        if (c >= 'a' && c <= 'z') return c - 'a' + 26;
+        if (c >= '0' && c <= '9') return c - '0' + 52;
+        if (c == '+') return 62;
+        if (c == '/') return 63;
+        return -1;
+    };
+    auto decode_pem_b64 = [&](std::string_view pem) -> std::string {
+        std::vector<int> vals;
+        vals.reserve(pem.size());
+        bool in_header = false;
+        for (const char ch : pem) {
+            if (ch == '-') {
+                in_header = true;
+                continue;
+            }
+            if (in_header) {
+                if (ch == '\n' || ch == '\r') in_header = false;
+                continue;
+            }
+            if (ch == '=') {
+                vals.push_back(-2);
+            } else {
+                const int v = b64_val(static_cast<unsigned char>(ch));
+                if (v >= 0) vals.push_back(v);
+            }
+        }
+        std::string der;
+        der.reserve((vals.size() * 3) / 4);
+        for (size_t i = 0; i + 3 < vals.size(); i += 4) {
+            const int a = vals[i];
+            const int b = vals[i + 1];
+            const int c = vals[i + 2];
+            const int d = vals[i + 3];
+            if (a < 0 || b < 0) break;
+            der.push_back(static_cast<char>((a << 2) | (b >> 4)));
+            if (c >= 0) {
+                der.push_back(static_cast<char>(((b & 0x0f) << 4) | (c >> 2)));
+                if (d >= 0) {
+                    der.push_back(static_cast<char>(((c & 0x03) << 6) | d));
+                }
+            }
+        }
+        return der;
+    };
+
+    static constexpr std::string_view kBegin = "-----BEGIN CERTIFICATE-----";
+    static constexpr std::string_view kEnd = "-----END CERTIFICATE-----";
+    static constexpr std::string_view kOUtf8("\x06\x03\x55\x04\x0a\x0c\x09StrongBox", 16);
+    static constexpr std::string_view kOPrint("\x06\x03\x55\x04\x0a\x13\x09StrongBox", 16);
+    static constexpr std::string_view kTUtf8("\x06\x03\x55\x04\x0c\x0c\x09StrongBox", 16);
+    static constexpr std::string_view kTPrint("\x06\x03\x55\x04\x0c\x13\x09StrongBox", 16);
+    static constexpr std::string_view kRkpOid("\x06\x0a\x2b\x06\x01\x04\x01\xd6\x79\x02\x01\x1e", 12);
+    static constexpr std::string_view kSbCbor("\x6aSTRONG_BOX", 11);
+
+    size_t pos = 0;
+    while (pos < xml.size()) {
+        const size_t start = xml.find(kBegin, pos);
+        if (start == std::string_view::npos) break;
+        const size_t end = xml.find(kEnd, start + kBegin.size());
+        if (end == std::string_view::npos) break;
+        const size_t block_end = end + kEnd.size();
+        const std::string der = decode_pem_b64(xml.substr(start, block_end - start));
+        const std::string_view der_sv(der);
+        if (der_sv.find(kOUtf8) != std::string_view::npos ||
+            der_sv.find(kOPrint) != std::string_view::npos ||
+            der_sv.find(kTUtf8) != std::string_view::npos ||
+            der_sv.find(kTPrint) != std::string_view::npos) {
+            return true;
+        }
+        const size_t rkp_pos = der_sv.find(kRkpOid);
+        if (rkp_pos != std::string_view::npos &&
+            der_sv.substr(rkp_pos + kRkpOid.size()).find(kSbCbor) != std::string_view::npos) {
+            return true;
+        }
+        pos = block_end;
+    }
+    return false;
+}
+
+bool SyncKeyboxMeta(const std::string& cache_dir) {
+    std::string dir = cache_dir;
+    while (dir.size() > 1 && dir.back() == '/') dir.pop_back();
+    if (dir.empty()) dir = "/cache/darklor";
+    const std::string kb_path = dir + "/keybox.xml";
+    const std::string meta_path = dir + "/keybox.meta";
+
+    const int fd = ::open(kb_path.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0) {
+        if (errno == ENOENT) {
+            if (::unlink(meta_path.c_str()) != 0 && errno != ENOENT) {
+                return false;
+            }
+            (void)SyncDirectory(dir);
+            return true;
+        }
+        return false;
+    }
+
+    static constexpr size_t kMaxKeyboxBytes = 256 * 1024;
+    std::string xml;
+    char buf[4096];
+    for (;;) {
+        const ssize_t n = ::read(fd, buf, sizeof(buf));
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            ::close(fd);
+            return false;
+        }
+        if (n == 0) break;
+        if (xml.size() + static_cast<size_t>(n) > kMaxKeyboxBytes) {
+            ::close(fd);
+            return false;
+        }
+        xml.append(buf, static_cast<size_t>(n));
+    }
+    ::close(fd);
+
+    const bool strongbox = KeyboxXmlHasStrongBoxCert(xml);
+    const std::string body = strongbox ? "strongbox=1\n" : "strongbox=0\n";
+    return AtomicWriteFile(meta_path, body, 0644);
+}
+
+bool WriteKeystoreMarker(const std::string& cache_dir,
+                         std::string_view marker_name,
+                         std::string_view body) {
+    std::string dir = cache_dir;
+    while (dir.size() > 1 && dir.back() == '/') dir.pop_back();
+    if (dir.empty()) dir = "/cache/darklor";
+    const std::string ks_dir = dir + "/ks";
+    if (::mkdir(ks_dir.c_str(), 0770) != 0 && errno != EEXIST) {
+        return false;
+    }
+    if (::geteuid() == 0) {
+        if (::chown(ks_dir.c_str(), 0, 1017) != 0 || ::chmod(ks_dir.c_str(), 0770) != 0) {
+            return false;
+        }
+    }
+    const std::string marker_path = ks_dir + "/" + std::string(marker_name);
+    if (!AtomicWriteFile(marker_path, body, 0660)) {
+        return false;
+    }
+    if (::geteuid() == 0) {
+        if (::chown(marker_path.c_str(), 0, 1017) != 0 || ::chmod(marker_path.c_str(), 0660) != 0) {
+            return false;
+        }
+    }
+    return SyncDirectory(ks_dir);
+}
 
 std::vector<uint8_t> EncodeRequest(const RpcRequest& request) {
     std::string header = "{\"id\":\"" + JsonEscape(request.id) + "\",\"cmd\":\"" + JsonEscape(request.cmd) +
@@ -984,7 +1302,7 @@ RpcResponse RpcSession::Dispatch(const RpcRequest& request) {
         response.data["keybox_present"] = ::access(CachePath("keybox.xml").c_str(), R_OK) == 0 ? "true" : "false";
         response.data["pif_present"] = ::access(CachePath("pif.json").c_str(), R_OK) == 0 ? "true" : "false";
         const std::string hw_serial = ReadHardwareSerial();
-        const UsbNetSubnet subnet = DeriveUsbNetSubnet(hw_serial);
+        const UsbNetSubnet subnet = GetBootUsbNetSubnet();
         response.data["hw_serial"] = hw_serial;
         response.data["usb_ip"] = subnet.phone_ip;
         response.data["usb_iface"] = DetectActiveUsbNetInterface();
@@ -1010,13 +1328,21 @@ RpcResponse RpcSession::Dispatch(const RpcRequest& request) {
     } else if (request.cmd == "SET_PROFILE") {
         const std::string kv = PayloadValue(request, "profile_kv");
         const auto parsed = ParseAndVerifyProfileKv(kv);
-        if (!parsed || !AtomicWriteFile(CachePath("profile.kv"), kv, 0644) ||
+        const std::string kv_path = CachePath("profile.kv");
+        if (!parsed || !AtomicWriteFile(kv_path, kv, 0644) ||
             (!PayloadValue(request, "profile_json").empty() &&
              !AtomicWriteFile(CachePath("profile.json"), PayloadValue(request, "profile_json"), 0600))) {
             return Error(request, "ERR_IO");
         }
+        if (options_.kernel_pusher) {
+            const KernelPushResult kres = options_.kernel_pusher(kv_path, options_.ctl_device);
+            response.data["kernel_pushed"] = kres.ok ? "true" : "false";
+            response.data["kernel_stage"] =
+                kres.ok ? "ok" : (kres.ctl_missing ? "unsupported" : (kres.stage.empty() ? "ioctl_failed" : kres.stage));
+        }
         ApplyRuntimeProfileSettings(*parsed, options_.process_runner, options_.settings_bin,
                                     options_.cmd_timeout_ms, &response.data);
+        TriggerPostBootPropResync();
         response.data["locale_preserved"] = "true";
         response.data["written"] = "profile.json,profile.kv";
     } else if (request.cmd == "WIPE_CLEAN" || request.cmd == "APPLY_AND_REBOOT") {
@@ -1051,11 +1377,53 @@ RpcResponse RpcSession::Dispatch(const RpcRequest& request) {
         const std::string wipe_all = PayloadValue(request, "wipe_sdcard_all", "0");
         spec.wipe_sdcard_all = (wipe_all == "1" || wipe_all == "true");
 
-        const auto installed_3p = SplitList(PayloadValue(request, "installed_3p"));
+        std::vector<std::string> installed_3p = SplitList(PayloadValue(request, "installed_3p"));
+        if (spec.mode == "factory_reset" && installed_3p.empty()) {
+            const bool can_query_pm = (options_.cache_dir == "/cache/darklor") ||
+                                      (options_.pm_bin != "/system/bin/pm");
+            if (can_query_pm) {
+                const CommandResult pm_list =
+                    options_.process_runner.run({options_.pm_bin, "list", "packages", "-3"},
+                                                options_.audit_timeout_ms, true);
+                if (pm_list.launched && pm_list.ok) {
+                    size_t pos = 0;
+                    while (pos < pm_list.stdout_data.size()) {
+                        const size_t end = pm_list.stdout_data.find('\n', pos);
+                        std::string_view line = (end == std::string_view::npos)
+                            ? std::string_view(pm_list.stdout_data).substr(pos)
+                            : std::string_view(pm_list.stdout_data).substr(pos, end - pos);
+                        while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) {
+                            line.remove_suffix(1);
+                        }
+                        if (line.starts_with("package:")) line.remove_prefix(8);
+                        if (IsValidPackageName(line)) installed_3p.emplace_back(line);
+                        if (end == std::string_view::npos) break;
+                        pos = end + 1;
+                    }
+                }
+            }
+        }
         const auto plan = BuildWipePlan(spec, installed_3p);
         response.data["planned_actions"] = U64ToString(plan.size());
         response.data["requires_reboot"] = "true";
-        if (request.cmd == "APPLY_AND_REBOOT") {
+
+        std::function<bool(const char* op, const std::string& pkg)> pm_exec;
+        if (options_.pm_bin != "/system/bin/pm") {
+            pm_exec = [this](const char* op, const std::string& pkg) {
+                const CommandResult r =
+                    options_.process_runner.run({options_.pm_bin, op, pkg}, options_.audit_timeout_ms, false);
+                return r.launched && r.ok;
+            };
+        }
+
+        if (request.cmd == "WIPE_CLEAN") {
+            const std::string_view root_prefix =
+                (options_.cache_dir == "/cache/darklor") ? std::string_view{} : std::string_view(options_.cache_dir);
+            const auto exec_res = ExecuteWipePlan(spec, installed_3p, root_prefix, pm_exec);
+            response.data["executed_actions"] = U64ToString(exec_res.executed_actions);
+            response.data["wiped_paths"] = U64ToString(exec_res.wiped_paths);
+            response.data["failed_actions"] = U64ToString(exec_res.failed_actions);
+        } else if (request.cmd == "APPLY_AND_REBOOT") {
             // 1. Validate ALL inputs (profile_kv + proxy_action + ProxySpec) BEFORE any filesystem write.
             const std::string kv = PayloadValue(request, "profile_kv");
             const std::string json = PayloadValue(request, "profile_json");
@@ -1127,7 +1495,7 @@ RpcResponse RpcSession::Dispatch(const RpcRequest& request) {
                     return Error(request, "ERR_IO");
                 }
 #ifdef __ANDROID__
-                (void)::chown(ks_dir.c_str(), 0, 1017);  // AID_KEYSTORE
+                if (::chown(ks_dir.c_str(), 0, 1017) != 0) {}  // AID_KEYSTORE
 #endif
                 if (::chmod(ks_dir.c_str(), 0770) != 0) {
                     return Error(request, "ERR_IO");
@@ -1143,7 +1511,7 @@ RpcResponse RpcSession::Dispatch(const RpcRequest& request) {
             // 3. Execute FBE-preserving selective wipe (pm clear/uninstall + safe telemetry/dotfile cleanup).
             const std::string_view root_prefix =
                 (options_.cache_dir == "/cache/darklor") ? std::string_view{} : std::string_view(options_.cache_dir);
-            const auto exec_res = ExecuteWipePlan(spec, installed_3p, root_prefix);
+            const auto exec_res = ExecuteWipePlan(spec, installed_3p, root_prefix, pm_exec);
             response.data["executed_actions"] = U64ToString(exec_res.executed_actions);
             response.data["wiped_paths"] = U64ToString(exec_res.wiped_paths);
             response.data["failed_actions"] = U64ToString(exec_res.failed_actions);
@@ -1210,18 +1578,48 @@ RpcResponse RpcSession::Dispatch(const RpcRequest& request) {
         response.data["fail_closed_armed"] = res.fail_closed_armed ? "true" : "false";
         response.data["stopped_pid"] = res.pid > 0 ? LongToString(static_cast<long>(res.pid)) : "0";
     } else if (request.cmd == "SET_KEYBOX") {
-        if (request.stream.empty() ||
-            !AtomicWriteFile(CachePath("keybox.xml"),
-                             std::string_view(reinterpret_cast<const char*>(request.stream.data()), request.stream.size()), 0644)) {
+        const std::string purge_ids = PayloadValue(request, "purge_ids");
+        if (purge_ids.size() > 256) {
             return Error(request, "ERR_BAD_PAYLOAD");
         }
+        for (const char c : purge_ids) {
+            if (!IsDigitAscii(c) && c != ',') {
+                return Error(request, "ERR_BAD_PAYLOAD");
+            }
+        }
+        const std::string kb_path = CachePath("keybox.xml");
+        if (request.stream.empty() ||
+            !AtomicWriteFile(kb_path,
+                             std::string_view(reinterpret_cast<const char*>(request.stream.data()), request.stream.size()), 0640)) {
+            return Error(request, "ERR_BAD_PAYLOAD");
+        }
+        if (::geteuid() == 0) {
+            if (::chown(kb_path.c_str(), 0, 1017) != 0 ||  // root:keystore (AID_KEYSTORE)
+                ::chmod(kb_path.c_str(), 0640) != 0) {
+                return Error(request, "ERR_IO");
+            }
+        }
+        const std::string marker_body = purge_ids.empty() ? std::string("1\n") : ("purge_ids=" + purge_ids + "\n");
+        if (!SyncKeyboxMeta(options_.cache_dir) ||
+            !WriteKeystoreMarker(options_.cache_dir, "pending_attest_purge", marker_body)) {
+            return Error(request, "ERR_IO");
+        }
+        const bool sb = KeyboxXmlHasStrongBoxCert(
+            std::string_view(reinterpret_cast<const char*>(request.stream.data()), request.stream.size()));
+        TriggerPostBootPropResync();
         response.data["installed"] = "true";
+        response.data["strongbox"] = sb ? "true" : "false";
     } else if (request.cmd == "CLEAR_KEYBOX") {
         const std::string kb_path = CachePath("keybox.xml");
         if (::unlink(kb_path.c_str()) != 0 && errno != ENOENT) {
             return Error(request, "ERR_IO");
         }
+        if (!SyncKeyboxMeta(options_.cache_dir) ||
+            !WriteKeystoreMarker(options_.cache_dir, "pending_attest_purge", "1\n")) {
+            return Error(request, "ERR_IO");
+        }
         (void)SyncDirectory(options_.cache_dir);
+        TriggerPostBootPropResync();
         response.data["cleared"] = "true";
         response.data["keybox_present"] = "false";
     } else if (request.cmd == "SET_PIF") {
@@ -1229,6 +1627,7 @@ RpcResponse RpcSession::Dispatch(const RpcRequest& request) {
         if (json.empty() || !AtomicWriteFile(CachePath("pif.json"), json, 0644)) {
             return Error(request, "ERR_BAD_PAYLOAD");
         }
+        TriggerPostBootPropResync();
         response.data["installed"] = "true";
     } else if (request.cmd == "HOT_UPDATE_SIM") {
         if (PayloadHasAnyControlChars(request.payload)) {
@@ -1424,7 +1823,10 @@ RpcResponse RpcSession::Dispatch(const RpcRequest& request) {
         const auto pkg_it = request.payload.find("packages");
         const std::string_view packages_csv =
             (pkg_it != request.payload.end()) ? std::string_view(pkg_it->second) : std::string_view{};
-        if (!BackupStream::PackDirectory(options_.cache_dir, &response.stream, &sha_hex, &file_count, &err_code, packages_csv)) {
+        BackupEnvOptions b_env;
+        b_env.am_bin = options_.am_bin;
+        b_env.process_runner = options_.process_runner;
+        if (!BackupStream::PackDirectory(options_.cache_dir, &response.stream, &sha_hex, &file_count, &err_code, packages_csv, b_env)) {
             RpcResponse err = Error(request, err_code.empty() ? "BACKUP_UNAVAILABLE" : err_code);
             err.data["status"] = "error";
             return err;
@@ -1437,11 +1839,21 @@ RpcResponse RpcSession::Dispatch(const RpcRequest& request) {
     } else if (request.cmd == "RESTORE_STREAM") {
         std::string sha_hex;
         std::string err_code;
-        if (!BackupStream::RestoreDirectory(options_.cache_dir, request.stream, &sha_hex, &err_code)) {
+        std::string err_detail;
+        BackupEnvOptions b_env;
+        b_env.am_bin = options_.am_bin;
+        b_env.process_runner = options_.process_runner;
+        if (!BackupStream::RestoreDirectory(options_.cache_dir, request.stream, &sha_hex, &err_code, b_env,
+                                            &err_detail)) {
             RpcResponse err = Error(request, err_code.empty() ? "ERR_BAD_ARCHIVE" : err_code);
             err.data["status"] = "error";
+            if (!err_detail.empty()) {
+                err.data["detail"] = err_detail;
+            }
             return err;
         }
+        (void)SyncKeyboxMeta(options_.cache_dir);
+        (void)WriteKeystoreMarker(options_.cache_dir, "pending_attest_purge", "1\n");
         const std::string kv_path = CachePath("profile.kv");
         if (options_.kernel_pusher) {
             const KernelPushResult kres = options_.kernel_pusher(kv_path, options_.ctl_device);
@@ -1503,6 +1915,7 @@ RpcResponse RpcSession::Dispatch(const RpcRequest& request) {
     } else if (request.cmd == "EARLY_INIT") {
         // Re-run the kernel-state push on demand and report the failing stage
         // so the host can see exactly where early-init breaks down.
+        (void)SyncKeyboxMeta(options_.cache_dir);
         const std::string kv_path = CachePath("profile.kv");
         const KernelPushResult kres = options_.kernel_pusher(kv_path, options_.ctl_device);
         response.data["stage"] = kres.stage.empty() ? "unknown" : kres.stage;
@@ -1778,6 +2191,71 @@ RpcResponse RpcSession::Dispatch(const RpcRequest& request) {
     } else if (request.cmd == "ATTACH_SCREEN_STREAM") {
         // Handled at transport level in main.cpp; unit-test dispatch returns ERR_BAD_STATE if called directly.
         return Error(request, "ERR_BAD_STATE");
+    } else if (request.cmd == "SET_TRACE_DG") {
+        const std::string raw = PayloadValue(request, "enable");
+        if (raw != "0" && raw != "1" && raw != "true" && raw != "false") {
+            return Error(request, "ERR_BAD_PAYLOAD");
+        }
+        const bool enable = (raw == "1" || raw == "true");
+        const std::string raw_clear = PayloadValue(request, "clear", enable ? "1" : "0");
+        if (raw_clear != "0" && raw_clear != "1" && raw_clear != "true" && raw_clear != "false") {
+            return Error(request, "ERR_BAD_PAYLOAD");
+        }
+        const bool clear = (raw_clear == "1" || raw_clear == "true");
+        const std::string pkgs_raw = PayloadValue(
+            request, "packages",
+            "com.google.android.gms,com.google.android.apps.subscriptions.red,com.android.vending,com.google.android.gsf");
+        std::vector<uint32_t> uids;
+        if (pkgs_raw != "all" && !pkgs_raw.empty()) {
+            const std::vector<std::string> pkgs = SplitList(pkgs_raw);
+            for (const auto& p : pkgs) {
+                if (!IsValidPackageName(p)) {
+                    return Error(request, "ERR_BAD_PAYLOAD");
+                }
+            }
+            uids = ResolvePackageAppIds(options_.packages_list_path, pkgs);
+        }
+        const std::string write_err = MergeAndWriteProfileKv(
+            CachePath("profile.kv"), {{"TRACE_DG", enable ? "1" : "0"}});
+        if (!write_err.empty()) {
+            return Error(request, write_err);
+        }
+        bool unsupported = false;
+        const bool kernel_ok = options_.trace_cfg_setter(
+            options_.ctl_device, enable, clear, uids, &unsupported);
+        response.data["enabled"] = enable ? "true" : "false";
+        response.data["kernel_trace_ok"] = kernel_ok ? "true" : "false";
+        response.data["kernel_stage"] = kernel_ok ? "ok" : (unsupported ? "unsupported" : "ioctl_failed");
+        std::string uid_csv;
+        for (size_t i = 0; i < uids.size(); ++i) {
+            if (i > 0) uid_csv.push_back(',');
+            uid_csv += U64ToString(uids[i]);
+        }
+        response.data["uids"] = std::move(uid_csv);
+    } else if (request.cmd == "READ_TRACE_DG") {
+        const std::string raw_consume = PayloadValue(request, "consume", "1");
+        if (raw_consume != "0" && raw_consume != "1" && raw_consume != "true" && raw_consume != "false") {
+            return Error(request, "ERR_BAD_PAYLOAD");
+        }
+        const bool consume = (raw_consume == "1" || raw_consume == "true");
+        const std::string raw_max = PayloadValue(request, "max_bytes", "524288");
+        long long max_ll = 0;
+        if (!ParseStrictLong(raw_max, &max_ll) || max_ll < 1 ||
+            static_cast<uint64_t>(max_ll) > kRpcMaxStreamBytes) {
+            return Error(request, "ERR_BAD_PAYLOAD");
+        }
+        const uint32_t max_bytes = static_cast<uint32_t>(max_ll);
+        uint32_t dropped = 0;
+        bool unsupported = false;
+        if (!options_.trace_reader(
+                options_.ctl_device, consume, max_bytes, &response.stream, &dropped, &unsupported)) {
+            RpcResponse err = Error(request, unsupported ? "ERR_UNSUPPORTED" : "ERR_IO");
+            err.data["kernel_stage"] = unsupported ? "unsupported" : "ioctl_failed";
+            return err;
+        }
+        response.data["bytes"] = U64ToString(response.stream.size());
+        response.data["dropped"] = U64ToString(dropped);
+        response.data["consume"] = consume ? "true" : "false";
     }
     return response;
 }

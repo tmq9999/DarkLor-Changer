@@ -4,7 +4,12 @@
     <TargetFramework>net10.0-windows</TargetFramework>
     <UseWindowsForms>true</UseWindowsForms>
     <AssemblyName>DarkLorChanger</AssemblyName>
+    <ApplicationIcon>Resources\darklor.ico</ApplicationIcon>
   </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Resources\darklor.ico" />
+    <EmbeddedResource Include="Resources\darklor-logo.png" />
+  </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\DarkLor.Core\DarkLor.Core.csproj" />
     <ProjectReference Include="..\DarkLor.Api\DarkLor.Api.csproj" />
@@ -12,11 +17,12 @@
   </ItemGroup>
   <Target Name="CopyAssets" AfterTargets="Publish">
     <ItemGroup>
-      <AssetFiles Include="..\Assets\**\*" Exclude="..\Assets\flash\**\*" />
+      <AssetFiles Include="..\Assets\**\*" Exclude="..\Assets\flash\**\*;..\Assets\**\*keybox*.xml;..\Assets\**\*evokerr*.xml" />
       <CatalogFiles Include="..\..\shared\catalogs\**\*" />
     </ItemGroup>
     <Copy SourceFiles="@(AssetFiles)" DestinationFiles="@(AssetFiles->'$(PublishDir)\Assets\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
     <Copy SourceFiles="..\..\shared\pif\pixel_beta_latest.json" DestinationFiles="$(PublishDir)\Assets\pif.json" Condition="Exists('..\..\shared\pif\pixel_beta_latest.json')" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="..\..\shared\pif\pixel_beta_pool.json" DestinationFiles="$(PublishDir)\Assets\pif-pool.json" Condition="Exists('..\..\shared\pif\pixel_beta_pool.json')" SkipUnchangedFiles="true" />
     <Copy SourceFiles="@(CatalogFiles)" DestinationFiles="@(CatalogFiles->'$(PublishDir)\shared\catalogs\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
     <Copy SourceFiles="..\appsettings.local.json" DestinationFolder="$(PublishDir)" Condition="Exists('..\appsettings.local.json')" SkipUnchangedFiles="true" />
     <Copy SourceFiles="..\appsettings.example.json" DestinationFolder="$(PublishDir)" Condition="Exists('..\appsettings.example.json')" SkipUnchangedFiles="true" />

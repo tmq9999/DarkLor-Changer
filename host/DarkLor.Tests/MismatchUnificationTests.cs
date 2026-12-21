@@ -1,3 +1,5 @@
+using System.Net;
+using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
@@ -11,6 +13,8 @@ using DarkLor.Core.Integrity;
 using DarkLor.Core.Models;
 using DarkLor.Core.Profiles;
 using DarkLor.Core.Proxy;
+using DarkLor.Core.Server;
+using DarkLor.ProfileServer;
 using DarkLor.Tests.Harness;
 using DarkLor.UI;
 using DarkLor.UI.Tabs;
@@ -67,13 +71,13 @@ public class MismatchUnificationTests
             Identifiers = sample.Identifiers with { IntegrityIdentityMode = "PIF_SPLIT" },
             Build = sample.Build with
             {
-                NativeSdkPropPackages = ["com.google.android.gms.unstable", "com.darklor.audit"],
+                NativeSdkPropPackages = ["com.example.sdk", "com.darklor.audit"],
                 JavaSdkAllowlist = ["com.google.android.apps.subscriptions.red"],
             },
         };
         var kvConfigured = ProfileKvEncoder.Encode(configured);
         Assert.Contains("INTEGRITY_IDENTITY_MODE=pif_split\n", kvConfigured);
-        Assert.Contains("BUILD_NATIVE_SDK_PROP_PACKAGES=com.google.android.gms.unstable,com.darklor.audit\n", kvConfigured);
+        Assert.Contains("BUILD_NATIVE_SDK_PROP_PACKAGES=com.example.sdk,com.darklor.audit\n", kvConfigured);
         Assert.Contains("BUILD_JAVA_SDK_ALLOWLIST=com.google.android.apps.subscriptions.red\n", kvConfigured);
 
         var strictConfigured = sample with { Identifiers = sample.Identifiers with { IntegrityIdentityMode = "UNIFIED_STRICT" } };
@@ -114,14 +118,14 @@ public class MismatchUnificationTests
         Assert.Equal("Xiaomi 17T", x17t.Identifiers.DeviceName);
         Assert.Equal("pif_split", x17t.Identifiers.IntegrityIdentityMode);
         Assert.Equal(
-            new[] { "com.google.android.gms.unstable", "com.google.android.apps.subscriptions.red", "com.darklor.audit" },
+            new[] { "com.google.android.apps.subscriptions.red", "com.darklor.audit" },
             x17t.Build.NativeSdkPropPackages);
         Assert.Empty(x17t.Build.JavaSdkAllowlist);
 
         var kv17t = ProfileKvEncoder.Encode(x17t);
         Assert.Contains("IDENTIFIERS_DEVICE_NAME=Xiaomi 17T\n", kv17t);
         Assert.Contains("INTEGRITY_IDENTITY_MODE=pif_split\n", kv17t);
-        Assert.Contains("BUILD_NATIVE_SDK_PROP_PACKAGES=com.google.android.gms.unstable,com.google.android.apps.subscriptions.red,com.darklor.audit\n", kv17t);
+        Assert.Contains("BUILD_NATIVE_SDK_PROP_PACKAGES=com.google.android.apps.subscriptions.red,com.darklor.audit\n", kv17t);
         Assert.DoesNotContain("BUILD_JAVA_SDK_ALLOWLIST=", kv17t);
 
         // Explicit filter override (including unified_strict) must be respected.
@@ -199,17 +203,28 @@ public class MismatchUnificationTests
             Assert.True(r.GetProperty("spoofVendingFinger").GetBoolean());
             Assert.True(r.GetProperty("forcePifWithKeybox").GetBoolean());
             Assert.Equal(130000, r.GetProperty("osVersion").GetInt32());
-            Assert.Equal("13", r.GetProperty("RELEASE").GetString());
+            Assert.Equal("17", r.GetProperty("RELEASE").GetString());
+            Assert.Equal("32", r.GetProperty("ro.board.first_api_level").GetString());
             Assert.Equal(202611, r.GetProperty("osPatchLevel").GetInt32());
             Assert.Equal(20261105, r.GetProperty("vendorPatchLevel").GetInt32());
             Assert.Equal(20261105, r.GetProperty("bootPatchLevel").GetInt32());
         }
 
         var sanitizedDevRelease = IntegrityProvisioner.SanitizePifJsonForDevice(
-            devRawPif.Replace("\"RELEASE\": \"17\"", "\"RELEASE\": \"DEV\""),
+            devRawPif
+                .Replace(":17/DP11.261109.008.A1/17161117:", ":DEV/DP11.261109.008.A1/17161117:")
+                .Replace("\"RELEASE\": \"17\"", "\"RELEASE\": \"DEV\""),
             hasActiveKeybox: true);
         using (var doc = JsonDocument.Parse(sanitizedDevRelease))
             Assert.Equal("13", doc.RootElement.GetProperty("RELEASE").GetString());
+
+        var sanitizedCanary = IntegrityProvisioner.SanitizePifJsonForDevice(
+            devRawPif
+                .Replace(":17/DP11.261109.008.A1/17161117:", ":CANARY/ZP11.261016.008/16754936:")
+                .Replace("\"RELEASE\": \"17\"", "\"RELEASE\": \"CANARY\""),
+            hasActiveKeybox: true);
+        using (var doc = JsonDocument.Parse(sanitizedCanary))
+            Assert.Equal("CANARY", doc.RootElement.GetProperty("RELEASE").GetString());
 
         var sanitizedKeyboxless = IntegrityProvisioner.SanitizePifJsonForDevice(devRawPif, hasActiveKeybox: false);
         using (var doc = JsonDocument.Parse(sanitizedKeyboxless))
@@ -224,124 +239,237 @@ public class MismatchUnificationTests
         Directory.CreateDirectory(dir);
         try
         {
-            var kbFile = Path.Combine(dir, "locked_keybox.xml");
-            await File.WriteAllTextAsync(kbFile, BuildTestKeyboxXml(bootStateColor: "green"));
-            var orangeKbFile = Path.Combine(dir, "orange_keybox.xml");
-            await File.WriteAllTextAsync(orangeKbFile, BuildTestKeyboxXml(bootStateColor: "orange"));
+            Assert.False(IntegrityProvisioner.HasBundledKeybox());
 
-            await using var daemon = new MockDarkLordServer(Secret);
-            await daemon.StartAsync();
-            var (services, _) = MakeServices(daemon.Port, dir);
+            var greenXml = BuildTestKeyboxXml(bootStateColor: "green");
+            var orangeXml = BuildTestKeyboxXml(bootStateColor: "orange");
+            var caFalseXml = BuildTestKeyboxXml(bootStateColor: "green", leafIsCa: false);
+            var localKbFile = Path.Combine(dir, "forbidden_local_keybox.xml");
+            await File.WriteAllTextAsync(localKbFile, greenXml);
 
-            // 3. SDK == 33 + locked Keybox + unified mode -> pushes Keybox + profile-aligned unified PIF.
-            var unifiedPrefs = new UiPreferences
+            // Start real DarkLor.ProfileServer hosting active keybox (no keybox files on client side).
+            var serverDataDir = Path.Combine(dir, "host-data");
+            const string clientTok = "client-token-test";
+            const string adminTok = "admin-token-test";
+            int kbPort;
+            using (var l = new TcpListener(IPAddress.Loopback, 0))
             {
-                KeyboxSource = kbFile,
-                AutoApplyKeyboxOnChange = true,
-                AutoApplyPifOnChange = true,
-                UseUnifiedIdentityWithKeybox = true,
-            };
-            var (okA13, msgA13) = await IntegrityProvisioner.ApplyConfiguredIntegrityAsync(services, unifiedPrefs, "DEV_U1", a13);
-            Assert.True(okA13, msgA13);
-            Assert.NotNull(daemon.LastPifJson);
-            using (var doc = JsonDocument.Parse(daemon.LastPifJson!))
-            {
-                Assert.Equal(a13.Build.Model, doc.RootElement.GetProperty("MODEL").GetString());
-                Assert.False(doc.RootElement.GetProperty("spoofVendingFinger").GetBoolean());
-                Assert.False(doc.RootElement.GetProperty("spoofVendingSdk").GetBoolean());
-                Assert.False(doc.RootElement.GetProperty("forcePifWithKeybox").GetBoolean());
+                l.Start();
+                kbPort = ((IPEndPoint)l.LocalEndpoint).Port;
             }
-
-            // 4. SDK == 36 (Xiaomi 17T) + locked Keybox -> NEVER uses unified PIF; pushes sanitized RKP-grade Pixel 11 Pro Beta PIF (spoofVendingSdk=false, osVersion=130000).
-            var (okX17t, msgX17t) = await IntegrityProvisioner.ApplyConfiguredIntegrityAsync(services, unifiedPrefs, "DEV_U1", x17t);
-            Assert.True(okX17t, msgX17t);
-            using (var doc = JsonDocument.Parse(daemon.LastPifJson!))
+            var hostUrl = $"http://127.0.0.1:{kbPort}";
+            var kbServer = ProfileServerApp.Build(new ProfileServerOptions
             {
-                Assert.Equal("google", doc.RootElement.GetProperty("BRAND").GetString(), ignoreCase: true);
-                Assert.Equal("Pixel 11 Pro", doc.RootElement.GetProperty("MODEL").GetString());
-                Assert.Equal("37", doc.RootElement.GetProperty("DEVICE_INITIAL_SDK_INT").GetString());
-                Assert.Equal("13", doc.RootElement.GetProperty("RELEASE").GetString());
-                Assert.Equal(130000, doc.RootElement.GetProperty("osVersion").GetInt32());
-                Assert.Equal(202611, doc.RootElement.GetProperty("osPatchLevel").GetInt32());
-                Assert.Equal(20261105, doc.RootElement.GetProperty("vendorPatchLevel").GetInt32());
-                Assert.Equal(20261105, doc.RootElement.GetProperty("bootPatchLevel").GetInt32());
-                Assert.False(doc.RootElement.GetProperty("spoofVendingSdk").GetBoolean());
-                Assert.True(doc.RootElement.GetProperty("spoofVendingFinger").GetBoolean());
-                Assert.True(doc.RootElement.GetProperty("forcePifWithKeybox").GetBoolean());
-                Assert.False(doc.RootElement.TryGetProperty("SOC_MODEL", out _));
-                Assert.False(doc.RootElement.TryGetProperty("HARDWARE", out _));
-                Assert.False(doc.RootElement.TryGetProperty("BOARD", out _));
+                BindUrl = hostUrl,
+                BearerToken = clientTok,
+                AdminToken = adminTok,
+                DataDir = serverDataDir,
+                EnableLivePifRefresh = false,
+                CheckKeyboxOnlineCrl = false,
+            });
+            await kbServer.StartAsync();
+
+            try
+            {
+                using var serverAdmin = new ProfileServerClient(hostUrl, clientTok, Path.Combine(dir, "client-cache"));
+                var (upOk, upCode, upBody) = await serverAdmin.UploadKeyboxAsync(greenXml, adminTok, checkOnlineCrl: false);
+                Assert.True(upOk, $"Upload green keybox failed ({upCode}): {upBody}");
+
+                await using var daemon = new MockDarkLordServer(Secret);
+                await daemon.StartAsync();
+                var (services, _) = MakeServices(daemon.Port, dir);
+
+                // 2b. Local file KeyboxSource on client tool MUST be rejected (zero client-side keybox files).
+                var localPrefs = new UiPreferences
+                {
+                    KeyboxSource = localKbFile,
+                    AutoApplyKeyboxOnChange = true,
+                    AutoApplyPifOnChange = false,
+                };
+                var localRes = await IntegrityProvisioner.ApplyConfiguredIntegrityDetailedAsync(services, localPrefs, "DEV_U1", a13);
+                Assert.False(localRes.Applied);
+                Assert.Equal("KEYBOX_LOCAL_FILE_FORBIDDEN", localRes.RejectedKeyboxReason);
+                Assert.Equal(0, daemon.CountCommands("SET_KEYBOX"));
+
+                // 3. SDK == 33 + locked Keybox from Host + unified mode -> pushes Keybox + profile-aligned unified PIF.
+                var unifiedPrefs = new UiPreferences
+                {
+                    ProfileServerUrl = hostUrl,
+                    ProfileServerToken = clientTok,
+                    AutoApplyKeyboxOnChange = true,
+                    AutoApplyPifOnChange = true,
+                    UseUnifiedIdentityWithKeybox = true,
+                };
+                var (okA13, msgA13) = await IntegrityProvisioner.ApplyConfiguredIntegrityAsync(services, unifiedPrefs, "DEV_U1", a13);
+                Assert.True(okA13, msgA13);
+                Assert.NotNull(daemon.LastPifJson);
+                using (var doc = JsonDocument.Parse(daemon.LastPifJson!))
+                {
+                    Assert.Equal(a13.Build.Model, doc.RootElement.GetProperty("MODEL").GetString());
+                    Assert.False(doc.RootElement.GetProperty("spoofVendingFinger").GetBoolean());
+                    Assert.False(doc.RootElement.GetProperty("spoofVendingSdk").GetBoolean());
+                    Assert.False(doc.RootElement.GetProperty("forcePifWithKeybox").GetBoolean());
+                }
+
+                // 4. SDK == 36 (Xiaomi 17T) + locked Keybox -> NEVER uses unified PIF; pushes live-proven kodiak_beta DP11.261109.014 PIF (spoofVendingFinger=true, spoofVendingSdk=false, osVersion=130000).
+                var (okX17t, msgX17t) = await IntegrityProvisioner.ApplyConfiguredIntegrityAsync(services, unifiedPrefs, "DEV_U1", x17t);
+                Assert.True(okX17t, msgX17t);
+                using (var doc = JsonDocument.Parse(daemon.LastPifJson!))
+                {
+                    Assert.Equal("google", doc.RootElement.GetProperty("BRAND").GetString(), ignoreCase: true);
+                    Assert.Equal("Pixel 11 Pro XL", doc.RootElement.GetProperty("MODEL").GetString());
+                    Assert.Equal("kodiak", doc.RootElement.GetProperty("DEVICE").GetString());
+                    Assert.Equal("kodiak_beta", doc.RootElement.GetProperty("PRODUCT").GetString());
+                    Assert.Equal("37", doc.RootElement.GetProperty("DEVICE_INITIAL_SDK_INT").GetString());
+                    Assert.Equal("37", doc.RootElement.GetProperty("ro.board.first_api_level").GetString());
+                    Assert.Equal("17", doc.RootElement.GetProperty("RELEASE").GetString());
+                    Assert.Equal(130000, doc.RootElement.GetProperty("osVersion").GetInt32());
+                    Assert.Equal(202612, doc.RootElement.GetProperty("osPatchLevel").GetInt32());
+                    Assert.Equal(20261205, doc.RootElement.GetProperty("vendorPatchLevel").GetInt32());
+                    Assert.Equal(20261205, doc.RootElement.GetProperty("bootPatchLevel").GetInt32());
+                    Assert.False(doc.RootElement.GetProperty("spoofVendingSdk").GetBoolean());
+                    Assert.True(doc.RootElement.GetProperty("spoofVendingFinger").GetBoolean());
+                    Assert.True(doc.RootElement.GetProperty("forcePifWithKeybox").GetBoolean());
+                    Assert.False(doc.RootElement.TryGetProperty("SOC_MODEL", out _));
+                    Assert.False(doc.RootElement.TryGetProperty("HARDWARE", out _));
+                    Assert.False(doc.RootElement.TryGetProperty("BOARD", out _));
+                }
+
+                // 5. Keybox present on device (STATUS keybox_present=true) with SDK == 33 -> unified PIF.
+                daemon.StatusKeyboxPresent = true;
+                var onDeviceKbPrefs = new UiPreferences
+                {
+                    KeyboxSource = string.Empty,
+                    AutoApplyKeyboxOnChange = false,
+                    AutoApplyPifOnChange = true,
+                    UseUnifiedIdentityWithKeybox = true,
+                };
+                var (ok2, msg2) = await IntegrityProvisioner.ApplyConfiguredIntegrityAsync(services, onDeviceKbPrefs, "DEV_U1", a13);
+                Assert.True(ok2, msg2);
+                using (var doc = JsonDocument.Parse(daemon.LastPifJson!))
+                {
+                    Assert.Equal(a13.Build.Model, doc.RootElement.GetProperty("MODEL").GetString());
+                    Assert.False(doc.RootElement.GetProperty("forcePifWithKeybox").GetBoolean());
+                }
+
+                // 6a. RKP CA:TRUE orange Keybox uploaded to Host -> accepted & pushes SET_KEYBOX, and routes to kodiak_beta pif_split even on SDK == 33!
+                var (upOrangeOk, _, _) = await serverAdmin.UploadKeyboxAsync(orangeXml, adminTok, checkOnlineCrl: false);
+                Assert.True(upOrangeOk);
+                var prevSetKbCount = daemon.CountCommands("SET_KEYBOX");
+                var orangeDetailed = await IntegrityProvisioner.ApplyConfiguredIntegrityDetailedAsync(services, unifiedPrefs, "DEV_U1", a13);
+                Assert.True(orangeDetailed.Applied, orangeDetailed.Message);
+                Assert.True(orangeDetailed.KeyboxActive);
+                Assert.False(orangeDetailed.UsedUnifiedPif);
+                Assert.Equal("2026-12-05", orangeDetailed.AppliedPifSecurityPatch);
+                Assert.Equal(prevSetKbCount + 1, daemon.CountCommands("SET_KEYBOX"));
+                using (var doc = JsonDocument.Parse(daemon.LastPifJson!))
+                {
+                    Assert.Equal("Pixel 11 Pro XL", doc.RootElement.GetProperty("MODEL").GetString());
+                    Assert.Equal("37", doc.RootElement.GetProperty("DEVICE_INITIAL_SDK_INT").GetString());
+                    Assert.Equal("37", doc.RootElement.GetProperty("ro.board.first_api_level").GetString());
+                    Assert.Equal("17", doc.RootElement.GetProperty("RELEASE").GetString());
+                    Assert.False(doc.RootElement.GetProperty("spoofVendingSdk").GetBoolean());
+                    Assert.True(doc.RootElement.GetProperty("spoofVendingFinger").GetBoolean());
+                    Assert.True(doc.RootElement.GetProperty("forcePifWithKeybox").GetBoolean());
+                }
+
+                // 6b. Invalid CA:FALSE leaf Keybox (evokerrkey74-style) rejected at Host upload (422), keeping working keybox intact!
+                var (upBadOk, upBadCode, upBadBody) = await serverAdmin.UploadKeyboxAsync(caFalseXml, adminTok, checkOnlineCrl: false);
+                Assert.False(upBadOk);
+                Assert.Equal(422, upBadCode);
+                Assert.Contains("InvalidChain", upBadBody, StringComparison.OrdinalIgnoreCase);
+
+                // Restore green keybox on host for steps 8 & 9
+                var (upGreen2, _, _) = await serverAdmin.UploadKeyboxAsync(greenXml, adminTok, checkOnlineCrl: false);
+                Assert.True(upGreen2);
+
+                // 7. Keybox NOT configured & not on device -> keyboxless <A13 Pixel 6a Beta PIF (DEVICE_INITIAL_SDK_INT=32, spoofVendingSdk=true, forcePifWithKeybox=false).
+                daemon.StatusKeyboxPresent = false;
+                var keyboxlessPrefs = new UiPreferences
+                {
+                    KeyboxSource = string.Empty,
+                    AutoApplyKeyboxOnChange = false,
+                    AutoApplyPifOnChange = true,
+                    UseUnifiedIdentityWithKeybox = true,
+                };
+                var (ok3, msg3) = await IntegrityProvisioner.ApplyConfiguredIntegrityAsync(services, keyboxlessPrefs, "DEV_U1", a13);
+                Assert.True(ok3, msg3);
+                using (var doc = JsonDocument.Parse(daemon.LastPifJson!))
+                {
+                    Assert.Equal("google", doc.RootElement.GetProperty("BRAND").GetString(), ignoreCase: true);
+                    Assert.Equal("Pixel 6a", doc.RootElement.GetProperty("MODEL").GetString());
+                    Assert.Equal("32", doc.RootElement.GetProperty("DEVICE_INITIAL_SDK_INT").GetString());
+                    Assert.True(doc.RootElement.GetProperty("spoofVendingSdk").GetBoolean());
+                    Assert.True(doc.RootElement.GetProperty("spoofVendingFinger").GetBoolean());
+                    Assert.False(doc.RootElement.GetProperty("forcePifWithKeybox").GetBoolean());
+                }
+
+                // 8. UseUnifiedIdentityWithKeybox == false + locked Keybox from Host -> keybox-active sanitized Pixel Beta PIF (spoofVendingSdk=false, spoofVendingFinger=true).
+                var splitPrefs = new UiPreferences
+                {
+                    ProfileServerUrl = hostUrl,
+                    ProfileServerToken = clientTok,
+                    AutoApplyKeyboxOnChange = true,
+                    AutoApplyPifOnChange = true,
+                    UseUnifiedIdentityWithKeybox = false,
+                };
+                var (ok4, msg4) = await IntegrityProvisioner.ApplyConfiguredIntegrityAsync(services, splitPrefs, "DEV_U1", a13);
+                Assert.True(ok4, msg4);
+                using (var doc = JsonDocument.Parse(daemon.LastPifJson!))
+                {
+                    Assert.Equal("google", doc.RootElement.GetProperty("BRAND").GetString(), ignoreCase: true);
+                    Assert.False(doc.RootElement.GetProperty("spoofVendingSdk").GetBoolean());
+                    Assert.True(doc.RootElement.GetProperty("spoofVendingFinger").GetBoolean());
+                    Assert.True(doc.RootElement.GetProperty("forcePifWithKeybox").GetBoolean());
+                    Assert.Equal(130000, doc.RootElement.GetProperty("osVersion").GetInt32());
+                }
+
+                // 9. Pixel 11 Pro XL (kodiak) + locked Keybox -> preserves exact kodiak_beta DP11.261109.014 match with ro.board.first_api_level=37;
+                //    Pixel 6 Pro (raven) + locked Keybox -> preserves exact raven_beta match!
+                var kodiak = generator.Generate(new ProfileFilter { Brand = "google", Model = "Pixel 11 Pro XL", CountryIso = "us" }, new Random(111));
+                Assert.Equal("kodiak", kodiak.Build.Device);
+                var (okKodiak, msgKodiak) = await IntegrityProvisioner.ApplyConfiguredIntegrityAsync(services, unifiedPrefs, "DEV_U1", kodiak);
+                Assert.True(okKodiak, msgKodiak);
+                using (var doc = JsonDocument.Parse(daemon.LastPifJson!))
+                {
+                    Assert.Equal("kodiak", doc.RootElement.GetProperty("DEVICE").GetString());
+                    Assert.Equal("kodiak_beta", doc.RootElement.GetProperty("PRODUCT").GetString());
+                    Assert.Equal("Pixel 11 Pro XL", doc.RootElement.GetProperty("MODEL").GetString());
+                    Assert.Equal("37", doc.RootElement.GetProperty("ro.board.first_api_level").GetString());
+                    Assert.Equal("37", doc.RootElement.GetProperty("DEVICE_INITIAL_SDK_INT").GetString());
+                    Assert.Equal("17", doc.RootElement.GetProperty("RELEASE").GetString());
+                    Assert.False(doc.RootElement.GetProperty("spoofVendingSdk").GetBoolean());
+                    Assert.True(doc.RootElement.GetProperty("spoofVendingFinger").GetBoolean());
+                    Assert.True(doc.RootElement.GetProperty("forcePifWithKeybox").GetBoolean());
+                }
+
+                var raven = generator.Generate(new ProfileFilter { Brand = "google", Model = "Pixel 6 Pro", CountryIso = "us" }, new Random(66));
+                Assert.Equal("raven", raven.Build.Device);
+                var (okRaven, msgRaven) = await IntegrityProvisioner.ApplyConfiguredIntegrityAsync(services, splitPrefs, "DEV_U1", raven);
+                Assert.True(okRaven, msgRaven);
+                using (var doc = JsonDocument.Parse(daemon.LastPifJson!))
+                {
+                    Assert.Equal("raven", doc.RootElement.GetProperty("DEVICE").GetString());
+                    Assert.Equal("raven_beta", doc.RootElement.GetProperty("PRODUCT").GetString());
+                    Assert.Equal("Pixel 6 Pro", doc.RootElement.GetProperty("MODEL").GetString());
+                    Assert.Equal("32", doc.RootElement.GetProperty("ro.board.first_api_level").GetString());
+                    Assert.Equal("32", doc.RootElement.GetProperty("DEVICE_INITIAL_SDK_INT").GetString());
+                    Assert.Equal("CANARY", doc.RootElement.GetProperty("RELEASE").GetString());
+                    Assert.False(doc.RootElement.GetProperty("spoofVendingSdk").GetBoolean());
+                    Assert.True(doc.RootElement.GetProperty("spoofVendingFinger").GetBoolean());
+                    Assert.True(doc.RootElement.GetProperty("forcePifWithKeybox").GetBoolean());
+                }
+
+                using (var unifiedDoc = JsonDocument.Parse(IntegrityProvisioner.BuildUnifiedProfilePifJson(a13)))
+                {
+                    Assert.Equal(130000, unifiedDoc.RootElement.GetProperty("osVersion").GetInt32());
+                    Assert.False(unifiedDoc.RootElement.GetProperty("forcePifWithKeybox").GetBoolean());
+                }
             }
-
-            // 5. Keybox present on device (STATUS keybox_present=true) with SDK == 33 -> unified PIF.
-            daemon.StatusKeyboxPresent = true;
-            var onDeviceKbPrefs = new UiPreferences
+            finally
             {
-                KeyboxSource = string.Empty,
-                AutoApplyKeyboxOnChange = false,
-                AutoApplyPifOnChange = true,
-                UseUnifiedIdentityWithKeybox = true,
-            };
-            var (ok2, msg2) = await IntegrityProvisioner.ApplyConfiguredIntegrityAsync(services, onDeviceKbPrefs, "DEV_U1", a13);
-            Assert.True(ok2, msg2);
-            using (var doc = JsonDocument.Parse(daemon.LastPifJson!))
-            {
-                Assert.Equal(a13.Build.Model, doc.RootElement.GetProperty("MODEL").GetString());
-                Assert.False(doc.RootElement.GetProperty("forcePifWithKeybox").GetBoolean());
-            }
-
-            // 6. Unlocked / orange Keybox configured while device has a working keybox -> REFUSED, 0 SET_KEYBOX sent!
-            var prevSetKbCount = daemon.CountCommands("SET_KEYBOX");
-            var orangePrefs = new UiPreferences
-            {
-                KeyboxSource = orangeKbFile,
-                AutoApplyKeyboxOnChange = true,
-                AutoApplyPifOnChange = true,
-                UseUnifiedIdentityWithKeybox = true,
-            };
-            var (okOrange, msgOrange) = await IntegrityProvisioner.ApplyConfiguredIntegrityAsync(services, orangePrefs, "DEV_U1", x17t);
-            Assert.False(okOrange);
-            Assert.Contains("orange", msgOrange, StringComparison.OrdinalIgnoreCase);
-            Assert.Equal(prevSetKbCount, daemon.CountCommands("SET_KEYBOX"));
-
-            // 7. Keybox NOT configured & not on device -> keyboxless <A13 Pixel 6a Beta PIF (DEVICE_INITIAL_SDK_INT=32, spoofVendingSdk=true, forcePifWithKeybox=false).
-            daemon.StatusKeyboxPresent = false;
-            var keyboxlessPrefs = new UiPreferences
-            {
-                KeyboxSource = string.Empty,
-                AutoApplyKeyboxOnChange = false,
-                AutoApplyPifOnChange = true,
-                UseUnifiedIdentityWithKeybox = true,
-            };
-            var (ok3, msg3) = await IntegrityProvisioner.ApplyConfiguredIntegrityAsync(services, keyboxlessPrefs, "DEV_U1", a13);
-            Assert.True(ok3, msg3);
-            using (var doc = JsonDocument.Parse(daemon.LastPifJson!))
-            {
-                Assert.Equal("google", doc.RootElement.GetProperty("BRAND").GetString(), ignoreCase: true);
-                Assert.Equal("Pixel 6a", doc.RootElement.GetProperty("MODEL").GetString());
-                Assert.Equal("32", doc.RootElement.GetProperty("DEVICE_INITIAL_SDK_INT").GetString());
-                Assert.True(doc.RootElement.GetProperty("spoofVendingSdk").GetBoolean());
-                Assert.True(doc.RootElement.GetProperty("spoofVendingFinger").GetBoolean());
-                Assert.False(doc.RootElement.GetProperty("forcePifWithKeybox").GetBoolean());
-            }
-
-            // 8. UseUnifiedIdentityWithKeybox == false + locked Keybox -> keybox-active sanitized Pixel Beta PIF (spoofVendingSdk=false).
-            var splitPrefs = new UiPreferences
-            {
-                KeyboxSource = kbFile,
-                AutoApplyKeyboxOnChange = true,
-                AutoApplyPifOnChange = true,
-                UseUnifiedIdentityWithKeybox = false,
-            };
-            var (ok4, msg4) = await IntegrityProvisioner.ApplyConfiguredIntegrityAsync(services, splitPrefs, "DEV_U1", a13);
-            Assert.True(ok4, msg4);
-            using (var doc = JsonDocument.Parse(daemon.LastPifJson!))
-            {
-                Assert.Equal("google", doc.RootElement.GetProperty("BRAND").GetString(), ignoreCase: true);
-                Assert.False(doc.RootElement.GetProperty("spoofVendingSdk").GetBoolean());
-                Assert.True(doc.RootElement.GetProperty("spoofVendingFinger").GetBoolean());
-                Assert.True(doc.RootElement.GetProperty("forcePifWithKeybox").GetBoolean());
-                Assert.Equal(130000, doc.RootElement.GetProperty("osVersion").GetInt32());
+                await kbServer.StopAsync();
+                await kbServer.DisposeAsync();
             }
         }
         finally
@@ -403,91 +531,122 @@ public class MismatchUnificationTests
         Directory.CreateDirectory(dir);
         try
         {
-            var kbFile = Path.Combine(dir, "keybox.xml");
-            await File.WriteAllTextAsync(kbFile, BuildTestKeyboxXml(bootStateColor: "green"));
-
-            await using var daemon = new MockDarkLordServer(Secret) { CloseOnApplyAndReboot = true };
-            await daemon.StartAsync();
-            var (services, transport) = MakeServices(daemon.Port, dir);
-            transport.DevicesOutput = "List of devices attached\nDEV_PROXY_UNI\tdevice\n";
-
-            var prefs = new UiPreferences
+            var hostData = Path.Combine(dir, "host-data");
+            int hostPort;
+            using (var l = new TcpListener(IPAddress.Loopback, 0))
             {
-                KeyboxSource = kbFile,
-                AutoApplyKeyboxOnChange = true,
-                AutoApplyPifOnChange = true,
-                UseUnifiedIdentityWithKeybox = true,
-            };
-
-            using var tab = CreateHeadless(() => new DevicesChangeTab(services, fleet: null, prefs: prefs));
-            await tab.RefreshDevicesAsync();
-            tab.SelectedBrand = "Xiaomi";
-            tab.SelectedModel = "2602DPT53G";
-            tab.SelectedCountryIso = "us";
-            tab.SelectedSdkMode = "upward_safe";
-            tab.ProxyInput = "socks5://198.51.100.77:1080:u:p";
-            tab.ApplyProxyOnChange = true;
-            tab.ProxyProbeOverride = (_, _, _) => Task.FromResult(
-                new ProxyProbeResult(true, "socks5", "198.51.100.77", "DE", "Berlin", 52.52, 13.405, "Europe/Berlin"));
-
-            var res = await tab.ChangeAsync();
-            Assert.NotNull(res);
-            Assert.Equal(OperationOutcome.Verified, res!.Outcome);
-
-            // SDK=36 Xiaomi 17T must match proxy exit country (DE) + auto pif_split + sanitized certified Pixel Beta PIF.
-            var generated = tab.LastGeneratedProfile;
-            Assert.NotNull(generated);
-            Assert.Equal("2602DPT53G", generated!.Build.Model);
-            Assert.Equal("de", generated.Telephony.SimCountryIso, ignoreCase: true);
-            Assert.StartsWith("262", generated.Telephony.SimOperatorNumeric);
-            Assert.Equal("Europe/Berlin", generated.Location.Timezone);
-            Assert.Equal("pif_split", generated.Identifiers.IntegrityIdentityMode);
-
-            Assert.Contains("IDENTIFIERS_DEVICE_NAME=Xiaomi 17T\n", daemon.LastProfileKv ?? "");
-            Assert.Contains("INTEGRITY_IDENTITY_MODE=pif_split\n", daemon.LastProfileKv ?? "");
-            Assert.Contains("BUILD_NATIVE_SDK_PROP_PACKAGES=com.google.android.gms.unstable,com.google.android.apps.subscriptions.red,com.darklor.audit\n", daemon.LastProfileKv ?? "");
-            Assert.Contains("LOCATION_TIMEZONE=Europe/Berlin\n", daemon.LastProfileKv ?? "");
-            Assert.Contains("TELEPHONY_COUNTRY_ISO=de\n", daemon.LastProfileKv ?? "");
-            Assert.True(generated.Telephony.CarrierId > 0);
-            Assert.Equal(ProfileCoherenceGenerator.ResolveCarrierId(generated.Telephony.SimOperatorNumeric), generated.Telephony.CarrierId);
-            Assert.Contains($"TELEPHONY_CARRIER_ID={generated.Telephony.CarrierId}\n", daemon.LastProfileKv ?? "");
-
-            // SET_KEYBOX + sanitized keybox-active Pixel Beta SET_PIF sent before reboot (never overwritten with Xiaomi 17T).
-            Assert.True(daemon.CountCommands("SET_KEYBOX") >= 1);
-            Assert.True(daemon.CountCommands("SET_PIF") >= 1);
-            Assert.NotNull(daemon.LastPifJson);
-            using (var doc = JsonDocument.Parse(daemon.LastPifJson!))
-            {
-                Assert.Equal("google", doc.RootElement.GetProperty("BRAND").GetString(), ignoreCase: true);
-                Assert.Equal("13", doc.RootElement.GetProperty("RELEASE").GetString());
-                Assert.Equal(130000, doc.RootElement.GetProperty("osVersion").GetInt32());
-                Assert.False(doc.RootElement.GetProperty("spoofVendingSdk").GetBoolean());
-                Assert.True(doc.RootElement.GetProperty("spoofVendingFinger").GetBoolean());
-                Assert.True(doc.RootElement.GetProperty("forcePifWithKeybox").GetBoolean());
+                l.Start();
+                hostPort = ((IPEndPoint)l.LocalEndpoint).Port;
             }
-
-            // Android 13 (SDK=33) + locked Keybox + UseUnifiedIdentityWithKeybox=true -> unified mode + unified profile PIF.
-            tab.SelectedBrand = "";
-            tab.SelectedModel = "";
-            tab.SelectedCountryIso = "us";
-            tab.SelectedSdkMode = "pin_a13";
-            tab.ProxyProbeOverride = (_, _, _) => Task.FromResult(
-                new ProxyProbeResult(false, "socks5", null, null, null, null, null, null));
-
-            var res2 = await tab.ChangeAsync();
-            Assert.NotNull(res2);
-            Assert.Equal(OperationOutcome.Verified, res2!.Outcome);
-            var genA13 = tab.LastGeneratedProfile!;
-            Assert.Equal(33, genA13.Build.Sdk);
-            Assert.Equal("unified", genA13.Identifiers.IntegrityIdentityMode);
-            Assert.Contains("INTEGRITY_IDENTITY_MODE=unified\n", daemon.LastProfileKv ?? "");
-            Assert.Equal("us", genA13.Telephony.SimCountryIso, ignoreCase: true);
-            using (var doc = JsonDocument.Parse(daemon.LastPifJson!))
+            var hostUrl = $"http://127.0.0.1:{hostPort}";
+            var hostApp = ProfileServerApp.Build(new ProfileServerOptions
             {
-                Assert.Equal(genA13.Build.Model, doc.RootElement.GetProperty("MODEL").GetString());
-                Assert.False(doc.RootElement.GetProperty("spoofVendingFinger").GetBoolean());
-                Assert.False(doc.RootElement.GetProperty("spoofVendingSdk").GetBoolean());
-                Assert.False(doc.RootElement.GetProperty("forcePifWithKeybox").GetBoolean());
+                BindUrl = hostUrl,
+                DataDir = hostData,
+                EnableLivePifRefresh = false,
+                CheckKeyboxOnlineCrl = false,
+            });
+            await hostApp.StartAsync();
+            try
+            {
+                using (var uploader = new ProfileServerClient(hostUrl, string.Empty, Path.Combine(dir, "cache")))
+                {
+                    var (uOk, _, uBody) = await uploader.UploadKeyboxAsync(BuildTestKeyboxXml(bootStateColor: "green"), null, checkOnlineCrl: false);
+                    Assert.True(uOk, uBody);
+                }
+
+                await using var daemon = new MockDarkLordServer(Secret) { CloseOnApplyAndReboot = true };
+                await daemon.StartAsync();
+                var (services, transport) = MakeServices(daemon.Port, dir);
+                transport.DevicesOutput = "List of devices attached\nDEV_PROXY_UNI\tdevice\n";
+
+                var prefs = new UiPreferences
+                {
+                    ProfileServerUrl = hostUrl,
+                    AutoApplyKeyboxOnChange = true,
+                    AutoApplyPifOnChange = true,
+                    UseUnifiedIdentityWithKeybox = true,
+                };
+
+                using var tab = CreateHeadless(() => new DevicesChangeTab(services, fleet: null, prefs: prefs));
+                await tab.RefreshDevicesAsync();
+                tab.SelectedBrand = "Xiaomi";
+                tab.SelectedModel = "2602DPT53G";
+                tab.SelectedCountryIso = "us";
+                tab.SelectedSdkMode = "upward_safe";
+                tab.ProxyInput = "socks5://198.51.100.77:1080:u:p";
+                tab.ApplyProxyOnChange = true;
+                tab.ProxyProbeOverride = (_, _, _) => Task.FromResult(
+                    new ProxyProbeResult(true, "socks5", "198.51.100.77", "DE", "Berlin", 52.52, 13.405, "Europe/Berlin"));
+
+                var res = await tab.ChangeAsync();
+                Assert.NotNull(res);
+                Assert.Equal(OperationOutcome.Verified, res!.Outcome);
+
+                // SDK=36 Xiaomi 17T must match proxy exit country (DE) + auto pif_split + sanitized certified Pixel Beta PIF.
+                var generated = tab.LastGeneratedProfile;
+                Assert.NotNull(generated);
+                Assert.Equal("2602DPT53G", generated!.Build.Model);
+                Assert.Equal("de", generated.Telephony.SimCountryIso, ignoreCase: true);
+                Assert.StartsWith("262", generated.Telephony.SimOperatorNumeric);
+                Assert.Equal("Europe/Berlin", generated.Location.Timezone);
+                Assert.Equal("pif_split", generated.Identifiers.IntegrityIdentityMode);
+
+                Assert.Contains("IDENTIFIERS_DEVICE_NAME=Xiaomi 17T\n", daemon.LastProfileKv ?? "");
+                Assert.Contains("INTEGRITY_IDENTITY_MODE=pif_split\n", daemon.LastProfileKv ?? "");
+                Assert.Contains("BUILD_SECURITY_PATCH=2026-12-05\n", daemon.LastProfileKv ?? "");
+                Assert.Contains("BUILD_NATIVE_SDK_PROP_PACKAGES=com.google.android.apps.subscriptions.red,com.darklor.audit\n", daemon.LastProfileKv ?? "");
+                Assert.Contains("LOCATION_TIMEZONE=Europe/Berlin\n", daemon.LastProfileKv ?? "");
+                Assert.Contains("TELEPHONY_COUNTRY_ISO=de\n", daemon.LastProfileKv ?? "");
+                Assert.True(generated.Telephony.CarrierId > 0);
+                Assert.Equal(ProfileCoherenceGenerator.ResolveCarrierId(generated.Telephony.SimOperatorNumeric), generated.Telephony.CarrierId);
+                Assert.Contains($"TELEPHONY_CARRIER_ID={generated.Telephony.CarrierId}\n", daemon.LastProfileKv ?? "");
+
+                // SET_KEYBOX (pulled from Host) + kodiak_beta DP11.261109.014 SET_PIF sent before reboot.
+                Assert.True(daemon.CountCommands("SET_KEYBOX") >= 1);
+                Assert.True(daemon.CountCommands("SET_PIF") >= 1);
+                Assert.NotNull(daemon.LastPifJson);
+                using (var doc = JsonDocument.Parse(daemon.LastPifJson!))
+                {
+                    Assert.Equal("google", doc.RootElement.GetProperty("BRAND").GetString(), ignoreCase: true);
+                    Assert.Equal("Pixel 11 Pro XL", doc.RootElement.GetProperty("MODEL").GetString());
+                    Assert.Equal("37", doc.RootElement.GetProperty("DEVICE_INITIAL_SDK_INT").GetString());
+                    Assert.Equal("37", doc.RootElement.GetProperty("ro.board.first_api_level").GetString());
+                    Assert.Equal("17", doc.RootElement.GetProperty("RELEASE").GetString());
+                    Assert.Equal(130000, doc.RootElement.GetProperty("osVersion").GetInt32());
+                    Assert.False(doc.RootElement.GetProperty("spoofVendingSdk").GetBoolean());
+                    Assert.True(doc.RootElement.GetProperty("spoofVendingFinger").GetBoolean());
+                    Assert.True(doc.RootElement.GetProperty("forcePifWithKeybox").GetBoolean());
+                }
+
+                // Android 13 (SDK=33) + locked Keybox from Host + UseUnifiedIdentityWithKeybox=true -> unified mode + unified profile PIF.
+                tab.SelectedBrand = "";
+                tab.SelectedModel = "";
+                tab.SelectedCountryIso = "us";
+                tab.SelectedSdkMode = "pin_a13";
+                tab.ProxyProbeOverride = (_, _, _) => Task.FromResult(
+                    new ProxyProbeResult(false, "socks5", null, null, null, null, null, null));
+
+                var res2 = await tab.ChangeAsync();
+                Assert.NotNull(res2);
+                Assert.Equal(OperationOutcome.Verified, res2!.Outcome);
+                var genA13 = tab.LastGeneratedProfile!;
+                Assert.Equal(33, genA13.Build.Sdk);
+                Assert.Equal("unified", genA13.Identifiers.IntegrityIdentityMode);
+                Assert.Contains("INTEGRITY_IDENTITY_MODE=unified\n", daemon.LastProfileKv ?? "");
+                Assert.Equal("us", genA13.Telephony.SimCountryIso, ignoreCase: true);
+                using (var doc = JsonDocument.Parse(daemon.LastPifJson!))
+                {
+                    Assert.Equal(genA13.Build.Model, doc.RootElement.GetProperty("MODEL").GetString());
+                    Assert.False(doc.RootElement.GetProperty("spoofVendingFinger").GetBoolean());
+                    Assert.False(doc.RootElement.GetProperty("spoofVendingSdk").GetBoolean());
+                    Assert.False(doc.RootElement.GetProperty("forcePifWithKeybox").GetBoolean());
+                }
+            }
+            finally
+            {
+                await hostApp.StopAsync();
+                await hostApp.DisposeAsync();
             }
         }
         finally
@@ -558,7 +717,7 @@ public class MismatchUnificationTests
         Assert.Equal(0, parsed.Telephony.CarrierId);
     }
 
-    private static string BuildTestKeyboxXml(string bootStateColor)
+    private static string BuildTestKeyboxXml(string bootStateColor, bool leafIsCa = true)
     {
         var now = DateTimeOffset.UtcNow;
         using var rootKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
@@ -568,7 +727,7 @@ public class MismatchUnificationTests
 
         using var leafKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         var leafReq = new CertificateRequest("CN=test-leaf, O=TEE", leafKey, HashAlgorithmName.SHA256);
-        leafReq.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, true, 0, true));
+        leafReq.CertificateExtensions.Add(new X509BasicConstraintsExtension(leafIsCa, leafIsCa, 0, true));
 
         using var ms = new MemoryStream();
         ms.WriteByte(0xa3); // 3-entry map: 1->1, 4->"TEE", 8->bootStateColor

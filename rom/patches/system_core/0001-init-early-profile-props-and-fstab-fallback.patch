@@ -1,5 +1,5 @@
 diff --git a/fs_mgr/fs_mgr_fstab.cpp b/fs_mgr/fs_mgr_fstab.cpp
-index fc200b2..0219031 100644
+index fc200b2d5..021903186 100644
 --- a/fs_mgr/fs_mgr_fstab.cpp
 +++ b/fs_mgr/fs_mgr_fstab.cpp
 @@ -832,7 +832,24 @@ bool ReadDefaultFstab(Fstab* fstab) {
@@ -28,12 +28,197 @@ index fc200b2..0219031 100644
          for (auto&& entry : default_fstab) {
              fstab->emplace_back(std::move(entry));
          }
+diff --git a/init/builtins.cpp b/init/builtins.cpp
+index 01db4f5da..3252ef73f 100644
+--- a/init/builtins.cpp
++++ b/init/builtins.cpp
+@@ -840,6 +840,171 @@ static Result<void> do_rmdir(const BuiltinArguments& args) {
+     return {};
+ }
+ 
++static size_t DarklorRemoveEntryRecursive(const std::string& path) {
++    struct stat st {};
++    if (lstat(path.c_str(), &st) != 0) {
++        if (errno != ENOENT) {
++            PLOG(WARNING) << "darklor_pending_wipe: lstat(" << path << ") failed";
++            return 1;
++        }
++        return 0;
++    }
++    if (!S_ISDIR(st.st_mode)) {
++        if (unlink(path.c_str()) != 0 && errno != ENOENT) {
++            PLOG(WARNING) << "darklor_pending_wipe: unlink(" << path << ") failed";
++            return 1;
++        }
++        return 0;
++    }
++    size_t errors = 0;
++    std::unique_ptr<DIR, decltype(&closedir)> dir(opendir(path.c_str()), &closedir);
++    if (!dir) {
++        if (errno != ENOENT) {
++            PLOG(WARNING) << "darklor_pending_wipe: opendir(" << path << ") failed";
++            return 1;
++        }
++        return 0;
++    }
++    while (struct dirent* ent = readdir(dir.get())) {
++        const std::string_view name(ent->d_name);
++        if (name == "." || name == "..") continue;
++        errors += DarklorRemoveEntryRecursive(path + "/" + std::string(name));
++    }
++    dir.reset();
++    if (rmdir(path.c_str()) != 0 && errno != ENOENT) {
++        PLOG(WARNING) << "darklor_pending_wipe: rmdir(" << path << ") failed";
++        ++errors;
++    }
++    return errors;
++}
++
++static size_t DarklorRemoveTreeContentsOnly(const std::string& dir_path) {
++    struct stat st {};
++    if (lstat(dir_path.c_str(), &st) != 0) {
++        if (errno != ENOENT && errno != ENOTDIR) {
++            PLOG(WARNING) << "darklor_pending_wipe: lstat(" << dir_path << ") failed";
++            return 1;
++        }
++        return 0;
++    }
++    if (!S_ISDIR(st.st_mode)) {
++        return 0;
++    }
++    std::unique_ptr<DIR, decltype(&closedir)> dir(opendir(dir_path.c_str()), &closedir);
++    if (!dir) {
++        if (errno != ENOENT) {
++            PLOG(WARNING) << "darklor_pending_wipe: opendir(" << dir_path << ") failed";
++            return 1;
++        }
++        return 0;
++    }
++    size_t errors = 0;
++    while (struct dirent* ent = readdir(dir.get())) {
++        const std::string_view name(ent->d_name);
++        if (name == "." || name == "..") continue;
++        errors += DarklorRemoveEntryRecursive(dir_path + "/" + std::string(name));
++    }
++    return errors;
++}
++
++static size_t DarklorRemoveMatchingFiles(const std::string& dir_path,
++                                         std::string_view prefix,
++                                         std::string_view contains) {
++    struct stat st {};
++    if (lstat(dir_path.c_str(), &st) != 0) {
++        if (errno != ENOENT && errno != ENOTDIR) {
++            PLOG(WARNING) << "darklor_pending_wipe: lstat(" << dir_path << ") failed";
++            return 1;
++        }
++        return 0;
++    }
++    if (!S_ISDIR(st.st_mode)) {
++        return 0;
++    }
++    std::unique_ptr<DIR, decltype(&closedir)> dir(opendir(dir_path.c_str()), &closedir);
++    if (!dir) {
++        if (errno != ENOENT) {
++            PLOG(WARNING) << "darklor_pending_wipe: opendir(" << dir_path << ") failed";
++            return 1;
++        }
++        return 0;
++    }
++    size_t errors = 0;
++    while (struct dirent* ent = readdir(dir.get())) {
++        const std::string_view name(ent->d_name);
++        if (name == "." || name == "..") continue;
++        if (name.rfind(prefix, 0) == 0 &&
++            (contains.empty() || name.find(contains) != std::string_view::npos)) {
++            errors += DarklorRemoveEntryRecursive(dir_path + "/" + std::string(name));
++        }
++    }
++    return errors;
++}
++
++static void DarklorUnlinkMarker(const char* marker_path, size_t* errors) {
++    if (unlink(marker_path) < 0 && errno != ENOENT) {
++        PLOG(WARNING) << "darklor_pending_wipe: unlink(" << marker_path << ") failed";
++        ++(*errors);
++    }
++}
++
++static Result<void> do_darklor_pending_wipe(const BuiltinArguments& /*args*/) {
++    static constexpr const char* kSysMarker = "/cache/darklor/.pending_sys_wipe";
++    struct stat st {};
++    if (lstat(kSysMarker, &st) != 0) {
++        if (errno != ENOENT) {
++            PLOG(WARNING) << "darklor_pending_wipe: lstat(" << kSysMarker << ") failed";
++        }
++        return {};
++    }
++    size_t errors = 0;
++    if (!S_ISREG(st.st_mode)) {
++        LOG(WARNING) << "darklor_pending_wipe: ignoring non-regular marker " << kSysMarker;
++        DarklorUnlinkMarker(kSysMarker, &errors);
++        return {};
++    }
++    std::string raw_mode;
++    if (!android::base::ReadFileToString(kSysMarker, &raw_mode)) {
++        PLOG(WARNING) << "darklor_pending_wipe: failed reading " << kSysMarker;
++        DarklorUnlinkMarker(kSysMarker, &errors);
++        return {};
++    }
++    const std::string mode = android::base::Trim(raw_mode);
++    if (mode != "lite" && mode != "standard" && mode != "deep" && mode != "factory_reset") {
++        LOG(WARNING) << "darklor_pending_wipe: ignoring invalid mode '" << mode << "'";
++        DarklorUnlinkMarker(kSysMarker, &errors);
++        return {};
++    }
++    for (const char* dir_path : {
++             "/data/system/dropbox",
++             "/data/system/procstats",
++             "/data/system/netstats",
++             "/data/system/usagestats",
++             "/data/system/sync",
++         }) {
++        errors += DarklorRemoveTreeContentsOnly(dir_path);
++    }
++    errors += DarklorRemoveMatchingFiles("/data/system", "batterystats", {});
++    if (mode != "lite") {
++        errors += DarklorRemoveMatchingFiles("/data/system/users/0", "accounts_", ".db");
++        errors += DarklorRemoveMatchingFiles("/data/system_de/0", "accounts_de.db", {});
++        errors += DarklorRemoveMatchingFiles("/data/system_ce/0", "accounts_ce.db", {});
++    }
++    DarklorUnlinkMarker(kSysMarker, &errors);
++    if (errors > 0) {
++        LOG(WARNING) << "darklor_pending_wipe: completed mode=" << mode << " with errors=" << errors;
++    } else {
++        LOG(INFO) << "darklor_pending_wipe: completed safe boot wipe for mode=" << mode
++                  << " errors=0";
++    }
++    return {};
++}
++
++static Result<void> do_darklor_postboot_props(const BuiltinArguments& /*args*/) {
++    DarklorApplyPostBootProperties();
++    return {};
++}
++
+ static Result<void> do_sysclktz(const BuiltinArguments& args) {
+     struct timezone tz = {};
+     if (!android::base::ParseInt(args[1], &tz.tz_minuteswest)) {
+@@ -1389,6 +1554,8 @@ const BuiltinFunctionMap& GetBuiltinFunctionMap() {
+         {"copy",                    {2,     2,    {true,   do_copy}}},
+         {"copy_per_line",           {2,     2,    {true,   do_copy_per_line}}},
+         {"domainname",              {1,     1,    {true,   do_domainname}}},
++        {"darklor_pending_wipe",    {0,     0,    {false,  do_darklor_pending_wipe}}},
++        {"darklor_postboot_props",  {0,     0,    {false,  do_darklor_postboot_props}}},
+         {"enable",                  {1,     1,    {false,  do_enable}}},
+         {"exec",                    {1,     kMax, {false,  do_exec}}},
+         {"exec_background",         {1,     kMax, {false,  do_exec_background}}},
 diff --git a/init/darklor_profile_kv.h b/init/darklor_profile_kv.h
 new file mode 100644
-index 0000000..1f63bc7
+index 000000000..e8449670f
 --- /dev/null
 +++ b/init/darklor_profile_kv.h
-@@ -0,0 +1,184 @@
+@@ -0,0 +1,464 @@
 +#pragma once
 +
 +#include <algorithm>
@@ -45,6 +230,7 @@ index 0000000..1f63bc7
 +#include <optional>
 +#include <string>
 +#include <string_view>
++#include <vector>
 +
 +namespace android {
 +namespace init {
@@ -215,11 +401,290 @@ index 0000000..1f63bc7
 +    return out;
 +}
 +
++inline std::string CopyHex64NonZero(std::string_view src) {
++    if (src.size() != 64) return {};
++    std::string out(64, '0');
++    bool any_nonzero = false;
++    for (size_t i = 0; i < 64; ++i) {
++        char c = src[i];
++        if (c >= 'A' && c <= 'F') c = static_cast<char>(c - 'A' + 'a');
++        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return {};
++        if (c != '0') any_nonzero = true;
++        out[i] = c;
++    }
++    return any_nonzero ? out : std::string{};
++}
++
++inline bool CborReadHead(const uint8_t* data, size_t len, size_t* pos,
++                         uint8_t* major, uint64_t* arg) {
++    if (*pos >= len) return false;
++    const uint8_t b = data[(*pos)++];
++    *major = static_cast<uint8_t>(b >> 5);
++    const uint8_t info = static_cast<uint8_t>(b & 0x1f);
++    if (info < 24) {
++        *arg = info;
++        return true;
++    }
++    size_t n = 0;
++    if (info == 24) n = 1;
++    else if (info == 25) n = 2;
++    else if (info == 26) n = 4;
++    else if (info == 27) n = 8;
++    else return false;
++    if (n > len - *pos) return false;
++    uint64_t v = 0;
++    for (size_t i = 0; i < n; ++i) v = (v << 8) | data[(*pos)++];
++    *arg = v;
++    return true;
++}
++
++inline bool CborSkip(const uint8_t* data, size_t len, size_t* pos, int depth) {
++    if (depth > 8) return false;
++    uint8_t major = 0;
++    uint64_t arg = 0;
++    if (!CborReadHead(data, len, pos, &major, &arg)) return false;
++    if (major == 0 || major == 1 || major == 7) return true;
++    if (major == 2 || major == 3) {
++        if (arg > len - *pos) return false;
++        *pos += static_cast<size_t>(arg);
++        return true;
++    }
++    if (major == 4) {
++        if (arg > 256) return false;
++        for (uint64_t i = 0; i < arg; ++i) {
++            if (!CborSkip(data, len, pos, depth + 1)) return false;
++        }
++        return true;
++    }
++    if (major == 5) {
++        if (arg > 256) return false;
++        for (uint64_t i = 0; i < arg; ++i) {
++            if (!CborSkip(data, len, pos, depth + 1) || !CborSkip(data, len, pos, depth + 1)) {
++                return false;
++            }
++        }
++        return true;
++    }
++    if (major == 6) return CborSkip(data, len, pos, depth + 1);
++    return false;
++}
++
++inline std::string ParseRkpVbhFromCbor(const uint8_t* data, size_t len) {
++    size_t pos = 0;
++    uint8_t top_major = 0;
++    uint64_t top_count = 0;
++    if (!CborReadHead(data, len, &pos, &top_major, &top_count) ||
++        top_major != 5 || top_count > 64) {
++        return {};
++    }
++    for (uint64_t i = 0; i < top_count; ++i) {
++        if (pos >= len) return {};
++        if ((data[pos] >> 5) != 0) {
++            if (!CborSkip(data, len, &pos, 0) || !CborSkip(data, len, &pos, 0)) return {};
++            continue;
++        }
++        uint8_t km = 0;
++        uint64_t k = 0;
++        if (!CborReadHead(data, len, &pos, &km, &k)) return {};
++        if (k == 5 && pos < len && (data[pos] >> 5) == 5) {
++            uint8_t sm = 0;
++            uint64_t sc = 0;
++            if (!CborReadHead(data, len, &pos, &sm, &sc) || sm != 5 || sc > 64) return {};
++            for (uint64_t j = 0; j < sc; ++j) {
++                if (pos >= len) return {};
++                if ((data[pos] >> 5) != 0) {
++                    if (!CborSkip(data, len, &pos, 0) || !CborSkip(data, len, &pos, 0)) return {};
++                    continue;
++                }
++                uint8_t skm = 0;
++                uint64_t sk = 0;
++                if (!CborReadHead(data, len, &pos, &skm, &sk)) return {};
++                if (sk == 2 && pos < len && (data[pos] >> 5) == 3) {
++                    uint8_t vm = 0;
++                    uint64_t vl = 0;
++                    if (!CborReadHead(data, len, &pos, &vm, &vl) || vl > len - pos) return {};
++                    std::string hex = CopyHex64NonZero(std::string_view(
++                            reinterpret_cast<const char*>(data + pos), static_cast<size_t>(vl)));
++                    if (!hex.empty()) return hex;
++                    pos += static_cast<size_t>(vl);
++                } else {
++                    if (!CborSkip(data, len, &pos, 0)) return {};
++                }
++            }
++        } else {
++            if (!CborSkip(data, len, &pos, 0)) return {};
++        }
++    }
++    return {};
++}
++
++inline bool ReadDerLen(const uint8_t* data, size_t len, size_t* pos, size_t* out_len) {
++    if (*pos >= len) return false;
++    const uint8_t b = data[(*pos)++];
++    if ((b & 0x80) == 0) {
++        *out_len = b;
++        return *out_len <= len - *pos;
++    }
++    const size_t n = b & 0x7f;
++    if (n == 0 || n > 2 || n > len - *pos) return false;
++    size_t v = 0;
++    for (size_t i = 0; i < n; ++i) v = (v << 8) | data[(*pos)++];
++    if (v > len - *pos) return false;
++    *out_len = v;
++    return true;
++}
++
++inline std::string ExtractRkpVbhFromDer(const uint8_t* der, size_t der_len) {
++    static constexpr uint8_t kRkpOidDer[12] = {
++            0x06, 0x0a, 0x2b, 0x06, 0x01, 0x04, 0x01, 0xd6, 0x79, 0x02, 0x01, 0x1e,
++    };
++    if (der == nullptr || der_len < sizeof(kRkpOidDer) + 4) return {};
++    for (size_t i = 0; i + sizeof(kRkpOidDer) < der_len; ++i) {
++        if (std::memcmp(der + i, kRkpOidDer, sizeof(kRkpOidDer)) != 0) continue;
++        size_t p = i + sizeof(kRkpOidDer);
++        if (p + 3 <= der_len && der[p] == 0x01 && der[p + 1] == 0x01) p += 3;
++        if (p >= der_len || der[p] != 0x04) continue;
++        ++p;
++        size_t ext_len = 0;
++        if (!ReadDerLen(der, der_len, &p, &ext_len) || ext_len == 0) continue;
++        const uint8_t* payload = der + p;
++        size_t payload_len = ext_len;
++        if ((payload[0] >> 5) != 5 && payload[0] == 0x04) {
++            size_t ip = 1;
++            size_t inner_len = 0;
++            if (ReadDerLen(payload, payload_len, &ip, &inner_len) &&
++                ip + inner_len == payload_len && inner_len > 0) {
++                payload += ip;
++                payload_len = inner_len;
++            }
++        }
++        std::string hex = ParseRkpVbhFromCbor(payload, payload_len);
++        if (!hex.empty()) return hex;
++    }
++    return {};
++}
++
++inline int Base64Val(unsigned char c) {
++    if (c >= 'A' && c <= 'Z') return c - 'A';
++    if (c >= 'a' && c <= 'z') return c - 'a' + 26;
++    if (c >= '0' && c <= '9') return c - '0' + 52;
++    if (c == '+') return 62;
++    if (c == '/') return 63;
++    return -1;
++}
++
++inline std::string ExtractRkpVbhFromKeyboxXml(std::string_view xml) {
++    static constexpr std::string_view kBegin = "-----BEGIN CERTIFICATE-----";
++    static constexpr std::string_view kEnd = "-----END CERTIFICATE-----";
++    size_t cursor = 0;
++    std::vector<uint8_t> der;
++    der.reserve(4096);
++    while (cursor < xml.size()) {
++        const size_t b = xml.find(kBegin, cursor);
++        if (b == std::string_view::npos) break;
++        const size_t b64_start = b + kBegin.size();
++        const size_t e = xml.find(kEnd, b64_start);
++        if (e == std::string_view::npos) break;
++        der.clear();
++        int vals[4];
++        int vcount = 0;
++        for (size_t i = b64_start; i < e && der.size() + 3 <= 16384; ++i) {
++            const unsigned char ch = static_cast<unsigned char>(xml[i]);
++            if (ch == '=') {
++                if (vcount == 2) {
++                    der.push_back(static_cast<uint8_t>((vals[0] << 2) | (vals[1] >> 4)));
++                } else if (vcount == 3) {
++                    der.push_back(static_cast<uint8_t>((vals[0] << 2) | (vals[1] >> 4)));
++                    der.push_back(static_cast<uint8_t>((vals[1] << 4) | (vals[2] >> 2)));
++                }
++                vcount = 0;
++                break;
++            }
++            const int v = Base64Val(ch);
++            if (v < 0) continue;
++            vals[vcount++] = v;
++            if (vcount == 4) {
++                der.push_back(static_cast<uint8_t>((vals[0] << 2) | (vals[1] >> 4)));
++                der.push_back(static_cast<uint8_t>((vals[1] << 4) | (vals[2] >> 2)));
++                der.push_back(static_cast<uint8_t>((vals[2] << 6) | vals[3]));
++                vcount = 0;
++            }
++        }
++        std::string hex = ExtractRkpVbhFromDer(der.data(), der.size());
++        if (!hex.empty()) return hex;
++        cursor = e + kEnd.size();
++    }
++    return {};
++}
++
++inline std::string ExtractJsonStringField(std::string_view json, std::string_view key) {
++    std::string needle;
++    needle.reserve(key.size() + 2);
++    needle.push_back('"');
++    needle.append(key);
++    needle.push_back('"');
++    size_t pos = 0;
++    while ((pos = json.find(needle, pos)) != std::string_view::npos) {
++        size_t i = pos + needle.size();
++        while (i < json.size() && (json[i] == ' ' || json[i] == '\t' || json[i] == '\r' || json[i] == '\n')) {
++            ++i;
++        }
++        if (i >= json.size() || json[i] != ':') {
++            pos += needle.size();
++            continue;
++        }
++        ++i;
++        while (i < json.size() && (json[i] == ' ' || json[i] == '\t' || json[i] == '\r' || json[i] == '\n')) {
++            ++i;
++        }
++        if (i >= json.size()) return {};
++        if (json[i] == '"') {
++            ++i;
++            std::string out;
++            while (i < json.size() && out.size() < 90) {
++                if (json[i] == '\\' && i + 1 < json.size()) {
++                    ++i;
++                    out.push_back(json[i++]);
++                    continue;
++                }
++                if (json[i] == '"') return out;
++                out.push_back(json[i++]);
++            }
++            return {};
++        }
++        // Accept unquoted integer values (e.g. "DEVICE_INITIAL_SDK_INT": 36).
++        size_t start = i;
++        while (i < json.size() && json[i] >= '0' && json[i] <= '9') ++i;
++        if (i > start) return std::string(json.substr(start, i - start));
++        pos += needle.size();
++    }
++    return {};
++}
++
++inline bool IsValidSecurityPatch(std::string_view s) {
++    if (s.size() != 10 || s[4] != '-' || s[7] != '-') return false;
++    for (size_t i = 0; i < 10; ++i) {
++        if (i == 4 || i == 7) continue;
++        if (s[i] < '0' || s[i] > '9') return false;
++    }
++    return true;
++}
++
++inline bool IsValidApiLevel(std::string_view s) {
++    if (s.empty() || s.size() > 3) return false;
++    int val = 0;
++    for (char c : s) {
++        if (c < '0' || c > '9') return false;
++        val = val * 10 + (c - '0');
++    }
++    return val >= 21 && val <= 99;
++}
++
 +}  // namespace darklor
 +}  // namespace init
 +}  // namespace android
 diff --git a/init/property_service.cpp b/init/property_service.cpp
-index 7fd64b3..0d44661 100644
+index 7fd64b389..5254d5d5a 100644
 --- a/init/property_service.cpp
 +++ b/init/property_service.cpp
 @@ -63,6 +63,7 @@
@@ -230,7 +695,7 @@ index 7fd64b3..0d44661 100644
  #include "epoll.h"
  #include "init.h"
  #include "persistent_properties.h"
-@@ -1052,6 +1053,165 @@ static void property_initialize_ro_vendor_api_level() {
+@@ -1052,6 +1053,326 @@ static void property_initialize_ro_vendor_api_level() {
      }
  }
  
@@ -300,23 +765,75 @@ index 7fd64b3..0d44661 100644
 +    (*properties)[prop_name] = value;
 +}
 +
++static void DarklorUpdateOrSetProperty(const std::string& name, const std::string& value) {
++    if (name.empty() || value.size() >= PROP_VALUE_MAX) {
++        return;
++    }
++    prop_info* pi = const_cast<prop_info*>(__system_property_find(name.c_str()));
++    if (pi != nullptr) {
++        __system_property_update(pi, value.c_str(), value.size());
++        return;
++    }
++    std::string error;
++    if (PropertySet(name, value, &error) != PROP_SUCCESS) {
++        LOG(WARNING) << "DarklorUpdateOrSetProperty: could not set '" << name << "': " << error;
++    }
++}
++
 +static void DarklorPopulateVerifiedBootDefaults(std::map<std::string, std::string>* properties) {
 +    // Populate absent verified-boot properties so __system_property_find() resolves them in
-+    // app processes (bionic/0001 enforces locked/enforcing values for UID >= 10000).
-+    // Never overwrite global ro.boot.verifiedbootstate here; bionic/0001 overrides it per-UID.
++    // app processes, and sanitize pre-existing bootloader warranty/lock flags in place.
++    // Never overwrite global ro.boot.verifiedbootstate during early boot; post-boot handles it.
 +    static const std::pair<const char*, const char*> kVerifiedBootDefaults[] = {
 +            {"ro.boot.flash.locked", "1"},
 +            {"ro.boot.vbmeta.device_state", "locked"},
++            {"vendor.boot.vbmeta.device_state", "locked"},
++            {"vendor.boot.verifiedbootstate", "green"},
++            {"ro.secureboot.lockstate", "locked"},
 +            {"ro.boot.veritymode", "enforcing"},
++            {"vendor.boot.veritymode", "enforcing"},
++            {"ro.boot.veritymode.managed", "yes"},
++            {"ro.boot.vbmeta.hash_alg", "sha256"},
++            {"ro.boot.vbmeta.avb_version", "1.0"},
++            {"ro.boot.vbmeta.invalidate_on_error", "yes"},
 +            {"ro.boot.warranty_bit", "0"},
 +            {"ro.warranty_bit", "0"},
 +            {"ro.is_ever_orange", "0"},
 +            {"ro.boot.vbmeta.digest", ""},
++            {"ro.boot.vbmeta.public_key_digest", ""},
++            {"ro.board.first_api_level", "32"},
++            {"ro.board.api_level", "32"},
 +    };
 +    for (const auto& [prop_name, default_val] : kVerifiedBootDefaults) {
-+        if (__system_property_find(prop_name) == nullptr &&
-+            properties->find(prop_name) == properties->end()) {
++        prop_info* pi = const_cast<prop_info*>(__system_property_find(prop_name));
++        if (pi != nullptr) {
++            if (std::strcmp(prop_name, "ro.boot.warranty_bit") == 0 ||
++                std::strcmp(prop_name, "ro.warranty_bit") == 0 ||
++                std::strcmp(prop_name, "ro.is_ever_orange") == 0 ||
++                std::strcmp(prop_name, "ro.boot.flash.locked") == 0 ||
++                std::strcmp(prop_name, "ro.boot.vbmeta.device_state") == 0 ||
++                std::strcmp(prop_name, "ro.boot.veritymode") == 0 ||
++                std::strcmp(prop_name, "ro.secureboot.lockstate") == 0) {
++                __system_property_update(pi, default_val, std::strlen(default_val));
++                properties->erase(prop_name);
++            }
++            continue;
++        }
++        if (properties->find(prop_name) == properties->end()) {
 +            (*properties)[prop_name] = default_val;
++        }
++    }
++}
++
++static void DarklorScrubCustomRomProperties(std::map<std::string, std::string>* properties) {
++    for (auto it = properties->begin(); it != properties->end();) {
++        const std::string& k = it->first;
++        if (StartsWith(k, "ro.lineage.") || StartsWith(k, "persist.lineage.") ||
++            StartsWith(k, "ro.lineagelegal.") || StartsWith(k, "ro.cm.") ||
++            k == "ro.modversion" || android::base::EndsWith(k, ".selinux")) {
++            it = properties->erase(it);
++        } else {
++            ++it;
 +        }
 +    }
 +}
@@ -326,6 +843,7 @@ index 7fd64b3..0d44661 100644
 +        LOG(INFO) << "Skipping /cache/darklor/profile.kv overlay in recovery mode";
 +        return;
 +    }
++    DarklorScrubCustomRomProperties(properties);
 +    DarklorPopulateVerifiedBootDefaults(properties);
 +    std::string raw_profile;
 +    if (!ReadFileToString("/cache/darklor/profile.kv", &raw_profile)) {
@@ -344,6 +862,7 @@ index 7fd64b3..0d44661 100644
 +
 +    static constexpr const char* kPartitions[] = {
 +            "", "system.", "vendor.", "odm.", "product.", "system_ext.", "bootimage.",
++            "vendor_dlkm.", "system_dlkm.", "odm_dlkm.",
 +    };
 +    static const std::pair<const char*, const char*> kProductProps[] = {
 +            {"BUILD_BRAND", "brand"},
@@ -365,13 +884,24 @@ index 7fd64b3..0d44661 100644
 +            {"BUILD_FLAVOR", "ro.build.flavor"},
 +            {"BUILD_HOST", "ro.build.host"},
 +            {"BUILD_DEVICE", "ro.build.product"},
++            {"BUILD_MARKET_NAME", "ro.product.marketname"},
 +            {"BUILD_BOOTLOADER", "ro.bootloader"},
++            {"BUILD_BOOTLOADER", "ro.boot.bootloader"},
 +            {"BUILD_BASEBAND", "ro.baseband"},
 +            {"BUILD_BASEBAND", "gsm.version.baseband"},
 +            {"BUILD_SOC_MANUFACTURER", "ro.soc.manufacturer"},
 +            {"BUILD_SOC_MODEL", "ro.soc.model"},
 +            {"HARDWARE_SERIAL_NO", "ro.serialno"},
++            {"PROP_RO_COM_GOOGLE_CLIENTIDBASE", "ro.com.google.clientidbase"},
 +    };
++
++    std::string build_user = lookup("PROP_RO_BUILD_USER");
++    if (build_user.empty()) build_user = lookup("BUILD_USER");
++    if (build_user.empty()) build_user = "android-build";
++    std::string build_tags = lookup("PROP_RO_BUILD_TAGS");
++    if (build_tags.empty()) build_tags = "release-keys";
++    std::string build_type = lookup("PROP_RO_BUILD_TYPE");
++    if (build_type.empty()) build_type = "user";
 +
 +    for (const char* part : kPartitions) {
 +        for (const auto& [key, suffix] : kProductProps) {
@@ -383,20 +913,116 @@ index 7fd64b3..0d44661 100644
 +                                        lookup(key));
 +        }
 +        DarklorApplyOverlayProperty(properties, std::string("ro.") + part + "build.tags",
-+                                    "release-keys");
++                                    build_tags);
 +        DarklorApplyOverlayProperty(properties, std::string("ro.") + part + "build.type",
-+                                    "user");
++                                    build_type);
++        DarklorApplyOverlayProperty(properties, std::string("ro.") + part + "build.user",
++                                    build_user);
 +    }
 +    for (const auto& [key, prop_name] : kTopLevelProps) {
 +        DarklorApplyOverlayProperty(properties, prop_name, lookup(key));
 +    }
++    DarklorApplyOverlayProperty(properties, "ro.build.user", build_user);
 +    DarklorApplyOverlayProperty(properties, "ro.debuggable", "0");
++}
++
++void DarklorApplyPostBootProperties() {
++    if (IsRecoveryMode()) {
++        return;
++    }
++    static const std::pair<const char*, const char*> kPostBootVerifiedProps[] = {
++            {"ro.boot.verifiedbootstate", "green"},
++            {"vendor.boot.verifiedbootstate", "green"},
++            {"ro.boot.warranty_bit", "0"},
++            {"ro.warranty_bit", "0"},
++            {"ro.is_ever_orange", "0"},
++            {"ro.boot.flash.locked", "1"},
++            {"ro.boot.vbmeta.device_state", "locked"},
++            {"vendor.boot.vbmeta.device_state", "locked"},
++            {"ro.boot.veritymode", "enforcing"},
++            {"vendor.boot.veritymode", "enforcing"},
++            {"ro.boot.veritymode.managed", "yes"},
++            {"ro.boot.vbmeta.hash_alg", "sha256"},
++            {"ro.boot.vbmeta.avb_version", "1.0"},
++            {"ro.boot.vbmeta.invalidate_on_error", "yes"},
++            {"ro.secureboot.lockstate", "locked"},
++            {"sys.oem_unlock_allowed", "0"},
++    };
++    for (const auto& [name, val] : kPostBootVerifiedProps) {
++        DarklorUpdateOrSetProperty(name, val);
++    }
++
++    std::optional<std::map<std::string, std::string>> profile;
++    std::string raw_profile;
++    if (ReadFileToString("/cache/darklor/profile.kv", &raw_profile)) {
++        profile = darklor::ParseAndVerifyProfileKv(raw_profile);
++    }
++    const auto lookup = [&](const char* key) -> std::string {
++        if (!profile) return {};
++        const auto it = profile->find(key);
++        return (it == profile->end()) ? std::string{} : it->second;
++    };
++
++    std::string vbh;
++    std::string kb_xml;
++    if (ReadFileToString("/cache/darklor/keybox.xml", &kb_xml)) {
++        vbh = darklor::ExtractRkpVbhFromKeyboxXml(kb_xml);
++    }
++    if (vbh.empty()) {
++        vbh = darklor::CopyHex64NonZero(lookup("META_VERIFIED_BOOT_HASH"));
++    }
++    if (!vbh.empty()) {
++        DarklorUpdateOrSetProperty("ro.boot.vbmeta.digest", vbh);
++    }
++
++    std::string pif_json;
++    (void)ReadFileToString("/cache/darklor/pif.json", &pif_json);
++
++    std::string first_api = lookup("BUILD_FIRST_API_LEVEL");
++    if (first_api.empty()) first_api = lookup("PROP_RO_PRODUCT_FIRST_API_LEVEL");
++    if (!darklor::IsValidApiLevel(first_api) && !pif_json.empty()) {
++        first_api = darklor::ExtractJsonStringField(pif_json, "DEVICE_INITIAL_SDK_INT");
++        if (first_api.empty()) {
++            first_api = darklor::ExtractJsonStringField(pif_json, "FIRST_API_LEVEL");
++        }
++    }
++    if (darklor::IsValidApiLevel(first_api)) {
++        DarklorUpdateOrSetProperty("ro.product.first_api_level", first_api);
++        DarklorUpdateOrSetProperty("ro.vendor.api_level", first_api);
++    }
++
++    std::string board_api = lookup("BUILD_BOARD_FIRST_API_LEVEL");
++    if (board_api.empty()) board_api = lookup("PROP_RO_BOARD_FIRST_API_LEVEL");
++    if (!darklor::IsValidApiLevel(board_api)) board_api = first_api;
++    if (darklor::IsValidApiLevel(board_api)) {
++        DarklorUpdateOrSetProperty("ro.board.first_api_level", board_api);
++        DarklorUpdateOrSetProperty("ro.board.api_level", board_api);
++    }
++
++    std::string sec_patch = lookup("BUILD_SECURITY_PATCH");
++    if (!darklor::IsValidSecurityPatch(sec_patch) && !pif_json.empty()) {
++        sec_patch = darklor::ExtractJsonStringField(pif_json, "SECURITY_PATCH");
++        if (sec_patch.empty()) {
++            sec_patch = darklor::ExtractJsonStringField(pif_json, "security_patch");
++        }
++    }
++    if (darklor::IsValidSecurityPatch(sec_patch)) {
++        DarklorUpdateOrSetProperty("ro.build.version.security_patch", sec_patch);
++        DarklorUpdateOrSetProperty("ro.vendor.build.security_patch", sec_patch);
++        if (__system_property_find("ro.system.build.security_patch") != nullptr) {
++            DarklorUpdateOrSetProperty("ro.system.build.security_patch", sec_patch);
++        }
++    }
++    LOG(INFO) << "darklor_postboot_props: synced verified boot and metadata props"
++              << " vbh=" << (vbh.empty() ? "none" : "set")
++              << " first_api=" << (darklor::IsValidApiLevel(first_api) ? first_api : "keep")
++              << " patch=" << (darklor::IsValidSecurityPatch(sec_patch) ? sec_patch : "keep");
 +}
 +
  void PropertyLoadBootDefaults() {
      // We read the properties and their values into a map, in order to always allow properties
      // loaded in the later property files to override the properties in loaded in the earlier
-@@ -1125,6 +1281,8 @@ void PropertyLoadBootDefaults() {
+@@ -1125,6 +1446,8 @@ void PropertyLoadBootDefaults() {
          load_properties_from_file(kDebugRamdiskProp, nullptr, &properties);
      }
  
@@ -405,180 +1031,65 @@ index 7fd64b3..0d44661 100644
      for (const auto& [name, value] : properties) {
          std::string error;
          if (PropertySet(name, value, &error) != PROP_SUCCESS) {
-diff --git a/init/builtins.cpp b/init/builtins.cpp
-index 01db4f5da..111111111 100644
---- a/init/builtins.cpp
-+++ b/init/builtins.cpp
-@@ -840,6 +840,164 @@ static Result<void> do_rmdir(const BuiltinArguments& args) {
-     return {};
+@@ -1269,19 +1592,47 @@ static void ProcessKernelDt() {
+ 
+ constexpr auto ANDROIDBOOT_PREFIX = "androidboot."sv;
+ 
++static bool IsSamsungProprietaryBootKey(std::string_view suffix) {
++    static constexpr std::string_view kExact[] = {
++            "ap_serial", "cp_reserved_mem", "debug_level", "dram_info",
++            "emmc_checksum", "fmm_lock", "fmp_config", "hmac_mismatch",
++            "odin_download", "recovery_offset", "ucs_mode",
++    };
++    for (std::string_view k : kExact) {
++        if (suffix == k) return true;
++    }
++    static constexpr std::string_view kPrefixes[] = {
++            "carrierid", "em.", "prototype.", "sales.", "sec_atd.", "wb.",
++    };
++    for (std::string_view p : kPrefixes) {
++        if (StartsWith(suffix, p)) return true;
++    }
++    return false;
++}
++
+ static void ProcessKernelCmdline() {
++    const bool filter_samsung = !IsRecoveryMode();
+     ImportKernelCmdline([&](const std::string& key, const std::string& value) {
+         if (StartsWith(key, ANDROIDBOOT_PREFIX)) {
+-            InitPropertySet("ro.boot." + key.substr(ANDROIDBOOT_PREFIX.size()), value);
++            const std::string suffix = key.substr(ANDROIDBOOT_PREFIX.size());
++            if (filter_samsung && IsSamsungProprietaryBootKey(suffix)) {
++                return;
++            }
++            InitPropertySet("ro.boot." + suffix, value);
+         }
+     });
  }
  
-+static size_t DarklorRemoveEntryRecursive(const std::string& path) {
-+    struct stat st {};
-+    if (lstat(path.c_str(), &st) != 0) {
-+        if (errno != ENOENT) {
-+            PLOG(WARNING) << "darklor_pending_wipe: lstat(" << path << ") failed";
-+            return 1;
-+        }
-+        return 0;
-+    }
-+    if (!S_ISDIR(st.st_mode)) {
-+        if (unlink(path.c_str()) != 0 && errno != ENOENT) {
-+            PLOG(WARNING) << "darklor_pending_wipe: unlink(" << path << ") failed";
-+            return 1;
-+        }
-+        return 0;
-+    }
-+    size_t errors = 0;
-+    std::unique_ptr<DIR, decltype(&closedir)> dir(opendir(path.c_str()), &closedir);
-+    if (!dir) {
-+        if (errno != ENOENT) {
-+            PLOG(WARNING) << "darklor_pending_wipe: opendir(" << path << ") failed";
-+            return 1;
-+        }
-+        return 0;
-+    }
-+    while (struct dirent* ent = readdir(dir.get())) {
-+        const std::string_view name(ent->d_name);
-+        if (name == "." || name == "..") continue;
-+        errors += DarklorRemoveEntryRecursive(path + "/" + std::string(name));
-+    }
-+    dir.reset();
-+    if (rmdir(path.c_str()) != 0 && errno != ENOENT) {
-+        PLOG(WARNING) << "darklor_pending_wipe: rmdir(" << path << ") failed";
-+        ++errors;
-+    }
-+    return errors;
-+}
-+
-+static size_t DarklorRemoveTreeContentsOnly(const std::string& dir_path) {
-+    struct stat st {};
-+    if (lstat(dir_path.c_str(), &st) != 0) {
-+        if (errno != ENOENT && errno != ENOTDIR) {
-+            PLOG(WARNING) << "darklor_pending_wipe: lstat(" << dir_path << ") failed";
-+            return 1;
-+        }
-+        return 0;
-+    }
-+    if (!S_ISDIR(st.st_mode)) {
-+        return 0;
-+    }
-+    std::unique_ptr<DIR, decltype(&closedir)> dir(opendir(dir_path.c_str()), &closedir);
-+    if (!dir) {
-+        if (errno != ENOENT) {
-+            PLOG(WARNING) << "darklor_pending_wipe: opendir(" << dir_path << ") failed";
-+            return 1;
-+        }
-+        return 0;
-+    }
-+    size_t errors = 0;
-+    while (struct dirent* ent = readdir(dir.get())) {
-+        const std::string_view name(ent->d_name);
-+        if (name == "." || name == "..") continue;
-+        errors += DarklorRemoveEntryRecursive(dir_path + "/" + std::string(name));
-+    }
-+    return errors;
-+}
-+
-+static size_t DarklorRemoveMatchingFiles(const std::string& dir_path,
-+                                         std::string_view prefix,
-+                                         std::string_view contains) {
-+    struct stat st {};
-+    if (lstat(dir_path.c_str(), &st) != 0) {
-+        if (errno != ENOENT && errno != ENOTDIR) {
-+            PLOG(WARNING) << "darklor_pending_wipe: lstat(" << dir_path << ") failed";
-+            return 1;
-+        }
-+        return 0;
-+    }
-+    if (!S_ISDIR(st.st_mode)) {
-+        return 0;
-+    }
-+    std::unique_ptr<DIR, decltype(&closedir)> dir(opendir(dir_path.c_str()), &closedir);
-+    if (!dir) {
-+        if (errno != ENOENT) {
-+            PLOG(WARNING) << "darklor_pending_wipe: opendir(" << dir_path << ") failed";
-+            return 1;
-+        }
-+        return 0;
-+    }
-+    size_t errors = 0;
-+    while (struct dirent* ent = readdir(dir.get())) {
-+        const std::string_view name(ent->d_name);
-+        if (name == "." || name == "..") continue;
-+        if (name.rfind(prefix, 0) == 0 &&
-+            (contains.empty() || name.find(contains) != std::string_view::npos)) {
-+            errors += DarklorRemoveEntryRecursive(dir_path + "/" + std::string(name));
-+        }
-+    }
-+    return errors;
-+}
-+
-+static void DarklorUnlinkMarker(const char* marker_path, size_t* errors) {
-+    if (unlink(marker_path) < 0 && errno != ENOENT) {
-+        PLOG(WARNING) << "darklor_pending_wipe: unlink(" << marker_path << ") failed";
-+        ++(*errors);
-+    }
-+}
-+
-+static Result<void> do_darklor_pending_wipe(const BuiltinArguments& /*args*/) {
-+    static constexpr const char* kSysMarker = "/cache/darklor/.pending_sys_wipe";
-+    struct stat st {};
-+    if (lstat(kSysMarker, &st) != 0) {
-+        if (errno != ENOENT) {
-+            PLOG(WARNING) << "darklor_pending_wipe: lstat(" << kSysMarker << ") failed";
-+        }
-+        return {};
-+    }
-+    size_t errors = 0;
-+    if (!S_ISREG(st.st_mode)) {
-+        LOG(WARNING) << "darklor_pending_wipe: ignoring non-regular marker " << kSysMarker;
-+        DarklorUnlinkMarker(kSysMarker, &errors);
-+        return {};
-+    }
-+    std::string raw_mode;
-+    if (!android::base::ReadFileToString(kSysMarker, &raw_mode)) {
-+        PLOG(WARNING) << "darklor_pending_wipe: failed reading " << kSysMarker;
-+        DarklorUnlinkMarker(kSysMarker, &errors);
-+        return {};
-+    }
-+    const std::string mode = android::base::Trim(raw_mode);
-+    if (mode != "lite" && mode != "standard" && mode != "deep" && mode != "factory_reset") {
-+        LOG(WARNING) << "darklor_pending_wipe: ignoring invalid mode '" << mode << "'";
-+        DarklorUnlinkMarker(kSysMarker, &errors);
-+        return {};
-+    }
-+    for (const char* dir_path : {
-+             "/data/system/dropbox",
-+             "/data/system/procstats",
-+             "/data/system/netstats",
-+             "/data/system/usagestats",
-+             "/data/system/sync",
-+         }) {
-+        errors += DarklorRemoveTreeContentsOnly(dir_path);
-+    }
-+    errors += DarklorRemoveMatchingFiles("/data/system", "batterystats", {});
-+    errors += DarklorRemoveMatchingFiles("/data/system/users/0", "accounts_", ".db");
-+    errors += DarklorRemoveMatchingFiles("/data/system_de/0", "accounts_de.db", {});
-+    errors += DarklorRemoveMatchingFiles("/data/system_ce/0", "accounts_ce.db", {});
-+    DarklorUnlinkMarker(kSysMarker, &errors);
-+    if (errors > 0) {
-+        LOG(WARNING) << "darklor_pending_wipe: completed mode=" << mode << " with errors=" << errors;
-+    } else {
-+        LOG(INFO) << "darklor_pending_wipe: completed safe boot wipe for mode=" << mode
-+                  << " errors=0";
-+    }
-+    return {};
-+}
-+
- static Result<void> do_sysclktz(const BuiltinArguments& args) {
-     struct timezone tz = {};
-     if (!android::base::ParseInt(args[1], &tz.tz_minuteswest)) {
-@@ -1389,6 +1547,7 @@ const BuiltinFunctionMap& GetBuiltinFunctionMap() {
-         {"copy",                    {2,     2,    {true,   do_copy}}},
-         {"copy_per_line",           {2,     2,    {true,   do_copy_per_line}}},
-         {"domainname",              {1,     1,    {true,   do_domainname}}},
-+        {"darklor_pending_wipe",    {0,     0,    {false,  do_darklor_pending_wipe}}},
-         {"enable",                  {1,     1,    {false,  do_enable}}},
-         {"exec",                    {1,     kMax, {false,  do_exec}}},
-         {"exec_background",         {1,     kMax, {false,  do_exec_background}}},
+ 
+ static void ProcessBootconfig() {
++    const bool filter_samsung = !IsRecoveryMode();
+     ImportBootconfig([&](const std::string& key, const std::string& value) {
+         if (StartsWith(key, ANDROIDBOOT_PREFIX)) {
+-            InitPropertySet("ro.boot." + key.substr(ANDROIDBOOT_PREFIX.size()), value);
++            const std::string suffix = key.substr(ANDROIDBOOT_PREFIX.size());
++            if (filter_samsung && IsSamsungProprietaryBootKey(suffix)) {
++                return;
++            }
++            InitPropertySet("ro.boot." + suffix, value);
+         }
+     });
+ }
+diff --git a/init/property_service.h b/init/property_service.h
+index 2d49a36fa..bded9d93a 100644
+--- a/init/property_service.h
++++ b/init/property_service.h
+@@ -31,6 +31,7 @@ bool CanReadProperty(const std::string& source_context, const std::string& name)
+ 
+ void PropertyInit();
+ void StartPropertyService(int* epoll_socket);
++void DarklorApplyPostBootProperties();
+ 
+ void StartSendingMessages();
+ void StopSendingMessages();

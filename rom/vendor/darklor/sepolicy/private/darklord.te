@@ -1,5 +1,6 @@
 type darklord, domain;
 typeattribute darklord coredomain;
+typeattribute darklord mlstrustedsubject;
 init_daemon_domain(darklord)
 net_domain(darklord)
 
@@ -25,14 +26,15 @@ allow darklord port:tcp_socket name_bind;
 allow darklord port:udp_socket name_bind;
 allow darklord netd:unix_stream_socket connectto;
 allow darklord proc_net:file { open read getattr };
-# root control daemon crosses DAC boundaries for /data wipe, /cache management, USB DHCP (:67), and TPROXY netfilter rules
-allow darklord self:global_capability_class_set { dac_override dac_read_search chown fowner sys_admin net_admin net_raw net_bind_service };
+# root control daemon crosses DAC boundaries for /data wipe/backup, /cache management, GID-2999 tproxy, USB DHCP (:67), and TPROXY netfilter rules
+allow darklord self:global_capability_class_set { dac_override dac_read_search chown fowner fsetid setgid sys_admin net_admin net_raw net_bind_service };
 # /cache/darklor lives under the cache partition root — daemon must traverse it
 allow darklord cache_file:dir { search read getattr };
 
 # Execute /system/bin/hev-socks5-tproxy (darklord_exec), /system/bin/{cmd,pm,am,ip} (system_file),
 # and transition /system/bin/ip{,6}tables-wrapper-1.0 -> u:r:netutils_wrapper:s0 (AOSP CTS-blessed xt_bpf domain)
 allow darklord darklord_exec:file rx_file_perms;
+allow darklord darklor_sys_file:file rx_file_perms;
 allow darklord system_file:file rx_file_perms;
 allow darklord system_file:lnk_file r_file_perms;
 allow darklord shell_exec:file rx_file_perms;
@@ -56,8 +58,19 @@ allow darklord content_service:service_manager find;
 # Zero-ADB Scrcpy bridge: splice directly to shell's abstract scrcpy_* socket (jar/args staged in /cache/darklor)
 allow darklord shell:unix_stream_socket connectto;
 
-# Selective cleanup and PUSH_FILE to sdcard/media Download directory and /data/system dir traversal
+# Selective cleanup, full app-data BACKUP_STREAM / RESTORE_STREAM, and PUSH_FILE to sdcard/media Download directory
 allow darklord system_data_file:dir rw_dir_perms;
+allow darklord system_data_file:lnk_file r_file_perms;
+allow darklord packages_list_file:file r_file_perms;
+allow darklord seapp_contexts_file:file r_file_perms;
+allow darklord file_contexts_file:file r_file_perms;
+allow darklord selinuxfs:dir r_dir_perms;
+allow darklord selinuxfs:file rw_file_perms;
+selinux_check_context(darklord)
+allow darklord { app_data_file privapp_data_file }:dir { create_dir_perms relabelfrom relabelto };
+allow darklord { app_data_file privapp_data_file }:file { create_file_perms relabelfrom relabelto };
+allow darklord { app_data_file privapp_data_file }:lnk_file { create getattr setattr unlink link rename relabelfrom relabelto };
+allow darklord { app_data_file privapp_data_file }:{ sock_file fifo_file } { create getattr setattr unlink relabelfrom relabelto };
 allow darklord media_rw_data_file:dir { create_dir_perms rmdir };
 allow darklord media_rw_data_file:file { create_file_perms unlink };
 allow darklord { sdcard_type fuse }:dir { create_dir_perms rmdir };
@@ -75,4 +88,5 @@ set_prop(darklord, ctl_adbd_prop)
 # Silence benign libbase/init kmsg logging, ip rt_tables lookup noise, and netutils_wrapper cwd search
 dontaudit darklord kmsg_device:chr_file write;
 dontaudit darklord net_data_file:dir search;
+dontaudit darklord vendor_toolbox_exec:file getattr;
 dontaudit netutils_wrapper cache_file:dir search;

@@ -165,20 +165,21 @@ CommandResult RunArgvWithTimeout(const std::vector<std::string>& argv,
             (void)::dup2(devnull, STDIN_FILENO);
             if (!capture_stdout) {
                 (void)::dup2(devnull, STDOUT_FILENO);
+                (void)::dup2(devnull, STDERR_FILENO);
             }
-            (void)::dup2(devnull, STDERR_FILENO);
             if (devnull > STDERR_FILENO) ::close(devnull);
         }
         if (capture_stdout) {
             ::close(pipefd[0]);
             (void)::dup2(pipefd[1], STDOUT_FILENO);
+            (void)::dup2(pipefd[1], STDERR_FILENO);
             if (pipefd[1] > STDERR_FILENO) ::close(pipefd[1]);
         }
         (void)::fcntl(STDIN_FILENO, F_SETFD, 0);
         (void)::fcntl(STDOUT_FILENO, F_SETFD, 0);
         (void)::fcntl(STDERR_FILENO, F_SETFD, 0);
         CloseInheritedFds(-1);
-        (void)::chdir("/");
+        if (::chdir("/") != 0) {}
         ::execv(argv[0].c_str(), c_argv.data());
         _exit(127);
     }
@@ -272,7 +273,7 @@ pid_t SpawnDetachedArgv(const std::vector<std::string>& argv, int startup_check_
         (void)::fcntl(STDOUT_FILENO, F_SETFD, 0);
         (void)::fcntl(STDERR_FILENO, F_SETFD, 0);
         CloseInheritedFds(-1);
-        (void)::chdir("/");
+        if (::chdir("/") != 0) {}
         ::execv(argv[0].c_str(), c_argv.data());
         _exit(127);
     }

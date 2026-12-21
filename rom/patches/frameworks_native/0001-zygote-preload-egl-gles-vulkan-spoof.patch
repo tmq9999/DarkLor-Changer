@@ -45,8 +45,45 @@ index 09e3290..79eea3b 100644
 +    ],
      cflags: ["-DLOG_TAG=\"libGLESv3\""],
  }
+diff --git a/opengl/libs/EGL/egl_object.cpp b/opengl/libs/EGL/egl_object.cpp
+index e8ce92d..88fc6f0 100644
+--- a/opengl/libs/EGL/egl_object.cpp
++++ b/opengl/libs/EGL/egl_object.cpp
+@@ -15,6 +15,7 @@
+  */
+ 
+ #include "egl_object.h"
++#include "../darklor_gpu.h"
+ 
+ #include <sstream>
+ 
+@@ -347,12 +348,24 @@ void egl_context_t::onMakeCurrent(EGLSurface draw, EGLSurface read) {
+     }
+ 
+     // tokenize the supported extensions for the glGetStringi() wrapper
++    const bool stripArmExts = darklor_gpu_should_strip_arm_ext();
+     std::stringstream ss;
+     std::string str;
++    std::string filtered;
+     ss << gl_extensions;
+     while (ss >> str) {
++        if (stripArmExts && darklor_gpu_is_arm_extension_token(str.c_str(), str.size())) {
++            continue;
++        }
++        if (stripArmExts) {
++            if (!filtered.empty()) filtered.push_back(' ');
++            filtered.append(str);
++        }
+         tokenized_gl_extensions.push_back(str);
+     }
++    if (stripArmExts) {
++        gl_extensions = std::move(filtered);
++    }
+ }
+ 
+ }; // namespace android
 diff --git a/opengl/libs/EGL/egl_platform_entries.cpp b/opengl/libs/EGL/egl_platform_entries.cpp
-index 8bd2b83..386f6d6 100644
+index 8bd2b83..ebc6545 100644
 --- a/opengl/libs/EGL/egl_platform_entries.cpp
 +++ b/opengl/libs/EGL/egl_platform_entries.cpp
 @@ -47,6 +47,7 @@
@@ -57,7 +94,39 @@ index 8bd2b83..386f6d6 100644
  
  using namespace android;
  
-@@ -2429,7 +2430,7 @@ const GLubyte* glGetStringImpl(GLenum name) {
+@@ -1405,7 +1406,7 @@ EGLBoolean eglCopyBuffersImpl(EGLDisplay dpy, EGLSurface surface, NativePixmapTy
+ const char* eglQueryStringImpl(EGLDisplay dpy, EGLint name) {
+     if (dpy == EGL_NO_DISPLAY && name == EGL_EXTENSIONS) {
+         // Return list of client extensions
+-        return gClientExtensionString;
++        return darklor_egl_filter_extensions(gClientExtensionString);
+     }
+ 
+     const egl_display_t* dp = validate_display(dpy);
+@@ -1417,7 +1418,7 @@ const char* eglQueryStringImpl(EGLDisplay dpy, EGLint name) {
+         case EGL_VERSION:
+             return dp->getVersionString();
+         case EGL_EXTENSIONS:
+-            return dp->getExtensionString();
++            return darklor_egl_filter_extensions(dp->getExtensionString());
+         case EGL_CLIENT_APIS:
+             return dp->getClientApiString();
+         default:
+@@ -1432,11 +1433,11 @@ EGLAPI const char* eglQueryStringImplementationANDROIDImpl(EGLDisplay dpy, EGLin
+ 
+     switch (name) {
+         case EGL_VENDOR:
+-            return dp->disp.queryString.vendor;
++            return darklor_egl_implementation_vendor(dp->disp.queryString.vendor);
+         case EGL_VERSION:
+             return dp->disp.queryString.version;
+         case EGL_EXTENSIONS:
+-            return dp->disp.queryString.extensions;
++            return darklor_egl_filter_extensions(dp->disp.queryString.extensions);
+         case EGL_CLIENT_APIS:
+             return dp->disp.queryString.clientApi;
+         default:
+@@ -2429,16 +2430,30 @@ const GLubyte* glGetStringImpl(GLenum name) {
          gl_hooks_t::gl_t const* const _c = &getGlThreadSpecific()->gl;
          if (_c) ret = _c->glGetString(name);
      }
@@ -66,19 +135,90 @@ index 8bd2b83..386f6d6 100644
  }
  
  const GLubyte* glGetStringiImpl(GLenum name, GLuint index) {
+     const GLubyte* ret = egl_get_string_for_current_context(name, index);
+     if (ret == NULL) {
+         gl_hooks_t::gl_t const* const _c = &getGlThreadSpecific()->gl;
+-        if (_c) ret = _c->glGetStringi(name, index);
++        if (_c) {
++            if (name == GL_EXTENSIONS && darklor_gpu_should_strip_arm_ext()) {
++                GLuint valid_idx = 0;
++                for (GLuint raw_idx = 0; raw_idx < 2048; ++raw_idx) {
++                    const GLubyte* cand = _c->glGetStringi(name, raw_idx);
++                    if (!cand) break;
++                    const char* s = reinterpret_cast<const char*>(cand);
++                    if (darklor_gpu_is_arm_extension_token(s, strlen(s))) continue;
++                    if (valid_idx == index) return cand;
++                    ++valid_idx;
++                }
++                return NULL;
++            }
++            ret = _c->glGetStringi(name, index);
++        }
+     }
+-    return ret;
++    return (name == GL_EXTENSIONS) ? darklor_gl_filter_ext_token(ret) : ret;
+ }
+ 
+ void glGetBooleanvImpl(GLenum pname, GLboolean* data) {
+@@ -2468,12 +2483,22 @@ void glGetFloatvImpl(GLenum pname, GLfloat* data) {
+ }
+ 
+ void glGetIntegervImpl(GLenum pname, GLint* data) {
++    if (darklor_gl_override_integerv(pname, data)) {
++        return;
++    }
+     if (pname == GL_NUM_EXTENSIONS) {
+         int num_exts = egl_get_num_extensions_for_current_context();
+         if (num_exts >= 0) {
+             *data = (GLint)num_exts;
+             return;
+         }
++        if (data && darklor_gpu_should_strip_arm_ext()) {
++            gl_hooks_t::gl_t const* const _c = &getGlThreadSpecific()->gl;
++            if (_c) {
++                *data = darklor_gl_count_filtered_extensions(_c->glGetString(GL_EXTENSIONS));
++                return;
++            }
++        }
+     }
+ 
+     gl_hooks_t::gl_t const* const _c = &getGlThreadSpecific()->gl;
+@@ -2481,12 +2506,22 @@ void glGetIntegervImpl(GLenum pname, GLint* data) {
+ }
+ 
+ void glGetInteger64vImpl(GLenum pname, GLint64* data) {
++    if (darklor_gl_override_integer64v(pname, reinterpret_cast<int64_t*>(data))) {
++        return;
++    }
+     if (pname == GL_NUM_EXTENSIONS) {
+         int num_exts = egl_get_num_extensions_for_current_context();
+         if (num_exts >= 0) {
+             *data = (GLint64)num_exts;
+             return;
+         }
++        if (data && darklor_gpu_should_strip_arm_ext()) {
++            gl_hooks_t::gl_t const* const _c = &getGlThreadSpecific()->gl;
++            if (_c) {
++                *data = (GLint64)darklor_gl_count_filtered_extensions(_c->glGetString(GL_EXTENSIONS));
++                return;
++            }
++        }
+     }
+ 
+     gl_hooks_t::gl_t const* const _c = &getGlThreadSpecific()->gl;
 diff --git a/opengl/libs/GLES2/gl2.cpp b/opengl/libs/GLES2/gl2.cpp
-index 65f50f5..a44dee1 100644
+index 65f50f5..6505985 100644
 --- a/opengl/libs/GLES2/gl2.cpp
 +++ b/opengl/libs/GLES2/gl2.cpp
-@@ -274,6 +274,7 @@ extern "C" {
- #pragma GCC diagnostic ignored "-Wunused-parameter"
- #include "gl2_api.in"
+@@ -276,6 +276,7 @@ extern "C" {
  #include "gl2ext_api.in"
  #pragma GCC diagnostic warning "-Wunused-parameter"
  }
 +#include "../darklor_gpu.h"
  
-@@ -302,7 +303,7 @@ extern "C" {
+ #undef API_ENTRY
+ #undef CALL_GL_API
+@@ -302,12 +303,13 @@ extern "C" {
  
  const GLubyte * glGetString(GLenum name) {
      egl_connection_t* const cnx = egl_get_connection();
@@ -87,18 +227,43 @@ index 65f50f5..a44dee1 100644
  }
  
  const GLubyte * glGetStringi(GLenum name, GLuint index) {
+     egl_connection_t* const cnx = egl_get_connection();
+-    return cnx->platform.glGetStringi(name, index);
++    const GLubyte* ret = cnx->platform.glGetStringi(name, index);
++    return (name == GL_EXTENSIONS) ? darklor_gl_filter_ext_token(ret) : ret;
+ }
+ 
+ void glGetBooleanv(GLenum pname, GLboolean * data) {
+@@ -321,11 +323,17 @@ void glGetFloatv(GLenum pname, GLfloat * data) {
+ }
+ 
+ void glGetIntegerv(GLenum pname, GLint * data) {
++    if (darklor_gl_override_integerv(pname, data)) {
++        return;
++    }
+     egl_connection_t* const cnx = egl_get_connection();
+     return cnx->platform.glGetIntegerv(pname, data);
+ }
+ 
+ void glGetInteger64v(GLenum pname, GLint64 * data) {
++    if (darklor_gl_override_integer64v(pname, reinterpret_cast<int64_t*>(data))) {
++        return;
++    }
+     egl_connection_t* const cnx = egl_get_connection();
+     return cnx->platform.glGetInteger64v(pname, data);
+ }
 diff --git a/opengl/libs/GLES_CM/gl.cpp b/opengl/libs/GLES_CM/gl.cpp
-index bacd4b4..becca8d 100644
+index bacd4b4..3f8d632 100644
 --- a/opengl/libs/GLES_CM/gl.cpp
 +++ b/opengl/libs/GLES_CM/gl.cpp
-@@ -330,6 +330,7 @@ extern "C" {
- #pragma GCC diagnostic ignored "-Wunused-parameter"
- #include "gl_api.in"
+@@ -332,6 +332,7 @@ extern "C" {
  #include "glext_api.in"
  #pragma GCC diagnostic warning "-Wunused-parameter"
  }
 +#include "../darklor_gpu.h"
  
+ #undef API_ENTRY
+ #undef CALL_GL_API
 @@ -352,5 +353,5 @@ const GLubyte * glGetString(GLenum name) {
          gl_hooks_t::gl_t const * const _c = &getGlThreadSpecific()->gl;
          ret = _c->glGetString(name);
@@ -108,16 +273,19 @@ index bacd4b4..becca8d 100644
  }
 diff --git a/opengl/libs/darklor_gpu.cpp b/opengl/libs/darklor_gpu.cpp
 new file mode 100644
-index 0000000..d9decf3
+index 0000000..25a60f0
 --- /dev/null
 +++ b/opengl/libs/darklor_gpu.cpp
-@@ -0,0 +1,101 @@
+@@ -0,0 +1,296 @@
 +#include "darklor_gpu.h"
 +
 +#include <fcntl.h>
++#include <pthread.h>
 +#include <stdint.h>
++#include <stdio.h>
 +#include <stdlib.h>
 +#include <string.h>
++#include <strings.h>
 +#include <sys/mman.h>
 +#include <unistd.h>
 +
@@ -125,17 +293,49 @@ index 0000000..d9decf3
 +
 +constexpr char kProfilePath[] = "/cache/darklor/profile.kv";
 +constexpr size_t kProfileMax = 65536;
++constexpr GLenum kGlShadingLanguageVersion = 0x8B8C;
++constexpr GLenum kGlNumExtensions = 0x821D;
++constexpr GLenum kGlShaderBinaryFormats = 0x8DF8;
++constexpr GLenum kGlNumShaderBinaryFormats = 0x8DF9;
++constexpr GLenum kGlNumProgramBinaryFormats = 0x87FE;
++constexpr GLenum kGlProgramBinaryFormats = 0x87FF;
++constexpr uid_t kAidWebviewZygote = 1053;
 +
-+struct alignas(4096) DarklorGpuState {
-+    bool loaded;
++struct DarklorGpuPayload {
++    uint32_t loaded;
++    uint32_t non_arm_gpu;
++    uint32_t is_powervr;
 +    char gl_vendor[128];
 +    char gl_renderer[128];
 +    char gl_version[256];
-+    uint8_t padding[4096 - sizeof(bool) - 128 - 128 - 256];
++    char gl_glsl_es3[256];
++    char gl_glsl_es1[256];
++};
++
++struct alignas(4096) DarklorGpuState {
++    DarklorGpuPayload p;
++    uint8_t padding[4096 - sizeof(DarklorGpuPayload)];
 +};
 +static_assert(sizeof(DarklorGpuState) == 4096, "DarklorGpuState must occupy an isolated 4K page");
 +
 +static DarklorGpuState g_darklor_gpu;
++static pthread_mutex_t g_ext_filter_mutex = PTHREAD_MUTEX_INITIALIZER;
++static char g_filtered_extensions[16384];
++static char g_filtered_egl_extensions[8192];
++
++bool IsSpoofedAppUid() {
++    const uid_t uid = getuid();
++    return (uid % 100000) >= 10000 || uid == kAidWebviewZygote;
++}
++
++bool ContainsCaseInsensitive(const char* haystack, const char* needle) {
++    if (!haystack || !needle || !needle[0]) return false;
++    const size_t nlen = strlen(needle);
++    for (const char* p = haystack; *p; ++p) {
++        if (strncasecmp(p, needle, nlen) == 0) return true;
++    }
++    return false;
++}
 +
 +bool ReadProfile(char* out, size_t out_size) {
 +    const int fd = open(kProfilePath, O_RDONLY | O_CLOEXEC);
@@ -173,6 +373,50 @@ index 0000000..d9decf3
 +    return value[0] ? reinterpret_cast<const GLubyte*>(value) : fallback;
 +}
 +
++bool HasMaliTokenSubstring(const char* s, size_t len) {
++    if (!s || len < 4) return false;
++    for (size_t i = 0; i + 4 <= len; ++i) {
++        if (strncasecmp(s + i, "mali", 4) == 0) return true;
++    }
++    return false;
++}
++
++const char* FilterSpaceSeparatedArmTokens(const char* s, char* buf, size_t buf_size) {
++    if (!s) return nullptr;
++    if (!ContainsCaseInsensitive(s, "ARM_") && !ContainsCaseInsensitive(s, "mali")) {
++        return s;
++    }
++    pthread_mutex_lock(&g_ext_filter_mutex);
++    size_t out_len = 0;
++    const char* p = s;
++    while (*p) {
++        while (*p == ' ' || *p == '\t') ++p;
++        if (!*p) break;
++        const char* start = p;
++        while (*p && *p != ' ' && *p != '\t') ++p;
++        const size_t tlen = static_cast<size_t>(p - start);
++        if (darklor_gpu_is_arm_extension_token(start, tlen)) {
++            continue;
++        }
++        if (out_len > 0 && out_len + 1 < buf_size) {
++            buf[out_len++] = ' ';
++        }
++        if (out_len + tlen < buf_size) {
++            memcpy(buf + out_len, start, tlen);
++            out_len += tlen;
++        }
++    }
++    buf[out_len] = '\0';
++    pthread_mutex_unlock(&g_ext_filter_mutex);
++    return buf;
++}
++
++const GLubyte* FilterExtensionsString(const GLubyte* raw) {
++    if (!raw) return nullptr;
++    return reinterpret_cast<const GLubyte*>(FilterSpaceSeparatedArmTokens(
++            reinterpret_cast<const char*>(raw), g_filtered_extensions, sizeof(g_filtered_extensions)));
++}
++
 +__attribute__((constructor)) void darklor_gpu_zygote_ctor(void) {
 +    // Constructor executes in zygote (uid == 0) when libandroid_runtime loads libEGL/libGLES*.
 +    // Unprivileged UIDs (including untrusted_app) skip immediately so zero AVC denials occur.
@@ -186,17 +430,46 @@ index 0000000..d9decf3
 +extern "C" void darklor_zygote_preload_gpu_globals(void) {
 +    // Executed in zygote before the first forkAndSpecialize. This is the only file access;
 +    // after mprotect(PROT_READ), untrusted_app has zero runtime file access and reads static strings.
-+    if (g_darklor_gpu.loaded || getuid() != 0) return;
++    if (g_darklor_gpu.p.loaded || getuid() != 0) return;
 +    char* kv = static_cast<char*>(malloc(kProfileMax + 1));
 +    if (!kv) return;
 +    if (ReadProfile(kv, kProfileMax + 1)) {
-+        KvValue(kv, "HARDWARE_GL_VENDOR", g_darklor_gpu.gl_vendor, sizeof(g_darklor_gpu.gl_vendor));
-+        KvValue(kv, "HARDWARE_GL_RENDERER", g_darklor_gpu.gl_renderer, sizeof(g_darklor_gpu.gl_renderer));
-+        KvValue(kv, "HARDWARE_GL_VERSION", g_darklor_gpu.gl_version, sizeof(g_darklor_gpu.gl_version));
-+        g_darklor_gpu.loaded = true;
++        KvValue(kv, "HARDWARE_GL_VENDOR", g_darklor_gpu.p.gl_vendor, sizeof(g_darklor_gpu.p.gl_vendor));
++        KvValue(kv, "HARDWARE_GL_RENDERER", g_darklor_gpu.p.gl_renderer, sizeof(g_darklor_gpu.p.gl_renderer));
++        KvValue(kv, "HARDWARE_GL_VERSION", g_darklor_gpu.p.gl_version, sizeof(g_darklor_gpu.p.gl_version));
++
++        const bool is_arm = (g_darklor_gpu.p.gl_vendor[0] == '\0' && g_darklor_gpu.p.gl_renderer[0] == '\0') ||
++                            ContainsCaseInsensitive(g_darklor_gpu.p.gl_vendor, "ARM") ||
++                            ContainsCaseInsensitive(g_darklor_gpu.p.gl_renderer, "Mali") ||
++                            ContainsCaseInsensitive(g_darklor_gpu.p.gl_renderer, "Immortalis");
++        const bool is_pvr = ContainsCaseInsensitive(g_darklor_gpu.p.gl_vendor, "Imagination") ||
++                            ContainsCaseInsensitive(g_darklor_gpu.p.gl_renderer, "PowerVR");
++        g_darklor_gpu.p.non_arm_gpu = is_arm ? 0U : 1U;
++        g_darklor_gpu.p.is_powervr = is_pvr ? 1U : 0U;
++
++        if (!KvValue(kv, "HARDWARE_GL_SHADING_LANGUAGE_VERSION",
++                     g_darklor_gpu.p.gl_glsl_es3, sizeof(g_darklor_gpu.p.gl_glsl_es3))) {
++            if (is_pvr) {
++                const char* build_suffix = strstr(g_darklor_gpu.p.gl_version, "build ");
++                const char* suffix = (build_suffix && build_suffix[6]) ? build_suffix : "build 24.2@6603887";
++                snprintf(g_darklor_gpu.p.gl_glsl_es3, sizeof(g_darklor_gpu.p.gl_glsl_es3),
++                         "OpenGL ES GLSL ES 3.20 %s", suffix);
++                snprintf(g_darklor_gpu.p.gl_glsl_es1, sizeof(g_darklor_gpu.p.gl_glsl_es1),
++                         "OpenGL ES GLSL ES 1.00 %s", suffix);
++            } else {
++                snprintf(g_darklor_gpu.p.gl_glsl_es3, sizeof(g_darklor_gpu.p.gl_glsl_es3),
++                         "OpenGL ES GLSL ES 3.20");
++                snprintf(g_darklor_gpu.p.gl_glsl_es1, sizeof(g_darklor_gpu.p.gl_glsl_es1),
++                         "OpenGL ES GLSL ES 1.00");
++            }
++        } else {
++            snprintf(g_darklor_gpu.p.gl_glsl_es1, sizeof(g_darklor_gpu.p.gl_glsl_es1),
++                     "OpenGL ES GLSL ES 1.00");
++        }
++        g_darklor_gpu.p.loaded = 1U;
 +    }
 +    free(kv);
-+    if (g_darklor_gpu.loaded) {
++    if (g_darklor_gpu.p.loaded) {
 +        const long page_size = sysconf(_SC_PAGESIZE);
 +        if (page_size > 0 &&
 +            (sizeof(g_darklor_gpu) % static_cast<size_t>(page_size)) == 0 &&
@@ -206,26 +479,123 @@ index 0000000..d9decf3
 +    }
 +}
 +
++extern "C" bool darklor_gpu_should_strip_arm_ext(void) {
++    return g_darklor_gpu.p.loaded != 0 && g_darklor_gpu.p.non_arm_gpu != 0 && IsSpoofedAppUid();
++}
++
++extern "C" bool darklor_gpu_is_arm_extension_token(const char* ext, size_t len) {
++    if (!ext || len == 0) return false;
++    if (len >= 7 && strncasecmp(ext, "GL_ARM_", 7) == 0) return true;
++    if (len >= 8 && strncasecmp(ext, "GL_MALI_", 8) == 0) return true;
++    if (len >= 8 && strncasecmp(ext, "EGL_ARM_", 8) == 0) return true;
++    if (len >= 9 && strncasecmp(ext, "EGL_MALI_", 9) == 0) return true;
++    if (HasMaliTokenSubstring(ext, len)) return true;
++    return false;
++}
++
++extern "C" const GLubyte* darklor_gl_filter_ext_token(const GLubyte* ext) {
++    if (!ext || !darklor_gpu_should_strip_arm_ext()) return ext;
++    const char* s = reinterpret_cast<const char*>(ext);
++    if (darklor_gpu_is_arm_extension_token(s, strlen(s))) {
++        return reinterpret_cast<const GLubyte*>("GL_EXT_debug_marker");
++    }
++    return ext;
++}
++
++extern "C" GLint darklor_gl_count_filtered_extensions(const GLubyte* raw_extensions) {
++    if (!raw_extensions) return 0;
++    const char* p = reinterpret_cast<const char*>(raw_extensions);
++    const bool strip = darklor_gpu_should_strip_arm_ext();
++    GLint count = 0;
++    while (*p) {
++        while (*p == ' ' || *p == '\t') ++p;
++        if (!*p) break;
++        const char* start = p;
++        while (*p && *p != ' ' && *p != '\t') ++p;
++        const size_t tlen = static_cast<size_t>(p - start);
++        if (strip && darklor_gpu_is_arm_extension_token(start, tlen)) {
++            continue;
++        }
++        ++count;
++    }
++    return count;
++}
++
++extern "C" bool darklor_gl_override_integerv(GLenum pname, GLint* data) {
++    if (!data || !darklor_gpu_should_strip_arm_ext()) return false;
++    if (pname == kGlNumShaderBinaryFormats || pname == kGlNumProgramBinaryFormats) {
++        *data = 0;
++        return true;
++    }
++    if (pname == kGlShaderBinaryFormats || pname == kGlProgramBinaryFormats) {
++        return true;
++    }
++    (void)kGlNumExtensions;
++    return false;
++}
++
++extern "C" bool darklor_gl_override_integer64v(GLenum pname, int64_t* data) {
++    if (!data || !darklor_gpu_should_strip_arm_ext()) return false;
++    if (pname == kGlNumShaderBinaryFormats || pname == kGlNumProgramBinaryFormats) {
++        *data = 0;
++        return true;
++    }
++    if (pname == kGlShaderBinaryFormats || pname == kGlProgramBinaryFormats) {
++        return true;
++    }
++    return false;
++}
++
 +extern "C" const GLubyte* darklor_gl_string(GLenum name, const GLubyte* fallback) {
-+    if (!g_darklor_gpu.loaded || getuid() < 10000) return fallback;
-+    if (name == GL_VENDOR) return OverrideString(g_darklor_gpu.gl_vendor, fallback);
-+    if (name == GL_RENDERER) return OverrideString(g_darklor_gpu.gl_renderer, fallback);
-+    if (name == GL_VERSION) return OverrideString(g_darklor_gpu.gl_version, fallback);
++    if (!g_darklor_gpu.p.loaded || !IsSpoofedAppUid()) return fallback;
++    if (name == GL_VENDOR) return OverrideString(g_darklor_gpu.p.gl_vendor, fallback);
++    if (name == GL_RENDERER) return OverrideString(g_darklor_gpu.p.gl_renderer, fallback);
++    if (name == GL_VERSION) return OverrideString(g_darklor_gpu.p.gl_version, fallback);
++    if (name == kGlShadingLanguageVersion) {
++        if (fallback && strncmp(reinterpret_cast<const char*>(fallback),
++                                "OpenGL ES GLSL ES 1.", 20) == 0) {
++            return OverrideString(g_darklor_gpu.p.gl_glsl_es1, fallback);
++        }
++        return OverrideString(g_darklor_gpu.p.gl_glsl_es3, fallback);
++    }
++    if (name == GL_EXTENSIONS && g_darklor_gpu.p.non_arm_gpu) {
++        return FilterExtensionsString(fallback);
++    }
 +    return fallback;
++}
++
++extern "C" const char* darklor_egl_filter_extensions(const char* raw) {
++    if (!raw || !darklor_gpu_should_strip_arm_ext()) return raw;
++    return FilterSpaceSeparatedArmTokens(raw, g_filtered_egl_extensions, sizeof(g_filtered_egl_extensions));
++}
++
++extern "C" const char* darklor_egl_implementation_vendor(const char* fallback) {
++    if (!darklor_gpu_should_strip_arm_ext()) return fallback;
++    return g_darklor_gpu.p.gl_vendor[0] ? g_darklor_gpu.p.gl_vendor : fallback;
 +}
 diff --git a/opengl/libs/darklor_gpu.h b/opengl/libs/darklor_gpu.h
 new file mode 100644
-index 0000000..12ee938
+index 0000000..7c3b57e
 --- /dev/null
 +++ b/opengl/libs/darklor_gpu.h
-@@ -0,0 +1,9 @@
+@@ -0,0 +1,19 @@
 +#ifndef DARKLOR_GPU_H_
 +#define DARKLOR_GPU_H_
 +
 +#include <GLES/gl.h>
++#include <stddef.h>
++#include <stdint.h>
 +
 +extern "C" void darklor_zygote_preload_gpu_globals(void);
++extern "C" bool darklor_gpu_should_strip_arm_ext(void);
++extern "C" bool darklor_gpu_is_arm_extension_token(const char* ext, size_t len);
 +extern "C" const GLubyte* darklor_gl_string(GLenum name, const GLubyte* fallback);
++extern "C" const GLubyte* darklor_gl_filter_ext_token(const GLubyte* ext);
++extern "C" GLint darklor_gl_count_filtered_extensions(const GLubyte* raw_extensions);
++extern "C" bool darklor_gl_override_integerv(GLenum pname, GLint* data);
++extern "C" bool darklor_gl_override_integer64v(GLenum pname, int64_t* data);
++extern "C" const char* darklor_egl_filter_extensions(const char* raw);
++extern "C" const char* darklor_egl_implementation_vendor(const char* fallback);
 +
 +#endif
 diff --git a/vulkan/libvulkan/Android.bp b/vulkan/libvulkan/Android.bp
@@ -241,7 +611,7 @@ index 440c5b1..2b39142 100644
          "stubhal.cpp",
          "swapchain.cpp",
 diff --git a/vulkan/libvulkan/api_gen.cpp b/vulkan/libvulkan/api_gen.cpp
-index df70bf4..d3f120c 100644
+index df70bf4..ffbcd54 100644
 --- a/vulkan/libvulkan/api_gen.cpp
 +++ b/vulkan/libvulkan/api_gen.cpp
 @@ -24,6 +24,7 @@
@@ -287,7 +657,7 @@ index df70bf4..d3f120c 100644
  }
  
  VKAPI_ATTR void GetPhysicalDeviceQueueFamilyProperties(VkPhysicalDevice physicalDevice, uint32_t* pQueueFamilyPropertyCount, VkQueueFamilyProperties* pQueueFamilyProperties) {
-@@ -1523,7 +1539,27 @@ VKAPI_ATTR void GetPhysicalDeviceFeatures2(VkPhysicalDevice physicalDevice, VkPh
+@@ -1523,7 +1539,29 @@ VKAPI_ATTR void GetPhysicalDeviceFeatures2(VkPhysicalDevice physicalDevice, VkPh
  }
  
  VKAPI_ATTR void GetPhysicalDeviceProperties2(VkPhysicalDevice physicalDevice, VkPhysicalDeviceProperties2* pProperties) {
@@ -300,6 +670,7 @@ index df70bf4..d3f120c 100644
 +    }
 +    if (pProperties) {
 +        darklor_vulkan_override_props(&pProperties->properties);
++        darklor_vulkan_override_props2(pProperties);
 +    }
 +}
 +
@@ -312,24 +683,27 @@ index df70bf4..d3f120c 100644
 +    }
 +    if (pProperties) {
 +        darklor_vulkan_override_props(&pProperties->properties);
++        darklor_vulkan_override_props2(pProperties);
 +    }
  }
  
  VKAPI_ATTR void GetPhysicalDeviceFormatProperties2(VkPhysicalDevice physicalDevice, VkFormat format, VkFormatProperties2* pFormatProperties) {
 diff --git a/vulkan/libvulkan/darklor_vulkan.cpp b/vulkan/libvulkan/darklor_vulkan.cpp
 new file mode 100644
-index 0000000..e96def0
+index 0000000..82bbc10
 --- /dev/null
 +++ b/vulkan/libvulkan/darklor_vulkan.cpp
-@@ -0,0 +1,117 @@
+@@ -0,0 +1,400 @@
 +#include "darklor_vulkan.h"
 +
 +#include <errno.h>
 +#include <fcntl.h>
 +#include <limits.h>
 +#include <stdint.h>
++#include <stdio.h>
 +#include <stdlib.h>
 +#include <string.h>
++#include <strings.h>
 +#include <sys/mman.h>
 +#include <unistd.h>
 +
@@ -337,17 +711,187 @@ index 0000000..e96def0
 +
 +constexpr char kProfilePath[] = "/cache/darklor/profile.kv";
 +constexpr size_t kProfileMax = 65536;
++constexpr uid_t kAidWebviewZygote = 1053;
 +
-+struct alignas(4096) DarklorVulkanState {
++constexpr uint32_t kVendorQualcomm = 0x5143U;
++constexpr uint32_t kVendorImagination = 0x1010U;
++constexpr uint32_t kVendorArm = 0x13B5U;
++
++constexpr uint32_t kDriverIdImagination = 7U;
++constexpr uint32_t kDriverIdQualcomm = 8U;
++constexpr uint32_t kDriverIdArm = 9U;
++
++constexpr uint32_t kDefaultVkApi13 = (1U << 22) | (3U << 12) | 128U;
++
++struct DarklorVulkanPayload {
 +    uint32_t loaded;
 +    uint32_t vendor_id;
 +    uint32_t device_id;
++    uint32_t api_version;
++    uint32_t driver_version;
++    uint32_t driver_id;
++    uint8_t device_uuid[VK_UUID_SIZE];
++    uint8_t driver_uuid[VK_UUID_SIZE];
++    uint8_t pipeline_cache_uuid[VK_UUID_SIZE];
 +    char device_name[VK_MAX_PHYSICAL_DEVICE_NAME_SIZE];
-+    uint8_t padding[4096 - 12 - VK_MAX_PHYSICAL_DEVICE_NAME_SIZE];
++    char driver_name[VK_MAX_DRIVER_NAME_SIZE];
++    char driver_info[VK_MAX_DRIVER_INFO_SIZE];
++};
++
++struct alignas(4096) DarklorVulkanState {
++    DarklorVulkanPayload p;
++    uint8_t padding[4096 - sizeof(DarklorVulkanPayload)];
 +};
 +static_assert(sizeof(DarklorVulkanState) == 4096, "DarklorVulkanState must occupy an isolated 4K page");
 +
 +static DarklorVulkanState g_darklor_vulkan;
++
++bool IsSpoofedAppUid() {
++    const uid_t uid = getuid();
++    return (uid % 100000) >= 10000 || uid == kAidWebviewZygote;
++}
++
++bool ContainsCaseInsensitive(const char* haystack, const char* needle) {
++    if (!haystack || !needle || !needle[0]) return false;
++    const size_t nlen = strlen(needle);
++    for (const char* p = haystack; *p; ++p) {
++        if (strncasecmp(p, needle, nlen) == 0) return true;
++    }
++    return false;
++}
++
++struct MiniSha256 {
++    uint32_t state[8];
++    uint8_t block[64];
++    size_t block_len;
++    uint64_t total_len;
++};
++
++__attribute__((no_sanitize("integer"))) uint32_t Rotr32(uint32_t v, uint32_t n) {
++    return (v >> n) | (v << (32U - n));
++}
++
++__attribute__((no_sanitize("integer"))) uint32_t LoadBe32(const uint8_t* p) {
++    return (static_cast<uint32_t>(p[0]) << 24U) |
++           (static_cast<uint32_t>(p[1]) << 16U) |
++           (static_cast<uint32_t>(p[2]) << 8U) |
++           static_cast<uint32_t>(p[3]);
++}
++
++__attribute__((no_sanitize("integer"))) void Sha256Init(MiniSha256* ctx) {
++    ctx->state[0] = 0x6a09e667U;
++    ctx->state[1] = 0xbb67ae85U;
++    ctx->state[2] = 0x3c6ef372U;
++    ctx->state[3] = 0xa54ff53aU;
++    ctx->state[4] = 0x510e527fU;
++    ctx->state[5] = 0x9b05688cU;
++    ctx->state[6] = 0x1f83d9abU;
++    ctx->state[7] = 0x5be0cd19U;
++    ctx->block_len = 0;
++    ctx->total_len = 0;
++}
++
++__attribute__((no_sanitize("integer"))) void Sha256Transform(MiniSha256* ctx) {
++    static constexpr uint32_t kK[64] = {
++        0x428a2f98U, 0x71374491U, 0xb5c0fbcfU, 0xe9b5dba5U, 0x3956c25bU, 0x59f111f1U,
++        0x923f82a4U, 0xab1c5ed5U, 0xd807aa98U, 0x12835b01U, 0x243185beU, 0x550c7dc3U,
++        0x72be5d74U, 0x80deb1feU, 0x9bdc06a7U, 0xc19bf174U, 0xe49b69c1U, 0xefbe4786U,
++        0x0fc19dc6U, 0x240ca1ccU, 0x2de92c6fU, 0x4a7484aaU, 0x5cb0a9dcU, 0x76f988daU,
++        0x983e5152U, 0xa831c66dU, 0xb00327c8U, 0xbf597fc7U, 0xc6e00bf3U, 0xd5a79147U,
++        0x06ca6351U, 0x14292967U, 0x27b70a85U, 0x2e1b2138U, 0x4d2c6dfcU, 0x53380d13U,
++        0x650a7354U, 0x766a0abbU, 0x81c2c92eU, 0x92722c85U, 0xa2bfe8a1U, 0xa81a664bU,
++        0xc24b8b70U, 0xc76c51a3U, 0xd192e819U, 0xd6990624U, 0xf40e3585U, 0x106aa070U,
++        0x19a4c116U, 0x1e376c08U, 0x2748774cU, 0x34b0bcb5U, 0x391c0cb3U, 0x4ed8aa4aU,
++        0x5b9cca4fU, 0x682e6ff3U, 0x748f82eeU, 0x78a5636fU, 0x84c87814U, 0x8cc70208U,
++        0x90befffaU, 0xa4506cebU, 0xbef9a3f7U, 0xc67178f2U,
++    };
++    uint32_t w[64];
++    for (size_t i = 0; i < 16; ++i) {
++        w[i] = LoadBe32(ctx->block + i * 4);
++    }
++    for (size_t i = 16; i < 64; ++i) {
++        const uint32_t s0 = Rotr32(w[i - 15], 7) ^ Rotr32(w[i - 15], 18) ^ (w[i - 15] >> 3);
++        const uint32_t s1 = Rotr32(w[i - 2], 17) ^ Rotr32(w[i - 2], 19) ^ (w[i - 2] >> 10);
++        w[i] = w[i - 16] + s0 + w[i - 7] + s1;
++    }
++    uint32_t a = ctx->state[0], b = ctx->state[1], c = ctx->state[2], d = ctx->state[3];
++    uint32_t e = ctx->state[4], f = ctx->state[5], g = ctx->state[6], h = ctx->state[7];
++    for (size_t i = 0; i < 64; ++i) {
++        const uint32_t s1 = Rotr32(e, 6) ^ Rotr32(e, 11) ^ Rotr32(e, 25);
++        const uint32_t ch = (e & f) ^ ((~e) & g);
++        const uint32_t t1 = h + s1 + ch + kK[i] + w[i];
++        const uint32_t s0 = Rotr32(a, 2) ^ Rotr32(a, 13) ^ Rotr32(a, 22);
++        const uint32_t maj = (a & b) ^ (a & c) ^ (b & c);
++        const uint32_t t2 = s0 + maj;
++        h = g;
++        g = f;
++        f = e;
++        e = d + t1;
++        d = c;
++        c = b;
++        b = a;
++        a = t1 + t2;
++    }
++    ctx->state[0] += a;
++    ctx->state[1] += b;
++    ctx->state[2] += c;
++    ctx->state[3] += d;
++    ctx->state[4] += e;
++    ctx->state[5] += f;
++    ctx->state[6] += g;
++    ctx->state[7] += h;
++}
++
++__attribute__((no_sanitize("integer"))) void Sha256Update(MiniSha256* ctx,
++                                                          const uint8_t* data,
++                                                          size_t len) {
++    ctx->total_len += len;
++    while (len > 0) {
++        const size_t rem = sizeof(ctx->block) - ctx->block_len;
++        const size_t take = len < rem ? len : rem;
++        memcpy(ctx->block + ctx->block_len, data, take);
++        ctx->block_len += take;
++        data += take;
++        len -= take;
++        if (ctx->block_len == sizeof(ctx->block)) {
++            Sha256Transform(ctx);
++            ctx->block_len = 0;
++        }
++    }
++}
++
++__attribute__((no_sanitize("integer"))) void Sha256Final(MiniSha256* ctx, uint8_t out[32]) {
++    const uint64_t bit_len = ctx->total_len * 8ULL;
++    ctx->block[ctx->block_len++] = 0x80U;
++    if (ctx->block_len > 56) {
++        memset(ctx->block + ctx->block_len, 0, sizeof(ctx->block) - ctx->block_len);
++        Sha256Transform(ctx);
++        ctx->block_len = 0;
++    }
++    memset(ctx->block + ctx->block_len, 0, 56 - ctx->block_len);
++    for (size_t i = 0; i < 8; ++i) {
++        ctx->block[56 + i] = static_cast<uint8_t>(bit_len >> (56U - i * 8U));
++    }
++    Sha256Transform(ctx);
++    for (size_t i = 0; i < 8; ++i) {
++        out[i * 4] = static_cast<uint8_t>(ctx->state[i] >> 24U);
++        out[i * 4 + 1] = static_cast<uint8_t>(ctx->state[i] >> 16U);
++        out[i * 4 + 2] = static_cast<uint8_t>(ctx->state[i] >> 8U);
++        out[i * 4 + 3] = static_cast<uint8_t>(ctx->state[i]);
++    }
++}
++
++void DeriveUuid16(const char* domain, const char* material, uint8_t out[VK_UUID_SIZE]) {
++    MiniSha256 ctx;
++    uint8_t digest[32];
++    Sha256Init(&ctx);
++    Sha256Update(&ctx, reinterpret_cast<const uint8_t*>(domain), strlen(domain) + 1);
++    Sha256Update(&ctx, reinterpret_cast<const uint8_t*>(material), strlen(material));
++    Sha256Final(&ctx, digest);
++    memcpy(out, digest, VK_UUID_SIZE);
++    out[6] = static_cast<uint8_t>((out[6] & 0x0fU) | 0x40U);
++    out[8] = static_cast<uint8_t>((out[8] & 0x3fU) | 0x80U);
++}
 +
 +bool ReadProfile(char* out, size_t out_size) {
 +    const int fd = open(kProfilePath, O_RDONLY | O_CLOEXEC);
@@ -391,6 +935,16 @@ index 0000000..e96def0
 +    return true;
 +}
 +
++void CopyFixedStr(char* dst, size_t cap, const char* src) {
++    if (!dst || cap == 0) return;
++    if (!src) {
++        dst[0] = '\0';
++        return;
++    }
++    strncpy(dst, src, cap - 1);
++    dst[cap - 1] = '\0';
++}
++
 +__attribute__((constructor)) void darklor_vulkan_zygote_ctor(void) {
 +    // Runs in zygote (uid == 0) when libandroid_runtime loads libvulkan.so before forkAndSpecialize.
 +    if (getuid() == 0) {
@@ -403,23 +957,89 @@ index 0000000..e96def0
 +extern "C" void darklor_zygote_preload_vulkan_globals(void) {
 +    // Executed in zygote before the first forkAndSpecialize. This is the only file access;
 +    // after mprotect(PROT_READ), untrusted_app has zero runtime file access.
-+    if (g_darklor_vulkan.loaded || getuid() != 0) return;
++    if (g_darklor_vulkan.p.loaded || getuid() != 0) return;
 +    char* kv = static_cast<char*>(malloc(kProfileMax + 1));
 +    if (!kv) return;
 +    if (ReadProfile(kv, kProfileMax + 1)) {
 +        char text[64];
 +        if (KvValue(kv, "HARDWARE_VK_VENDOR_ID", text, sizeof(text))) {
-+            ParseU32(text, &g_darklor_vulkan.vendor_id);
++            ParseU32(text, &g_darklor_vulkan.p.vendor_id);
 +        }
 +        if (KvValue(kv, "HARDWARE_VK_DEVICE_ID", text, sizeof(text))) {
-+            ParseU32(text, &g_darklor_vulkan.device_id);
++            ParseU32(text, &g_darklor_vulkan.p.device_id);
 +        }
-+        KvValue(kv, "HARDWARE_VK_DEVICE_NAME", g_darklor_vulkan.device_name,
-+                sizeof(g_darklor_vulkan.device_name));
-+        g_darklor_vulkan.loaded = 1;
++        if (!KvValue(kv, "HARDWARE_VK_API_VERSION", text, sizeof(text)) ||
++            !ParseU32(text, &g_darklor_vulkan.p.api_version)) {
++            g_darklor_vulkan.p.api_version = kDefaultVkApi13;
++        }
++        KvValue(kv, "HARDWARE_VK_DEVICE_NAME", g_darklor_vulkan.p.device_name,
++                sizeof(g_darklor_vulkan.p.device_name));
++
++        char gl_vendor[128] = {};
++        char gl_version[256] = {};
++        char profile_id[128] = {};
++        char wv_seed[128] = {};
++        char serial_no[64] = {};
++        KvValue(kv, "HARDWARE_GL_VENDOR", gl_vendor, sizeof(gl_vendor));
++        KvValue(kv, "HARDWARE_GL_VERSION", gl_version, sizeof(gl_version));
++        KvValue(kv, "META_PROFILE_ID", profile_id, sizeof(profile_id));
++        KvValue(kv, "META_WIDEVINE_SEED", wv_seed, sizeof(wv_seed));
++        KvValue(kv, "HARDWARE_SERIAL_NO", serial_no, sizeof(serial_no));
++
++        const uint32_t vid = g_darklor_vulkan.p.vendor_id;
++        if (vid == kVendorQualcomm || ContainsCaseInsensitive(gl_vendor, "Qualcomm") ||
++            ContainsCaseInsensitive(g_darklor_vulkan.p.device_name, "Adreno")) {
++            if (!g_darklor_vulkan.p.vendor_id) g_darklor_vulkan.p.vendor_id = kVendorQualcomm;
++            g_darklor_vulkan.p.driver_id = kDriverIdQualcomm;
++            g_darklor_vulkan.p.driver_version = 0x801fe000U;
++            CopyFixedStr(g_darklor_vulkan.p.driver_name, sizeof(g_darklor_vulkan.p.driver_name),
++                         "Qualcomm Technologies Inc. Adreno Vulkan Driver");
++            const char* vtag = strstr(gl_version, "V@");
++            if (vtag) {
++                CopyFixedStr(g_darklor_vulkan.p.driver_info, sizeof(g_darklor_vulkan.p.driver_info), vtag);
++            } else {
++                CopyFixedStr(g_darklor_vulkan.p.driver_info, sizeof(g_darklor_vulkan.p.driver_info),
++                             "Driver Build: 0762.0");
++            }
++        } else if (vid == kVendorImagination || ContainsCaseInsensitive(gl_vendor, "Imagination") ||
++                   ContainsCaseInsensitive(g_darklor_vulkan.p.device_name, "PowerVR")) {
++            if (!g_darklor_vulkan.p.vendor_id) g_darklor_vulkan.p.vendor_id = kVendorImagination;
++            g_darklor_vulkan.p.driver_id = kDriverIdImagination;
++            g_darklor_vulkan.p.driver_version = 0x01802000U;
++            CopyFixedStr(g_darklor_vulkan.p.driver_name, sizeof(g_darklor_vulkan.p.driver_name),
++                         "Imagination Proprietary");
++            const char* btag = strstr(gl_version, "build ");
++            CopyFixedStr(g_darklor_vulkan.p.driver_info, sizeof(g_darklor_vulkan.p.driver_info),
++                         btag ? btag : "build 24.2@6603887");
++        } else {
++            if (!g_darklor_vulkan.p.vendor_id) g_darklor_vulkan.p.vendor_id = kVendorArm;
++            g_darklor_vulkan.p.driver_id = kDriverIdArm;
++            g_darklor_vulkan.p.driver_version = 0x2e000000U;
++            CopyFixedStr(g_darklor_vulkan.p.driver_name, sizeof(g_darklor_vulkan.p.driver_name),
++                         "Arm Proprietary Driver");
++            CopyFixedStr(g_darklor_vulkan.p.driver_info, sizeof(g_darklor_vulkan.p.driver_info),
++                         "v1.r46p0-01eac0");
++        }
++
++        char seed_material[768];
++        snprintf(seed_material, sizeof(seed_material), "%s|%s|%s|%u|%u|%s",
++                 profile_id, wv_seed, serial_no,
++                 g_darklor_vulkan.p.vendor_id, g_darklor_vulkan.p.device_id,
++                 g_darklor_vulkan.p.device_name);
++        char driver_material[512];
++        snprintf(driver_material, sizeof(driver_material), "%u|%u|%s|%s",
++                 g_darklor_vulkan.p.vendor_id, g_darklor_vulkan.p.driver_id,
++                 g_darklor_vulkan.p.device_name, g_darklor_vulkan.p.driver_info);
++
++        DeriveUuid16("darklor.vk.device_uuid.v1", seed_material, g_darklor_vulkan.p.device_uuid);
++        DeriveUuid16("darklor.vk.driver_uuid.v1", driver_material, g_darklor_vulkan.p.driver_uuid);
++        DeriveUuid16("darklor.vk.pipeline_cache_uuid.v1", seed_material,
++                     g_darklor_vulkan.p.pipeline_cache_uuid);
++
++        g_darklor_vulkan.p.loaded = 1U;
 +    }
 +    free(kv);
-+    if (g_darklor_vulkan.loaded) {
++    if (g_darklor_vulkan.p.loaded) {
 +        const long page_size = sysconf(_SC_PAGESIZE);
 +        if (page_size > 0 &&
 +            (sizeof(g_darklor_vulkan) % static_cast<size_t>(page_size)) == 0 &&
@@ -430,21 +1050,56 @@ index 0000000..e96def0
 +}
 +
 +extern "C" void darklor_vulkan_override_props(VkPhysicalDeviceProperties* properties) {
-+    if (!properties || !g_darklor_vulkan.loaded || getuid() < 10000) return;
-+    if (g_darklor_vulkan.vendor_id) properties->vendorID = g_darklor_vulkan.vendor_id;
-+    if (g_darklor_vulkan.device_id) properties->deviceID = g_darklor_vulkan.device_id;
-+    if (g_darklor_vulkan.device_name[0]) {
-+        strncpy(properties->deviceName, g_darklor_vulkan.device_name,
-+                sizeof(properties->deviceName) - 1);
-+        properties->deviceName[sizeof(properties->deviceName) - 1] = '\0';
++    if (!properties || !g_darklor_vulkan.p.loaded || !IsSpoofedAppUid()) return;
++    if (g_darklor_vulkan.p.vendor_id) properties->vendorID = g_darklor_vulkan.p.vendor_id;
++    if (g_darklor_vulkan.p.device_id) properties->deviceID = g_darklor_vulkan.p.device_id;
++    if (g_darklor_vulkan.p.api_version > properties->apiVersion) {
++        properties->apiVersion = g_darklor_vulkan.p.api_version;
++    }
++    if (g_darklor_vulkan.p.driver_version) {
++        properties->driverVersion = g_darklor_vulkan.p.driver_version;
++    }
++    if (g_darklor_vulkan.p.device_name[0]) {
++        CopyFixedStr(properties->deviceName, sizeof(properties->deviceName),
++                     g_darklor_vulkan.p.device_name);
++    }
++    memcpy(properties->pipelineCacheUUID, g_darklor_vulkan.p.pipeline_cache_uuid, VK_UUID_SIZE);
++}
++
++extern "C" void darklor_vulkan_override_props2(VkPhysicalDeviceProperties2* properties2) {
++    if (!properties2 || !g_darklor_vulkan.p.loaded || !IsSpoofedAppUid()) return;
++    for (VkBaseOutStructure* ext = reinterpret_cast<VkBaseOutStructure*>(properties2->pNext);
++         ext != nullptr;
++         ext = ext->pNext) {
++        if (ext->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES) {
++            auto* drv = reinterpret_cast<VkPhysicalDeviceDriverProperties*>(ext);
++            drv->driverID = static_cast<VkDriverId>(g_darklor_vulkan.p.driver_id);
++            CopyFixedStr(drv->driverName, sizeof(drv->driverName), g_darklor_vulkan.p.driver_name);
++            CopyFixedStr(drv->driverInfo, sizeof(drv->driverInfo), g_darklor_vulkan.p.driver_info);
++            drv->conformanceVersion = {1, 3, 0, 0};
++        } else if (ext->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_PROPERTIES) {
++            auto* v12 = reinterpret_cast<VkPhysicalDeviceVulkan12Properties*>(ext);
++            v12->driverID = static_cast<VkDriverId>(g_darklor_vulkan.p.driver_id);
++            CopyFixedStr(v12->driverName, sizeof(v12->driverName), g_darklor_vulkan.p.driver_name);
++            CopyFixedStr(v12->driverInfo, sizeof(v12->driverInfo), g_darklor_vulkan.p.driver_info);
++            v12->conformanceVersion = {1, 3, 0, 0};
++        } else if (ext->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES) {
++            auto* idp = reinterpret_cast<VkPhysicalDeviceIDProperties*>(ext);
++            memcpy(idp->deviceUUID, g_darklor_vulkan.p.device_uuid, VK_UUID_SIZE);
++            memcpy(idp->driverUUID, g_darklor_vulkan.p.driver_uuid, VK_UUID_SIZE);
++        } else if (ext->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_PROPERTIES) {
++            auto* v11 = reinterpret_cast<VkPhysicalDeviceVulkan11Properties*>(ext);
++            memcpy(v11->deviceUUID, g_darklor_vulkan.p.device_uuid, VK_UUID_SIZE);
++            memcpy(v11->driverUUID, g_darklor_vulkan.p.driver_uuid, VK_UUID_SIZE);
++        }
 +    }
 +}
 diff --git a/vulkan/libvulkan/darklor_vulkan.h b/vulkan/libvulkan/darklor_vulkan.h
 new file mode 100644
-index 0000000..edda85f
+index 0000000..335867f
 --- /dev/null
 +++ b/vulkan/libvulkan/darklor_vulkan.h
-@@ -0,0 +1,9 @@
+@@ -0,0 +1,10 @@
 +#ifndef DARKLOR_VULKAN_H_
 +#define DARKLOR_VULKAN_H_
 +
@@ -452,5 +1107,6 @@ index 0000000..edda85f
 +
 +extern "C" void darklor_zygote_preload_vulkan_globals(void);
 +extern "C" void darklor_vulkan_override_props(VkPhysicalDeviceProperties* properties);
++extern "C" void darklor_vulkan_override_props2(VkPhysicalDeviceProperties2* properties2);
 +
 +#endif

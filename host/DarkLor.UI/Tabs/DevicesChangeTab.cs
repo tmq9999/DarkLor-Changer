@@ -14,10 +14,6 @@ using DarkLor.UI.Localization;
 
 namespace DarkLor.UI.Tabs;
 
-// Main Change Info workstation modeled directly on MiChangerPro's proven 2-column layout:
-// Left: structured copyable Device Information fields
-// Right: Text/URL/ADB Keyboard + Phone Settings (editable Country/Carrier + Package Manager button)
-//        + Editable live-search Device Filter (Brand/Model/OS + Catalog) + 2x3 Actions grid.
 public sealed class DevicesChangeTab : UserControl
 {
     private readonly HostServices? _services;
@@ -52,6 +48,8 @@ public sealed class DevicesChangeTab : UserControl
     private readonly ComboBox _cboCarrier = new();
     private readonly ComboBox _cboSdk = new();
     private readonly ComboBox _cboWipe = new();
+    private static readonly string[] SdkModes = ["strict_match", "upward_safe", "pin_a13"];
+    private static readonly string[] WipeModes = ["none", "lite", "standard", "deep", "factory_reset"];
     private readonly TextBox _txtLat = new();
     private readonly TextBox _txtLon = new();
     private readonly TextBox _txtTz = new();
@@ -74,16 +72,22 @@ public sealed class DevicesChangeTab : UserControl
     private readonly Label _lblFilterMatch = new();
 
     // Section GroupBoxes & Labels for full VI/EN localization
-    private readonly GroupBox _grpDeviceInfo = new();
-    private readonly GroupBox _grpQuickInput = new();
-    private readonly GroupBox _grpPhoneSettings = new();
-    private readonly GroupBox _grpDeviceFilter = new();
-    private readonly GroupBox _grpActions = new();
+    private readonly SectionBox _grpDeviceInfo = new() { Name = "profileDetails" };
+    private readonly SectionBox _grpQuickInput = new() { Name = "quickSend", HasHeader = false };
+    private readonly Label _sendTarget = MakeRightLabel("");
+    private readonly SectionBox _grpPhoneSettings = new() { Name = "deviceSettings", HasHeader = false };
+    private readonly SectionBox _grpDeviceFilter = new();
+    private readonly SectionBox _grpActions = new() { Name = "actionBar" };
+    private readonly ToolTip _tips = new();
+    private readonly Label _preservation = new();
+    private readonly List<(Label Label, TextBox Field, string Vi, string En)> _infoLabels = [];
     private readonly Label _lblCountry = MakeRightLabel("Quốc gia");
     private readonly Label _lblCarrier = MakeRightLabel("Nhà mạng");
     private readonly Label _lblSdk = MakeRightLabel("SDK Mode");
     private readonly Label _lblWipe = MakeRightLabel("Wipe");
-    private readonly Label _lblGeoTz = MakeRightLabel("Vị trí / TZ");
+    private readonly Label _lblLat = MakeRightLabel("Vĩ độ");
+    private readonly Label _lblLon = MakeRightLabel("Kinh độ");
+    private readonly Label _lblTz = MakeRightLabel("Múi giờ");
     private readonly Label _lblBattery = MakeRightLabel("Pin giả lập");
     private readonly Label _lblBrand = MakeRightLabel("Hãng");
     private readonly Label _lblModel = MakeRightLabel("Model");
@@ -92,9 +96,9 @@ public sealed class DevicesChangeTab : UserControl
     // Actions (Right bottom-right — clean core actions, hot SIM/Loc/Battery live in right-click menu)
     private readonly Button _btnRandomPreview = new();
     private readonly Button _btnChange = new();
-    private readonly Button _btnChangeWipe = new();
-    private readonly Button _btnRandomChange = new();
-    private readonly Button _btnChangeFactory = new();
+    private readonly Button _btnChangeWipe = new() { Name = "changeWipe" };
+    private readonly Button _btnRandomChange = new() { Name = "randomChange" };
+    private readonly Button _btnChangeFactory = new() { Name = "changeFactory" };
 
     private readonly List<string> _progressLog = new();
     private readonly Dictionary<string, string> _countryDisplayToIso = new(StringComparer.OrdinalIgnoreCase);
@@ -127,7 +131,8 @@ public sealed class DevicesChangeTab : UserControl
 
     private static string ReadComboText(ComboBox cb)
     {
-        if (!cb.IsHandleCreated && cb.SelectedIndex >= 0 && cb.SelectedIndex < cb.Items.Count)
+        if ((!cb.IsHandleCreated || cb.DropDownStyle == ComboBoxStyle.DropDownList)
+            && cb.SelectedIndex >= 0 && cb.SelectedIndex < cb.Items.Count)
             return cb.Items[cb.SelectedIndex]?.ToString() ?? cb.Text;
         return cb.Text;
     }
@@ -141,46 +146,36 @@ public sealed class DevicesChangeTab : UserControl
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public string SelectedSdkMode
     {
-        get => ReadComboText(_cboSdk);
-        set
-        {
-            var idx = _cboSdk.Items.IndexOf(value);
-            if (idx >= 0) _cboSdk.SelectedIndex = idx;
-            else WriteComboText(_cboSdk, value);
-        }
+        get => SdkModes[Math.Max(0, _cboSdk.SelectedIndex)];
+        set => _cboSdk.SelectedIndex = Math.Max(0, Array.IndexOf(SdkModes, value));
     }
 
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public string SelectedWipeMode
     {
-        get => ReadComboText(_cboWipe);
-        set
-        {
-            var idx = _cboWipe.Items.IndexOf(value);
-            if (idx >= 0) _cboWipe.SelectedIndex = idx;
-            else WriteComboText(_cboWipe, value);
-        }
+        get => WipeModes[Math.Max(0, _cboWipe.SelectedIndex)];
+        set => _cboWipe.SelectedIndex = Math.Max(0, Array.IndexOf(WipeModes, value));
     }
 
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public string SelectedBrand
     {
         get => NormalizeFilter(ReadComboText(_cboBrand));
-        set => WriteComboText(_cboBrand, string.IsNullOrWhiteSpace(value) ? "All" : value);
+        set => WriteComboText(_cboBrand, NormalizeFilter(value).Length == 0 ? AllLabel : value);
     }
 
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public string SelectedModel
     {
         get => NormalizeFilter(ReadComboText(_cboModel));
-        set => WriteComboText(_cboModel, string.IsNullOrWhiteSpace(value) ? "All" : value);
+        set => WriteComboText(_cboModel, NormalizeFilter(value).Length == 0 ? AllLabel : value);
     }
 
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public string SelectedOs
     {
         get => NormalizeFilter(ReadComboText(_cboOs));
-        set => WriteComboText(_cboOs, string.IsNullOrWhiteSpace(value) ? "All" : value);
+        set => WriteComboText(_cboOs, NormalizeFilter(value).Length == 0 ? AllLabel : value);
     }
 
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
@@ -228,274 +223,236 @@ public sealed class DevicesChangeTab : UserControl
         Font = DarkLorTheme.UiFont;
 
         BuildLayout();
+        _fleet.TargetsChanged += RefreshTargetControls;
+        Disposed += (_, _) => _fleet.TargetsChanged -= RefreshTargetControls;
+        _txtQuickInput.TextChanged += (_, _) => RefreshTargetControls();
         PopulateCatalogDropdowns();
         UpdatePackageBadge();
         UpdateMatchCounter();
         ApplyLocalization();
     }
 
+    private static TableLayoutPanel Grid(int columns, int rows)
+    {
+        var grid = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill, ColumnCount = columns, RowCount = rows,
+            Margin = Padding.Empty, Padding = Padding.Empty,
+            BackColor = DarkLorTheme.BgSurface, Font = DarkLorTheme.UiFont,
+        };
+        return grid;
+    }
+
+    internal const int WorkspaceHeight = 332;
+
     private void BuildLayout()
     {
-        var root = new TableLayoutPanel
-        {
-            Dock = DockStyle.Fill,
-            MinimumSize = new Size(980, 440),
-            ColumnCount = 2,
-            RowCount = 1,
-            Padding = new Padding(8, 6, 8, 6),
-            BackColor = DarkLorTheme.BgApp,
-        };
-        root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 27f));
-        root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 73f));
-        root.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+        var root = Grid(2, 1);
+        root.BackColor = DarkLorTheme.BgApp;
+        root.MinimumSize = AutoScrollMinSize = new Size(920, WorkspaceHeight);
+        root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 29));
+        root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 71));
+        root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        BuildDeviceInfoGroup();
+        _grpDeviceInfo.Margin = new Padding(0, 0, 8, 0);
+        root.Controls.Add(_grpDeviceInfo, 0, 0);
 
-        root.Controls.Add(BuildDeviceInfoGroup(), 0, 0);
+        var right = Grid(1, 3);
+        right.BackColor = DarkLorTheme.BgApp;
+        right.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        right.RowStyles.Add(new RowStyle(SizeType.Absolute, 50));
+        right.RowStyles.Add(new RowStyle(SizeType.Absolute, 144));
+        right.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        BuildQuickInputGroup();
+        BuildPhoneSettingsGroup();
+        BuildFilters();
+        BuildActionBar();
 
-        var rightCol = new TableLayoutPanel
-        {
-            Dock = DockStyle.Fill,
-            ColumnCount = 1,
-            RowCount = 3,
-            BackColor = DarkLorTheme.BgApp,
-            Margin = new Padding(8, 0, 0, 0),
-        };
-        rightCol.RowStyles.Add(new RowStyle(SizeType.Absolute, 92f));
-        rightCol.RowStyles.Add(new RowStyle(SizeType.Absolute, 206f));
-        rightCol.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+        foreach (var section in new[] { _grpDeviceInfo, _grpDeviceFilter, _grpActions })
+            section.Padding = new Padding(12, 19, 12, 8);
+        _grpQuickInput.Margin = _grpPhoneSettings.Margin = new Padding(0, 0, 0, 6);
+        _grpQuickInput.Padding = _grpPhoneSettings.Padding = new Padding(12, 6, 12, 6);
+        right.Controls.Add(_grpQuickInput, 0, 0);
+        right.Controls.Add(_grpPhoneSettings, 0, 1);
 
-        rightCol.Controls.Add(BuildQuickInputGroup(), 0, 0);
-        rightCol.Controls.Add(BuildPhoneSettingsGroup(), 0, 1);
-        rightCol.Controls.Add(BuildFilterAndActionsRow(), 0, 2);
-
-        root.Controls.Add(rightCol, 1, 0);
+        // Filters and direct actions share the same row even at the smallest window size.
+        var bottom = Grid(2, 1);
+        bottom.BackColor = DarkLorTheme.BgApp;
+        bottom.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 36));
+        bottom.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 64));
+        bottom.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        _grpDeviceFilter.Margin = new Padding(0, 0, 8, 0);
+        bottom.Controls.Add(_grpDeviceFilter, 0, 0);
+        bottom.Controls.Add(_grpActions, 1, 0);
+        right.Controls.Add(bottom, 0, 2);
+        root.Controls.Add(right, 1, 0);
         Controls.Add(root);
+        Disposed += (_, _) => _tips.Dispose();
     }
 
-    private GroupBox BuildDeviceInfoGroup()
+    private void BuildDeviceInfoGroup()
     {
-        _grpDeviceInfo.Dock = DockStyle.Fill;
-        _grpDeviceInfo.Text = "Thông tin thiết bị";
-        _grpDeviceInfo.Padding = new Padding(8, 6, 8, 6);
-        DarkLorTheme.StyleGroupBox(_grpDeviceInfo);
-        var box = _grpDeviceInfo;
+        var table = Grid(2, 13);
+        table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 74));
+        table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
 
-        var tbl = new TableLayoutPanel
+        void Field(string vi, string en, TextBox text, bool editable = false, TextBox? second = null)
         {
-            Dock = DockStyle.Fill,
-            ColumnCount = 2,
-            RowCount = 14,
-            BackColor = DarkLorTheme.BgSurface,
-        };
-        tbl.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 92f));
-        tbl.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
-
-        void AddFieldRow(int row, string label, TextBox tb, bool editable = false)
-        {
-            tbl.RowStyles.Add(new RowStyle(SizeType.Absolute, 28f));
-            var lbl = DarkLorTheme.MakeMutedLabel(label);
-            lbl.AutoSize = false;
-            lbl.Dock = DockStyle.Fill;
-            lbl.TextAlign = ContentAlignment.MiddleRight;
-            lbl.Padding = new Padding(0, 0, 6, 0);
-
-            tb.Dock = DockStyle.Fill;
-            tb.ReadOnly = !editable;
-            tb.Margin = new Padding(2, 2, 2, 2);
-            DarkLorTheme.StyleTextBox(tb);
-            tb.Font = DarkLorTheme.MonoFont;
-
-            tbl.Controls.Add(lbl, 0, row);
-            tbl.Controls.Add(tb, 1, row);
+            int row = _infoLabels.Count;
+            table.RowStyles.Add(new RowStyle(SizeType.Percent, 100f / 13));
+            var label = MakeRightLabel(vi);
+            _infoLabels.Add((label, text, vi, en));
+            table.Controls.Add(label, 0, row);
+            InputFrame Prepare(TextBox field)
+            {
+                field.ReadOnly = !editable;
+                DarkLorTheme.StyleTextBox(field);
+                if (editable) field.Font = DarkLorTheme.MonoFont;
+                var frame = new InputFrame(field) { TabIndex = row, Margin = new Padding(0, 1, 0, 1) };
+                return frame;
+            }
+            if (second == null)
+            {
+                table.Controls.Add(Prepare(text), 1, row);
+                return;
+            }
+            var pair = Grid(2, 1);
+            pair.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+            pair.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+            pair.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            var first = Prepare(text);
+            first.Margin = new Padding(0, 1, 3, 1);
+            pair.Controls.Add(first, 0, 0);
+            pair.Controls.Add(Prepare(second), 1, 0);
+            table.Controls.Add(pair, 1, row);
         }
 
-        AddFieldRow(0, "Brand", _infoBrand);
-        AddFieldRow(1, "Model", _infoModel);
-        AddFieldRow(2, "Name", _infoMarket);
-        AddFieldRow(3, "Android", _infoOs);
-        AddFieldRow(4, "IMEI", _infoImei, editable: true);
-        AddFieldRow(5, "SIM Code", _infoSimCode);
-        AddFieldRow(6, "ICCID", _infoIccid, editable: true);
-        AddFieldRow(7, "Sub ID", _infoImsi, editable: true);
-        AddFieldRow(8, "Phone", _infoPhone, editable: true);
+        Field("Hãng", "Brand", _infoBrand);
+        Field("Mã máy", "Model", _infoModel);
+        Field("Tên máy", "Name", _infoMarket);
+        Field("Android", "Android", _infoOs);
+        Field("IMEI", "IMEI", _infoImei, true);
+        Field("Mã SIM", "SIM code", _infoSimCode);
+        Field("ICCID", "ICCID", _infoIccid, true);
+        Field("IMSI", "IMSI", _infoImsi, true);
+        Field("Số ĐT", "Phone", _infoPhone, true);
+        Field("Tọa độ", "Location", _infoLat, true, _infoLon);
+        Field("Múi giờ", "Time zone", _infoTz, true);
+        Field("MAC Wi-Fi", "Wi-Fi MAC", _infoWifiMac, true);
+        Field("Serial", "Serial", _infoSerial, true);
+        _grpDeviceInfo.Controls.Add(table);
+    }
 
-        // Row 9: Lat + Lon side-by-side just like MiChanger!
-        tbl.RowStyles.Add(new RowStyle(SizeType.Absolute, 28f));
-        var lblGeo = DarkLorTheme.MakeMutedLabel("Lat / Lon");
-        lblGeo.AutoSize = false;
-        lblGeo.Dock = DockStyle.Fill;
-        lblGeo.TextAlign = ContentAlignment.MiddleRight;
-        lblGeo.Padding = new Padding(0, 0, 6, 0);
-        var geoPair = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = new Padding(0), BackColor = DarkLorTheme.BgSurface };
-        geoPair.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
-        geoPair.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
-        foreach (var tb in new[] { _infoLat, _infoLon })
+    private static void ComboField(TableLayoutPanel parent, int column, Label label, ComboBox combo)
+    {
+        label.Margin = new Padding(0, 0, 4, 2);
+        parent.Controls.Add(label, column, 0);
+        combo.Anchor = AnchorStyles.Left | AnchorStyles.Right;
+        combo.Margin = new Padding(0, 0, 8, 0);
+        DarkLorTheme.StyleCombo(combo);
+        parent.Controls.Add(combo, column, 1);
+    }
+
+    private void BuildFilters()
+    {
+        _grpDeviceFilter.Name = "deviceFilter";
+        var table = Grid(2, 3);
+        table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 66));
+        table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        void AddFilter(int row, Label label, ComboBox combo)
         {
-            tb.Dock = DockStyle.Fill;
-            tb.ReadOnly = false;
-            tb.Margin = new Padding(2, 2, 2, 2);
-            DarkLorTheme.StyleTextBox(tb);
-            tb.Font = DarkLorTheme.MonoFont;
+            table.RowStyles.Add(new RowStyle(SizeType.Percent, 100f / 3));
+            table.Controls.Add(label, 0, row);
+            combo.Anchor = AnchorStyles.Left | AnchorStyles.Right;
+            combo.Margin = Padding.Empty;
+            DarkLorTheme.StyleCombo(combo);
+            table.Controls.Add(combo, 1, row);
         }
-        geoPair.Controls.Add(_infoLat, 0, 0);
-        geoPair.Controls.Add(_infoLon, 1, 0);
-        tbl.Controls.Add(lblGeo, 0, 9);
-        tbl.Controls.Add(geoPair, 1, 9);
-
-        AddFieldRow(10, "Timezone", _infoTz, editable: true);
-        AddFieldRow(11, "Wi-Fi MAC", _infoWifiMac, editable: true);
-        AddFieldRow(12, "Serial", _infoSerial, editable: true);
-        tbl.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
-
-        box.Controls.Add(tbl);
-        return box;
+        AddFilter(0, _lblBrand, _cboBrand);
+        AddFilter(1, _lblModel, _cboModel);
+        AddFilter(2, _lblOs, _cboOs);
+        _cboModel.DropDownWidth = LogicalToDeviceUnits(360);
+        _grpDeviceFilter.Controls.Add(table);
+        _lblFilterMatch.Font = DarkLorTheme.SmallFont;
+        _lblFilterMatch.TextAlign = ContentAlignment.MiddleRight;
+        _lblFilterMatch.AutoEllipsis = true;
+        _grpDeviceFilter.AddAccessory(_lblFilterMatch, 139);
     }
 
-    private GroupBox BuildQuickInputGroup()
+    private void BuildPhoneSettingsGroup()
     {
-        _grpQuickInput.Dock = DockStyle.Fill;
-        _grpQuickInput.Text = "Text · URL · ADB Keyboard";
-        _grpQuickInput.Padding = new Padding(10, 4, 10, 4);
-        _grpQuickInput.Margin = new Padding(0, 0, 0, 6);
-        DarkLorTheme.StyleGroupBox(_grpQuickInput);
-        var box = _grpQuickInput;
+        var settings = Grid(4, 5);
+        foreach (var width in new[] { 26, 29, 23, 22 })
+            settings.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, width));
+        foreach (var height in new[] { 18, 29, 33 })
+            settings.RowStyles.Add(new RowStyle(SizeType.Absolute, height));
+        settings.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
+        settings.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
+        _grpPhoneSettings.Controls.Add(settings);
 
-        var tbl = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, BackColor = DarkLorTheme.BgSurface };
-        tbl.RowStyles.Add(new RowStyle(SizeType.Absolute, 30f));
-        tbl.RowStyles.Add(new RowStyle(SizeType.Absolute, 38f));
-
-        _txtQuickInput.Dock = DockStyle.Fill;
-        _txtQuickInput.PlaceholderText = "Nhập text cần gõ vào điện thoại hoặc dán link URL (https://...)...";
-        DarkLorTheme.StyleTextBox(_txtQuickInput);
-
-        var row = new FlowLayoutPanel
-        {
-            Dock = DockStyle.Fill,
-            FlowDirection = FlowDirection.RightToLeft,
-            WrapContents = false,
-            BackColor = DarkLorTheme.BgSurface,
-            Padding = new Padding(0, 4, 0, 0),
-        };
-        _btnOpenLink.Text = "Open Link";
-        DarkLorTheme.StyleButton(_btnOpenLink, DarkLorTheme.BgElevated, 102, 28);
-        _btnOpenLink.Margin = new Padding(6, 0, 0, 0);
-        _btnOpenLink.Click += async (_, _) => await OpenQuickLinkAsync();
-
-        _btnTypeText.Text = "Type Text";
-        DarkLorTheme.StyleButton(_btnTypeText, DarkLorTheme.BgElevated, 102, 28);
-        _btnTypeText.Margin = new Padding(6, 0, 0, 0);
-        _btnTypeText.Click += async (_, _) => await SendQuickTextAsync();
-
-        _chkUseAdbKeyboard.Text = "Use ADB Keyboard (hỗ trợ Unicode/tiếng Việt)";
-        _chkUseAdbKeyboard.Checked = true;
-        DarkLorTheme.StyleCheckBox(_chkUseAdbKeyboard);
-        _chkUseAdbKeyboard.Margin = new Padding(0, 5, 14, 0);
-
-        row.Controls.AddRange(new Control[] { _btnOpenLink, _btnTypeText, _chkUseAdbKeyboard });
-        tbl.Controls.Add(_txtQuickInput, 0, 0);
-        tbl.Controls.Add(row, 0, 1);
-        box.Controls.Add(tbl);
-        return box;
-    }
-
-    private GroupBox BuildPhoneSettingsGroup()
-    {
-        _grpPhoneSettings.Dock = DockStyle.Fill;
-        _grpPhoneSettings.Text = "Cài đặt thiết bị";
-        _grpPhoneSettings.Padding = new Padding(10, 4, 10, 6);
-        _grpPhoneSettings.Margin = new Padding(0, 0, 0, 6);
-        DarkLorTheme.StyleGroupBox(_grpPhoneSettings);
-        var box = _grpPhoneSettings;
-
-        var split = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, BackColor = DarkLorTheme.BgSurface };
-        split.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
-        split.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 178f));
-
-        // Left settings grid
-        var grid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 4, RowCount = 4, BackColor = DarkLorTheme.BgSurface };
-        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 84f));
-        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
-        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 84f));
-        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
-        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 34f));
-        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 34f));
-        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 36f));
-        grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
-
-        // Row 0: Country (editable!) + Carrier (editable!)
-        grid.Controls.Add(_lblCountry, 0, 0);
-        _cboCountry.Dock = DockStyle.Fill;
-        _cboCountry.Margin = new Padding(2, 4, 8, 4);
-        DarkLorTheme.StyleCombo(_cboCountry);
-        grid.Controls.Add(_cboCountry, 1, 0);
-
-        grid.Controls.Add(_lblCarrier, 2, 0);
-        _cboCarrier.Dock = DockStyle.Fill;
-        _cboCarrier.Margin = new Padding(2, 4, 8, 4);
-        DarkLorTheme.StyleCombo(_cboCarrier);
-        grid.Controls.Add(_cboCarrier, 3, 0);
-
-        // Row 1: SDK Mode + Wipe Mode
-        grid.Controls.Add(_lblSdk, 0, 1);
-        _cboSdk.Dock = DockStyle.Fill;
         _cboSdk.DropDownStyle = ComboBoxStyle.DropDownList;
-        _cboSdk.Margin = new Padding(2, 4, 8, 4);
-        DarkLorTheme.StyleCombo(_cboSdk);
-        _cboSdk.Items.AddRange(new object[] { "strict_match", "upward_safe", "pin_a13" });
-        _cboSdk.SelectedIndex = 0;
         _cboSdk.SelectedIndexChanged += (_, _) => { if (!_suppressFilterEvents) _stagedPreviewProfile = null; };
-        grid.Controls.Add(_cboSdk, 1, 1);
-
-        grid.Controls.Add(_lblWipe, 2, 1);
-        _cboWipe.Dock = DockStyle.Fill;
         _cboWipe.DropDownStyle = ComboBoxStyle.DropDownList;
-        _cboWipe.Margin = new Padding(2, 4, 8, 4);
-        DarkLorTheme.StyleCombo(_cboWipe);
-        _cboWipe.Items.AddRange(new object[] { "none", "lite", "standard", "deep" });
-        _cboWipe.SelectedIndex = 0;
-        grid.Controls.Add(_cboWipe, 3, 1);
+        _cboWipe.SelectedIndexChanged += (_, _) => UpdatePreservation();
+        ComboField(settings, 0, _lblCountry, _cboCountry);
+        ComboField(settings, 1, _lblCarrier, _cboCarrier);
+        ComboField(settings, 2, _lblSdk, _cboSdk);
+        ComboField(settings, 3, _lblWipe, _cboWipe);
+        _cboWipe.Margin = Padding.Empty;
+        _cboCountry.DropDownWidth = _cboCarrier.DropDownWidth = LogicalToDeviceUnits(260);
 
-        // Row 2: Optional Geo override + Battery simulation
-        grid.Controls.Add(_lblGeoTz, 0, 2);
-        var geoWrap = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1, Margin = new Padding(0, 2, 8, 2), BackColor = DarkLorTheme.BgSurface };
-        geoWrap.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 28f));
-        geoWrap.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 28f));
-        geoWrap.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 44f));
-        _txtLat.Dock = DockStyle.Fill; _txtLat.PlaceholderText = "Lat"; DarkLorTheme.StyleTextBox(_txtLat);
-        _txtLon.Dock = DockStyle.Fill; _txtLon.PlaceholderText = "Lon"; DarkLorTheme.StyleTextBox(_txtLon);
-        _txtTz.Dock = DockStyle.Fill; _txtTz.PlaceholderText = "Timezone (Auto)"; DarkLorTheme.StyleTextBox(_txtTz);
-        geoWrap.Controls.Add(_txtLat, 0, 0);
-        geoWrap.Controls.Add(_txtLon, 1, 0);
-        geoWrap.Controls.Add(_txtTz, 2, 0);
-        grid.Controls.Add(geoWrap, 1, 2);
-
-        grid.Controls.Add(_lblBattery, 2, 2);
-        var batRow = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.LeftToRight, WrapContents = true, BackColor = DarkLorTheme.BgSurface, Margin = new Padding(0, 4, 0, 0) };
-        _numBatteryPct.Minimum = 5; _numBatteryPct.Maximum = 100; _numBatteryPct.Value = 72; _numBatteryPct.Width = 48;
-        _numBatteryPct.BackColor = DarkLorTheme.BgInput; _numBatteryPct.ForeColor = DarkLorTheme.TextPrimary;
-        _numBatteryTemp.Minimum = 20; _numBatteryTemp.Maximum = 45; _numBatteryTemp.Value = 30; _numBatteryTemp.Width = 44;
-        _numBatteryTemp.BackColor = DarkLorTheme.BgInput; _numBatteryTemp.ForeColor = DarkLorTheme.TextPrimary;
-        _chkHideUsb.Text = "Ẩn sạc USB"; _chkHideUsb.Checked = true; DarkLorTheme.StyleCheckBox(_chkHideUsb); _chkHideUsb.Margin = new Padding(6, 3, 0, 0);
-        batRow.Controls.AddRange(new Control[] { DarkLorTheme.MakeMutedLabel("%"), _numBatteryPct, DarkLorTheme.MakeMutedLabel("°C"), _numBatteryTemp, _chkHideUsb });
-        grid.Controls.Add(batRow, 3, 2);
-
-        // Row 3: Farm checkboxes (responsive wrap so nothing clips when window is narrowed!)
-        var chkRow = new FlowLayoutPanel
+        var details = Grid(11, 1);
+        details.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        settings.Controls.Add(details, 0, 2);
+        settings.SetColumnSpan(details, 4);
+        void AddDetail(Control control, SizeType sizing = SizeType.AutoSize, int width = 0)
         {
-            Dock = DockStyle.Fill,
-            FlowDirection = FlowDirection.LeftToRight,
-            WrapContents = true,
-            BackColor = DarkLorTheme.BgSurface,
-            Padding = new Padding(4, 4, 0, 0),
-        };
-        _chkHideDevOptions.Text = "Ẩn Dev Options";
+            int col = details.ColumnStyles.Count;
+            details.ColumnStyles.Add(new ColumnStyle(sizing, width));
+            if (control is Label label)
+            {
+                label.AutoSize = true;
+                label.Dock = DockStyle.None;
+                label.Anchor = AnchorStyles.Left;
+                label.Margin = new Padding(0, 0, 5, 0);
+            }
+            details.Controls.Add(control, col, 0);
+        }
+        void Coordinate(Label label, TextBox field, int width)
+        {
+            AddDetail(label);
+            DarkLorTheme.StyleTextBox(field);
+            AddDetail(new InputFrame(field, horizontalInset: 4) { Margin = new Padding(0, 4, 8, 4) }, SizeType.Percent, width);
+        }
+        Coordinate(_lblLat, _txtLat, 26);
+        Coordinate(_lblLon, _txtLon, 28);
+        Coordinate(_lblTz, _txtTz, 46);
+        AddDetail(_lblBattery);
+        _numBatteryPct.Minimum = 5; _numBatteryPct.Maximum = 100; _numBatteryPct.Value = 72;
+        _numBatteryTemp.Minimum = 20; _numBatteryTemp.Maximum = 45; _numBatteryTemp.Value = 30;
+        foreach (var num in new[] { _numBatteryPct, _numBatteryTemp })
+        {
+            num.Anchor = AnchorStyles.Left | AnchorStyles.Right;
+            num.Margin = new Padding(0, 0, 3, 0);
+            num.Font = DarkLorTheme.UiFont;
+            AddDetail(num, SizeType.Absolute, 55);
+            AddDetail(MakeRightLabel(num == _numBatteryPct ? "%" : "°C"));
+        }
+
+        void Option(CheckBox box, int column, int row)
+        {
+            DarkLorTheme.StyleCheckBox(box);
+            box.Margin = Padding.Empty;
+            box.Anchor = AnchorStyles.Left;
+            settings.Controls.Add(box, column, row);
+        }
+        _chkRandomCarrier.Checked = _chkHideUsb.Checked = true;
         _chkHideDevOptions.Checked = _prefs.HideDeveloperOptions;
-        DarkLorTheme.StyleCheckBox(_chkHideDevOptions);
-        _chkHideDevOptions.Margin = new Padding(0, 2, 10, 0);
         _chkHideDevOptions.CheckedChanged += async (_, _) =>
         {
             _prefs.HideDeveloperOptions = _chkHideDevOptions.Checked;
             _prefs.Save();
-            if (_services != null && SelectedSerial is { Length: > 0 } s && IsHandleCreated)
+            if (_services != null && _fleet.SingleTarget is { Length: > 0 } s && IsHandleCreated)
             {
                 try
                 {
@@ -508,145 +465,100 @@ public sealed class DevicesChangeTab : UserControl
                 }
             }
         };
-        _chkRandomCarrier.Text = "Random nhà mạng"; _chkRandomCarrier.Checked = true; DarkLorTheme.StyleCheckBox(_chkRandomCarrier); _chkRandomCarrier.Margin = new Padding(0, 2, 10, 0);
-        _chkProxyFailClosed.Text = "Fail-closed Proxy"; _chkProxyFailClosed.Checked = true; DarkLorTheme.StyleCheckBox(_chkProxyFailClosed); _chkProxyFailClosed.Margin = new Padding(0, 2, 10, 0);
-        _chkProxyAutoGeo.Text = "Auto Geo IP"; _chkProxyAutoGeo.Checked = true; DarkLorTheme.StyleCheckBox(_chkProxyAutoGeo); _chkProxyAutoGeo.Margin = new Padding(0, 2, 10, 0);
-        _chkProxyOnChange.Text = "Bật Proxy khi Change"; _chkProxyOnChange.Checked = false; DarkLorTheme.StyleCheckBox(_chkProxyOnChange); _chkProxyOnChange.Margin = new Padding(0, 2, 0, 0);
-        chkRow.Controls.AddRange(new Control[] { _chkHideDevOptions, _chkRandomCarrier, _chkProxyFailClosed, _chkProxyAutoGeo, _chkProxyOnChange });
-        grid.Controls.Add(chkRow, 0, 3);
-        grid.SetColumnSpan(chkRow, 4);
+        _chkProxyFailClosed.Checked = _chkProxyAutoGeo.Checked = true;
+        Option(_chkRandomCarrier, 0, 3);
+        Option(_chkProxyAutoGeo, 0, 4);
+        Option(_chkHideUsb, 1, 3);
+        Option(_chkHideDevOptions, 1, 4);
+        Option(_chkProxyOnChange, 2, 3);
+        Option(_chkProxyFailClosed, 2, 4);
 
-        // Right single clean Package Manager card (no duplicate Wipe button!)
-        var pkgCard = new TableLayoutPanel
-        {
-            Dock = DockStyle.Fill,
-            ColumnCount = 1,
-            RowCount = 2,
-            BackColor = DarkLorTheme.BgApp,
-            Padding = new Padding(8, 14, 8, 8),
-            Margin = new Padding(8, 4, 0, 4),
-        };
-        pkgCard.RowStyles.Add(new RowStyle(SizeType.Absolute, 62f));
-        pkgCard.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
-
-        _btnPackageManager.Text = "Package Manager\n(Chọn app Wipe / Gỡ)";
-        _btnPackageManager.Dock = DockStyle.Fill;
-        DarkLorTheme.StyleButton(_btnPackageManager, DarkLorTheme.BgElevated, 174, 58);
-        _btnPackageManager.Font = DarkLorTheme.BoldFont;
-        _btnPackageManager.Click += (_, _) => OpenPackageManager();
-
-        _lblPackageCount.Dock = DockStyle.Fill;
-        _lblPackageCount.TextAlign = ContentAlignment.MiddleCenter;
+        var packages = Grid(1, 2);
+        packages.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        packages.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        packages.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        DarkLorTheme.StyleButton(_btnPackageManager, DarkLorTheme.BgSurface, height: 29);
+        _btnPackageManager.Name = "btnPackageManager";
+        _btnPackageManager.Anchor = AnchorStyles.Left | AnchorStyles.Right;
+        _btnPackageManager.Margin = Padding.Empty;
+        _btnPackageManager.Click += (_, _) => OpenPackageManager(_fleet.SingleTarget);
+        packages.Controls.Add(_btnPackageManager, 0, 0);
+        _lblPackageCount.Anchor = AnchorStyles.None;
+        _lblPackageCount.Margin = Padding.Empty;
+        _lblPackageCount.AutoSize = true;
         _lblPackageCount.ForeColor = DarkLorTheme.TextMuted;
         _lblPackageCount.Font = DarkLorTheme.SmallFont;
-
-        pkgCard.Controls.Add(_btnPackageManager, 0, 0);
-        pkgCard.Controls.Add(_lblPackageCount, 0, 1);
-
-        split.Controls.Add(grid, 0, 0);
-        split.Controls.Add(pkgCard, 1, 0);
-        box.Controls.Add(split);
-        return box;
+        packages.Controls.Add(_lblPackageCount, 0, 1);
+        settings.Controls.Add(packages, 3, 3);
+        settings.SetRowSpan(packages, 2);
     }
 
-    private TableLayoutPanel BuildFilterAndActionsRow()
+    private void BuildQuickInputGroup()
     {
-        var row = new TableLayoutPanel
+        var line = Grid(5, 1);
+        line.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 148));
+        line.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        line.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 99));
+        line.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 99));
+        line.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        line.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        _sendTarget.Font = DarkLorTheme.BoldFont;
+        _sendTarget.ForeColor = DarkLorTheme.TextPrimary;
+        _sendTarget.Margin = new Padding(0, 0, 8, 0);
+        line.Controls.Add(_sendTarget, 0, 0);
+        DarkLorTheme.StyleTextBox(_txtQuickInput);
+        line.Controls.Add(new InputFrame(_txtQuickInput), 1, 0);
+        foreach (var button in new[] { _btnTypeText, _btnOpenLink })
         {
-            Dock = DockStyle.Fill,
-            ColumnCount = 2,
-            RowCount = 1,
-            BackColor = DarkLorTheme.BgApp,
-            Margin = new Padding(0),
-        };
-        row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 41f));
-        row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 59f));
-        row.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
-
-        // LEFT: Editable live-search Device Filter
-        _grpDeviceFilter.Dock = DockStyle.Fill;
-        _grpDeviceFilter.Text = "Bộ lọc thiết bị";
-        _grpDeviceFilter.Padding = new Padding(8, 4, 8, 6);
-        _grpDeviceFilter.Margin = new Padding(0, 0, 6, 0);
-        DarkLorTheme.StyleGroupBox(_grpDeviceFilter);
-        var grpFilter = _grpDeviceFilter;
-
-        var ft = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 4, BackColor = DarkLorTheme.BgSurface };
-        ft.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 68f));
-        ft.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
-        ft.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 88f));
-        ft.RowStyles.Add(new RowStyle(SizeType.Absolute, 32f));
-        ft.RowStyles.Add(new RowStyle(SizeType.Absolute, 32f));
-        ft.RowStyles.Add(new RowStyle(SizeType.Absolute, 32f));
-        ft.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
-
-        ft.Controls.Add(_lblBrand, 0, 0);
-        _cboBrand.Dock = DockStyle.Fill;
-        _cboBrand.Margin = new Padding(2, 4, 4, 4);
-        DarkLorTheme.StyleCombo(_cboBrand);
-        ft.Controls.Add(_cboBrand, 1, 0);
-
-        _btnOpenCatalog.Text = "Danh mục";
-        _btnOpenCatalog.Dock = DockStyle.Fill;
-        _btnOpenCatalog.Margin = new Padding(2, 3, 0, 3);
-        DarkLorTheme.StyleButton(_btnOpenCatalog, DarkLorTheme.BgElevated, 84, 26);
-        _btnOpenCatalog.Click += (_, _) => OpenCatalogBrowser();
-        ft.Controls.Add(_btnOpenCatalog, 2, 0);
-
-        ft.Controls.Add(_lblModel, 0, 1);
-        _cboModel.Dock = DockStyle.Fill;
-        _cboModel.Margin = new Padding(2, 4, 0, 4);
-        DarkLorTheme.StyleCombo(_cboModel);
-        ft.Controls.Add(_cboModel, 1, 1);
-        ft.SetColumnSpan(_cboModel, 2);
-
-        ft.Controls.Add(_lblOs, 0, 2);
-        _cboOs.Dock = DockStyle.Fill;
-        _cboOs.Margin = new Padding(2, 4, 0, 4);
-        DarkLorTheme.StyleCombo(_cboOs);
-        ft.Controls.Add(_cboOs, 1, 2);
-        ft.SetColumnSpan(_cboOs, 2);
-
-        _lblFilterMatch.Dock = DockStyle.Fill;
-        _lblFilterMatch.ForeColor = DarkLorTheme.AccentGreen;
-        _lblFilterMatch.Font = DarkLorTheme.SmallFont;
-        _lblFilterMatch.TextAlign = ContentAlignment.MiddleLeft;
-        _lblFilterMatch.Padding = new Padding(4, 2, 0, 0);
-        ft.Controls.Add(_lblFilterMatch, 0, 3);
-        ft.SetColumnSpan(_lblFilterMatch, 3);
-
-        grpFilter.Controls.Add(ft);
-
-        // RIGHT: Clean 5-button core Actions grid (SIM/Location/Battery live in right-click Context Menu)
-        _grpActions.Dock = DockStyle.Fill;
-        _grpActions.Text = "Thao tác";
-        _grpActions.Padding = new Padding(10, 8, 10, 8);
-        _grpActions.Margin = new Padding(6, 0, 0, 0);
-        DarkLorTheme.StyleGroupBox(_grpActions);
-        var grpAct = _grpActions;
-
-        var actGrid = new TableLayoutPanel
-        {
-            Dock = DockStyle.Fill,
-            ColumnCount = 6,
-            RowCount = 2,
-            BackColor = DarkLorTheme.BgSurface,
-        };
-        for (int c = 0; c < 6; c++) actGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 16.666f));
-        actGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 50f));
-        actGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 50f));
-
-        Button PrepAction(Button b, string text, Color bg)
-        {
-            b.Text = text;
-            b.Dock = DockStyle.Fill;
-            b.Margin = new Padding(4);
-            DarkLorTheme.StyleButton(b, bg, 120, 42);
-            b.Font = DarkLorTheme.BoldFont;
-            return b;
+            DarkLorTheme.StyleButton(button, DarkLorTheme.BgSurface, 92, 28);
+            button.Anchor = AnchorStyles.Right;
+            button.Margin = Padding.Empty;
         }
+        line.Controls.Add(_btnTypeText, 2, 0);
+        line.Controls.Add(_btnOpenLink, 3, 0);
+        _btnOpenLink.Click += async (_, _) => await OpenQuickLinkAsync();
+        _btnTypeText.Click += async (_, _) => await SendQuickTextAsync();
+        _chkUseAdbKeyboard.Checked = true;
+        DarkLorTheme.StyleCheckBox(_chkUseAdbKeyboard);
+        _chkUseAdbKeyboard.Font = DarkLorTheme.SmallFont;
+        _chkUseAdbKeyboard.Anchor = AnchorStyles.Left;
+        _chkUseAdbKeyboard.Margin = new Padding(10, 0, 0, 0);
+        line.Controls.Add(_chkUseAdbKeyboard, 4, 0);
+        _grpQuickInput.Controls.Add(line);
+    }
 
-        PrepAction(_btnRandomPreview, "Random Device", DarkLorTheme.BgElevated);
+    private void BuildActionBar()
+    {
+        var buttons = Grid(3, 2);
+        for (int column = 0; column < 3; column++)
+            buttons.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f / 3));
+        buttons.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
+        buttons.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
+
+        void Add(Button button, int column, int row)
+        {
+            DarkLorTheme.StyleButton(button, button == _btnChange ? DarkLorTheme.AccentBlue : DarkLorTheme.BgSurface);
+            if (button == _btnChangeFactory || button == _btnChangeWipe) DarkLorTheme.StyleDestructive(button);
+            button.Dock = DockStyle.Fill;
+            button.Margin = new Padding(column == 0 ? 0 : 4, 4, column == 2 ? 0 : 4, 4);
+            button.TabIndex = row * 3 + column;
+            buttons.Controls.Add(button, column, row);
+        }
+        _btnOpenCatalog.Name = "openCatalog";
+        _btnRandomPreview.Name = "previewProfile";
+        _btnChange.Name = "applyProfile";
+        Add(_btnOpenCatalog, 0, 0);
+        Add(_btnRandomPreview, 1, 0);
+        Add(_btnChange, 2, 0);
+        Add(_btnRandomChange, 0, 1);
+        Add(_btnChangeWipe, 1, 1);
+        Add(_btnChangeFactory, 2, 1);
+        _grpActions.Controls.Add(buttons);
+        _preservation.TextAlign = ContentAlignment.MiddleRight;
+        _preservation.AutoEllipsis = true;
+        _preservation.Font = DarkLorTheme.SmallFont;
+        _grpActions.AddAccessory(_preservation, 258);
+        _btnOpenCatalog.Click += (_, _) => OpenCatalogBrowser();
         _btnRandomPreview.Click += (_, _) =>
         {
             if (IsBusy) return;
@@ -660,91 +572,201 @@ public sealed class DevicesChangeTab : UserControl
             }
         };
 
-        PrepAction(_btnChange, "Change Device", DarkLorTheme.AccentBlue);
-        _btnChange.Click += async (_, _) => await ChangeAsync();
+        _btnChange.Click += async (_, _) => await RequestChangeAsync();
+        _btnRandomChange.Click += async (_, _) => await RequestChangeAsync(randomFresh: true);
+        _btnChangeWipe.Click += async (_, _) => await RequestChangeAsync(wipeOverride: "standard");
+        _btnChangeFactory.Click += async (_, _) => await RequestChangeAsync(wipeOverride: "factory_reset");
+    }
 
-        PrepAction(_btnRandomChange, "Random + Change", DarkLorTheme.AccentGreen);
-        _btnRandomChange.Click += async (_, _) => await ChangeWithOverrideAsync(randomFresh: true, deepWipe: false);
+    internal async Task RequestChangeAsync(string? rowSerial = null, bool randomFresh = false, string? wipeOverride = null)
+    {
+        IReadOnlyList<string> selected = rowSerial == null ? _fleet.CheckedSerials : [rowSerial];
+        if (IsBusy || selected.Count == 0 || _services == null) return;
+        var mode = wipeOverride ?? SelectedWipeMode;
+        var wipe = _prefs.WipePackages.Count;
+        var remove = _prefs.UninstallPackages.Count;
+        if (mode != "none" || wipe + remove > 0)
+        {
+            var prompt = IsVi
+                ? $"Đổi thông tin trên {selected.Count} thiết bị?\nChế độ xóa dữ liệu: {ChoiceLabel(mode)}."
+                : $"Change info on {selected.Count} device(s)?\nData wipe: {ChoiceLabel(mode)}.";
+            if (mode == "factory_reset")
+                prompt += IsVi
+                    ? "\nCẢNH BÁO: Factory sẽ GỠ SẠCH ứng dụng cài thêm, XÓA TOÀN BỘ /sdcard, tài khoản Google & GMS."
+                    : "\nWARNING: Factory reset UNINSTALLS all 3rd-party apps and WIPES /sdcard, accounts & GMS.";
+            if (wipe + remove > 0)
+                prompt += IsVi ? $"\nXóa dữ liệu của {wipe} ứng dụng và gỡ {remove} ứng dụng."
+                               : $"\nClear data for {wipe} apps and uninstall {remove} apps.";
+            prompt += "\n\n" + string.Join(Environment.NewLine, selected.Take(8));
+            if (selected.Count > 8) prompt += IsVi ? $"\nVà {selected.Count - 8} thiết bị khác." : $"\nAnd {selected.Count - 8} more.";
+            if (MessageBox.Show(FindForm(), prompt, IsVi ? "Xác nhận xóa dữ liệu" : "Confirm data wipe",
+                    MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+                return;
+        }
+        if (IsDisposed || IsBusy) return;
+        bool sameTargets = rowSerial == null
+            ? selected.SequenceEqual(_fleet.CheckedSerials, StringComparer.OrdinalIgnoreCase)
+            : _fleet.DeviceRows.Contains(rowSerial, StringComparer.OrdinalIgnoreCase);
+        if (sameTargets) await ChangeBatchAsync(selected, randomFresh, deepWipe: false, wipeModeOverride: mode);
+    }
 
-        PrepAction(_btnChangeWipe, "Change + Wipe", DarkLorTheme.AccentAmber);
-        _btnChangeWipe.Click += async (_, _) => await ChangeBatchAsync(_fleet.CheckedSerials, randomFresh: false, deepWipe: false, wipeModeOverride: "standard");
+    // Native list items remain readable to screen readers. Only stable keys reach the device.
+    private static string ChoiceLabel(string value) => value switch
+    {
+        "none" => IsVi ? "Không xóa" : "Keep data",
+        "lite" => IsVi ? "Xóa nhẹ" : "Light wipe",
+        "standard" => IsVi ? "Tiêu chuẩn" : "Standard",
+        "deep" => IsVi ? "Xóa sâu" : "Deep wipe",
+        "factory_reset" => IsVi ? "Factory (gỡ toàn bộ app + /sdcard)" : "Factory reset (clean)",
+        "strict_match" => IsVi ? "Khớp chính xác" : "Exact match",
+        "upward_safe" => IsVi ? "Tương thích" : "Compatible",
+        "pin_a13" => IsVi ? "Cố định Android 13" : "Pin Android 13",
+        _ => value,
+    };
 
-        PrepAction(_btnChangeFactory, "Change + Factory", DarkLorTheme.AccentRed);
-        _btnChangeFactory.Click += async (_, _) => await ChangeWithOverrideAsync(randomFresh: false, deepWipe: true);
+    private void LocalizeModes()
+    {
+        static void SetOptions(ComboBox box, string[] modes)
+        {
+            int index = Math.Max(0, box.SelectedIndex);
+            box.Items.Clear();
+            box.Items.AddRange(modes.Select(ChoiceLabel).ToArray());
+            box.SelectedIndex = index;
+        }
+        static void SetDefaultLabel(ComboBox box, string label, bool isDefault)
+        {
+            // Native combo boxes can match “All” to the first brand starting with it.
+            // Change the actual option before selecting it, including when the page is hidden.
+            if (box.Items.Count > 0 && box.Items[0] is string first &&
+                (NormalizeFilter(first).Length == 0 || IsRandomCarrier(first)))
+                box.Items[0] = label;
+            if (!isDefault) return;
+            var exact = box.Items.IndexOf(label);
+            if (exact >= 0) box.SelectedIndex = exact;
+            else WriteComboText(box, label);
+        }
+        bool previous = _suppressFilterEvents;
+        _suppressFilterEvents = true;
+        try
+        {
+            SetOptions(_cboSdk, SdkModes);
+            SetOptions(_cboWipe, WipeModes);
+            foreach (var box in new[] { _cboBrand, _cboModel, _cboOs })
+                SetDefaultLabel(box, AllLabel, NormalizeFilter(box.Text).Length == 0);
+            SetDefaultLabel(_cboCarrier, RandomLabel, IsRandomCarrier(_cboCarrier.Text));
+        }
+        finally { _suppressFilterEvents = previous; }
+    }
 
-        actGrid.Controls.Add(_btnRandomPreview, 0, 0);
-        actGrid.SetColumnSpan(_btnRandomPreview, 2);
-        actGrid.Controls.Add(_btnChange, 2, 0);
-        actGrid.SetColumnSpan(_btnChange, 2);
-        actGrid.Controls.Add(_btnRandomChange, 4, 0);
-        actGrid.SetColumnSpan(_btnRandomChange, 2);
-        actGrid.Controls.Add(_btnChangeWipe, 0, 1);
-        actGrid.SetColumnSpan(_btnChangeWipe, 3);
-        actGrid.Controls.Add(_btnChangeFactory, 3, 1);
-        actGrid.SetColumnSpan(_btnChangeFactory, 3);
-
-        grpAct.Controls.Add(actGrid);
-
-        row.Controls.Add(grpFilter, 0, 0);
-        row.Controls.Add(grpAct, 1, 0);
-        return row;
+    private void UpdatePreservation()
+    {
+        var keep = SelectedWipeMode == "none";
+        _preservation.Text = keep ? (IsVi ? "Không xóa dữ liệu" : "Keep data")
+            : (IsVi ? $"Đang chọn · {ChoiceLabel(SelectedWipeMode)}" : $"Selected · {ChoiceLabel(SelectedWipeMode)}");
+        if (keep && _fleet.CheckedSerials.Count == 0)
+            _preservation.Text = IsVi ? "Chọn máy để bắt đầu" : "Select a device to start";
+        if (keep && (_prefs.WipePackages.Count > 0 || _prefs.UninstallPackages.Count > 0))
+            _preservation.Text = IsVi ? "Kiểm tra danh sách ứng dụng" : "Review the app list";
+        _preservation.ForeColor = keep ? DarkLorTheme.TextMuted : DarkLorTheme.Danger;
     }
 
     public void ApplyLocalization()
     {
-        var isVi = Strings.CurrentCulture.StartsWith("vi", StringComparison.OrdinalIgnoreCase);
-        _grpDeviceInfo.Text = isVi ? "Thông tin thiết bị" : "Device Information";
-        _grpQuickInput.Text = "Text · URL · ADB Keyboard";
-        _txtQuickInput.PlaceholderText = isVi
-            ? "Nhập text cần gõ vào điện thoại hoặc dán link URL (https://...)..."
-            : "Enter text to type on device or paste URL (https://...)...";
-        _chkUseAdbKeyboard.Text = isVi
-            ? "Use ADB Keyboard (hỗ trợ Unicode/tiếng Việt)"
-            : "Use ADB Keyboard (Unicode support)";
-        _btnTypeText.Text = isVi ? "Gõ chữ" : "Type Text";
-        _btnOpenLink.Text = isVi ? "Mở Link" : "Open Link";
-
-        _grpPhoneSettings.Text = isVi ? "Cài đặt thiết bị" : "Phone Settings";
-        _lblCountry.Text = isVi ? "Quốc gia" : "Country";
-        _lblCarrier.Text = isVi ? "Nhà mạng" : "Carrier";
-        _lblSdk.Text = "SDK Mode";
-        _lblWipe.Text = "Wipe";
-        _lblGeoTz.Text = isVi ? "Vị trí / TZ" : "Location / TZ";
-        _lblBattery.Text = isVi ? "Pin giả lập" : "Sim Battery";
-        _chkHideUsb.Text = isVi ? "Ẩn sạc USB" : "Hide USB";
-        _chkHideDevOptions.Text = isVi ? "Ẩn Dev Options" : "Hide Dev Options";
-        _chkRandomCarrier.Text = isVi ? "Random nhà mạng" : "Random Carrier";
-        _chkProxyFailClosed.Text = "Fail-closed Proxy";
-        _chkProxyAutoGeo.Text = "Auto Geo IP";
-        _chkProxyOnChange.Text = isVi ? "Bật Proxy khi Change" : "Proxy on Change";
-        _btnPackageManager.Text = isVi
-            ? "Package Manager\n(Chọn app Wipe / Gỡ)"
-            : "Package Manager\n(Select Wipe / Uninstall)";
-
-        _grpDeviceFilter.Text = isVi ? "Bộ lọc thiết bị" : "Device Filter";
-        _lblBrand.Text = isVi ? "Hãng" : "Brand";
-        _lblModel.Text = "Model";
-        _lblOs.Text = "Android";
-        _btnOpenCatalog.Text = isVi ? "Danh mục" : "Catalog";
-
-        _grpActions.Text = isVi ? "Thao tác" : "Actions";
-        _btnRandomPreview.Text = "Random Device";
-        _btnChange.Text = "Change Device";
-        _btnRandomChange.Text = "Random + Change";
-        _btnChangeWipe.Text = "Change + Wipe";
-        _btnChangeFactory.Text = "Change + Factory";
+        bool vi = IsVi;
+        _grpDeviceInfo.Text = vi ? "Thông tin hồ sơ" : "Profile details";
+        foreach (var (label, field, vietnamese, english) in _infoLabels)
+            field.AccessibleName = label.Text = vi ? vietnamese : english;
+        _infoLat.AccessibleName = _txtLat.AccessibleName = vi ? "Vĩ độ" : "Latitude";
+        _infoLon.AccessibleName = _txtLon.AccessibleName = vi ? "Kinh độ" : "Longitude";
+        _txtTz.AccessibleName = vi ? "Múi giờ" : "Time zone";
+        _grpDeviceFilter.Text = vi ? "Bộ lọc" : "Filters";
+        _lblBrand.Text = _cboBrand.AccessibleName = vi ? "Hãng" : "Brand";
+        _lblModel.Text = _cboModel.AccessibleName = vi ? "Dòng máy" : "Model";
+        _lblOs.Text = _cboOs.AccessibleName = "Android";
+        _btnOpenCatalog.Text = vi ? "Danh mục" : "Catalog";
+        _tips.SetToolTip(_cboBrand, vi ? "Phân tách nhiều hãng bằng dấu phẩy" : "Separate multiple brands with commas");
+        _lblCountry.Text = _cboCountry.AccessibleName = vi ? "Quốc gia" : "Country";
+        _lblCarrier.Text = _cboCarrier.AccessibleName = vi ? "Nhà mạng" : "Carrier";
+        _lblSdk.Text = _cboSdk.AccessibleName = vi ? "Chế độ SDK" : "SDK mode";
+        _lblWipe.Text = _cboWipe.AccessibleName = vi ? "Xóa dữ liệu" : "Wipe mode";
+        _grpPhoneSettings.AccessibleName = vi ? "Cài đặt thiết bị" : "Device settings";
+        _lblLat.Text = vi ? "Vĩ độ" : "Lat.";
+        _lblLon.Text = vi ? "Kinh độ" : "Lon.";
+        _lblTz.Text = _txtTz.AccessibleName;
+        foreach (var field in new[] { _txtLat, _txtLon, _txtTz })
+        {
+            field.PlaceholderText = vi ? "Tự động" : "Auto";
+            _tips.SetToolTip(field, vi ? "Dùng khi tạo hồ sơ mới. Để trống để chọn tự động."
+                : "Used for new profiles. Leave empty for automatic selection.");
+        }
+        _lblBattery.Text = vi ? "Pin" : "Battery";
+        _numBatteryPct.AccessibleName = vi ? "Mức pin (%)" : "Battery level (%)";
+        _numBatteryTemp.AccessibleName = vi ? "Nhiệt độ (°C)" : "Temperature (°C)";
+        _chkHideUsb.Text = vi ? "Ẩn sạc USB" : "Hide USB";
+        _chkHideDevOptions.Text = vi ? "Ẩn tùy chọn nhà phát triển" : "Hide developer options";
+        _chkRandomCarrier.Text = vi ? "Nhà mạng ngẫu nhiên" : "Random carrier";
+        _chkProxyFailClosed.Text = vi ? "Chặn khi mất proxy" : "Block if proxy fails";
+        _chkProxyAutoGeo.Text = vi ? "Vị trí theo IP" : "Location from IP";
+        _chkProxyOnChange.Text = vi ? "Bật proxy khi đổi" : "Proxy on change";
+        _btnPackageManager.Text = vi ? "Quản lý ứng dụng" : "Package Manager";
+        _grpQuickInput.AccessibleName = vi ? "Gửi đến điện thoại" : "Send to phone";
+        _txtQuickInput.AccessibleName = vi ? "Nội dung gửi" : "Content to send";
+        _txtQuickInput.PlaceholderText = vi ? "Nhập văn bản hoặc dán đường dẫn…" : "Enter text or paste a link…";
+        _chkUseAdbKeyboard.Text = vi ? "Bàn phím ADB" : "ADB keyboard";
+        _tips.SetToolTip(_chkUseAdbKeyboard, vi ? "Hỗ trợ nhập tiếng Việt và Unicode" : "Supports Unicode input");
+        _btnTypeText.Text = vi ? "Gõ văn bản" : "Type text";
+        _btnOpenLink.Text = vi ? "Mở liên kết" : "Open link";
+        _btnRandomPreview.Text = vi ? "Xem trước" : "Preview";
+        _tips.SetToolTip(_btnRandomPreview, vi ? "Tạo một mẫu ngẫu nhiên theo bộ lọc" : "Preview a random profile matching the filters");
+        _grpActions.Text = vi ? "Thao tác" : "Actions";
+        _btnChange.Text = vi ? "Đổi thông tin" : "Change info";
+        _btnRandomChange.Text = vi ? "Đổi ngẫu nhiên" : "Random + Change";
+        _btnChangeWipe.Text = vi ? "Đổi + Wipe" : "Change + Wipe";
+        _btnChangeFactory.Text = vi ? "Đổi + Factory" : "Change + Factory";
+        _tips.SetToolTip(_btnRandomChange, vi ? "Tạo hồ sơ mới và áp dụng ngay theo chế độ xóa đã chọn."
+            : "Generate a new profile and apply it using the selected wipe mode.");
+        _tips.SetToolTip(_btnChangeWipe, vi ? "Đổi thông tin và xóa dữ liệu tiêu chuẩn (giữ app đã cài)." : "Change info with a standard wipe (keeps installed apps).");
+        _tips.SetToolTip(_btnChangeFactory, vi ? "Đổi thông tin và reset như máy mới: gỡ app cài thêm, xóa /sdcard, GMS & tài khoản." : "Change info with factory reset: uninstall 3rd-party apps, wipe /sdcard, GMS & accounts.");
+        LocalizeModes();
+        UpdatePreservation();
+        UpdatePackageBadge();
         UpdateMatchCounter();
+        RefreshTargetControls();
     }
 
-    private static Label MakeRightLabel(string text)
+    internal void ClearUnfocusedSelections()
     {
-        var l = DarkLorTheme.MakeMutedLabel(text);
-        l.AutoSize = false;
-        l.Dock = DockStyle.Fill;
-        l.TextAlign = ContentAlignment.MiddleRight;
-        l.Padding = new Padding(0, 0, 6, 0);
-        return l;
+        foreach (var combo in new[] { _cboBrand, _cboModel, _cboOs, _cboCountry, _cboCarrier })
+            if (combo.IsHandleCreated && !combo.Focused) combo.Select(0, 0);
     }
+
+    private void RefreshTargetControls()
+    {
+        if (IsDisposed) return;
+        var targets = _fleet.CheckedSerials;
+        bool available = _services != null && targets.Count > 0 && !IsBusy;
+        _btnChange.Enabled = _btnRandomChange.Enabled = _btnChangeWipe.Enabled = _btnChangeFactory.Enabled = available;
+        _btnTypeText.Enabled = _btnOpenLink.Enabled = available && targets.Count == 1
+            && !string.IsNullOrWhiteSpace(_txtQuickInput.Text);
+        _btnChange.Text = targets.Count > 1
+            ? (IsVi ? $"Đổi {targets.Count} thiết bị" : $"Change {targets.Count} devices")
+            : (IsVi ? "Đổi thông tin" : "Change info");
+        _sendTarget.Text = targets.Count switch
+        {
+            0 => IsVi ? "Gửi nhanh" : "Quick send",
+            1 => (IsVi ? "Gửi · " : "To · ") + targets[0],
+            _ => IsVi ? "Chọn một máy" : "Select one device",
+        };
+        _tips.SetToolTip(_sendTarget, _sendTarget.Text);
+        UpdatePreservation();
+    }
+
+    private static Label MakeRightLabel(string text) => new()
+    {
+        Text = text, Dock = DockStyle.Fill, AutoEllipsis = true, UseMnemonic = false,
+        TextAlign = ContentAlignment.MiddleLeft, Margin = Padding.Empty,
+        ForeColor = DarkLorTheme.TextMuted, Font = DarkLorTheme.SmallFont,
+    };
 
     public void ReplaceCatalog(IReadOnlyList<DeviceCatalogEntry> auditedDevices)
     {
@@ -763,24 +785,22 @@ public sealed class DevicesChangeTab : UserControl
             .Select(d => d.Brand)
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .OrderBy(b => b, StringComparer.OrdinalIgnoreCase)
-            .Prepend("All")
             .ToArray();
 
         var allOses = _catalog.Devices
             .Select(d => d.Release)
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .OrderByDescending(r => int.TryParse(r, out var n) ? n : 0)
-            .Prepend("All")
             .ToArray();
 
         // Editable live-search + multi-token Brand/Model/OS ComboBoxes (MiChanger parity!)
-        _cboBrand.Text = "All";
-        ComboSearchHelper.Attach(_cboBrand, () => allBrands, multiToken: true, maxSuggestions: 100);
+        _cboBrand.Text = AllLabel;
+        ComboSearchHelper.Attach(_cboBrand, () => allBrands.Prepend(AllLabel), multiToken: true, maxSuggestions: 100);
 
-        _cboOs.Text = "All";
-        ComboSearchHelper.Attach(_cboOs, () => allOses, multiToken: true, maxSuggestions: 20);
+        _cboOs.Text = AllLabel;
+        ComboSearchHelper.Attach(_cboOs, () => allOses.Prepend(AllLabel), multiToken: true, maxSuggestions: 20);
 
-        _cboModel.Text = "All";
+        _cboModel.Text = AllLabel;
         ComboSearchHelper.Attach(_cboModel, () =>
         {
             var scoped = _catalog.FilterDevices(NormalizeFilter(_cboBrand.Text), null, NormalizeFilter(_cboOs.Text));
@@ -790,7 +810,7 @@ public sealed class DevicesChangeTab : UserControl
                     : $"{d.Model} — {d.MarketName}")
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .OrderBy(x => x, StringComparer.OrdinalIgnoreCase)
-                .Prepend("All");
+                .Prepend(AllLabel);
         }, multiToken: false, maxSuggestions: 120);
 
         _cboBrand.TextChanged += (_, _) => { if (!_suppressFilterEvents) { _stagedPreviewProfile = null; UpdateMatchCounter(); } };
@@ -822,7 +842,7 @@ public sealed class DevicesChangeTab : UserControl
         _cboCountry.Text = _isoToCountryDisplay.TryGetValue("us", out var usDisp) ? usDisp : "US — United States";
         ComboSearchHelper.Attach(_cboCountry, () => countryDisplays, multiToken: false, maxSuggestions: 250);
 
-        _cboCarrier.Text = "Random";
+        _cboCarrier.Text = RandomLabel;
         ComboSearchHelper.Attach(_cboCarrier, () =>
         {
             var iso = ResolveCountryIso(_cboCountry.Text);
@@ -831,23 +851,35 @@ public sealed class DevicesChangeTab : UserControl
                 .Select(c => c.CarrierName)
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .OrderBy(n => n, StringComparer.OrdinalIgnoreCase)
-                .Prepend("Random");
+                .Prepend(RandomLabel);
         }, multiToken: false, maxSuggestions: 150);
 
         _cboCountry.TextChanged += (_, _) =>
         {
             if (!_suppressFilterEvents) _stagedPreviewProfile = null;
-            if (_chkRandomCarrier.Checked) _cboCarrier.Text = "Random";
+            if (_chkRandomCarrier.Checked) _cboCarrier.Text = RandomLabel;
         };
         _cboCarrier.TextChanged += (_, _) =>
         {
-            if (!_suppressFilterEvents) _stagedPreviewProfile = null;
+            if (_suppressFilterEvents) return;
+            _stagedPreviewProfile = null;
+            if (!string.IsNullOrWhiteSpace(_cboCarrier.Text))
+                _chkRandomCarrier.Checked = IsRandomCarrier(_cboCarrier.Text);
+        };
+        _chkRandomCarrier.CheckedChanged += (_, _) =>
+        {
+            if (_suppressFilterEvents) return;
+            _stagedPreviewProfile = null;
+            if (_chkRandomCarrier.Checked) _cboCarrier.Text = RandomLabel;
+            else if (IsRandomCarrier(_cboCarrier.Text)) _cboCarrier.Text = "";
         };
     }
 
-    public void OpenPackageManager()
+    public void OpenPackageManager() => OpenPackageManager(_fleet.SingleTarget);
+
+    internal void OpenPackageManager(string? target)
     {
-        using var dlg = new PackageManagerForm(_services, SelectedSerial ?? string.Empty, _prefs);
+        using var dlg = new PackageManagerForm(_services, target ?? string.Empty, _prefs);
         dlg.ShowDialog(FindForm());
         UpdatePackageBadge();
     }
@@ -877,28 +909,39 @@ public sealed class DevicesChangeTab : UserControl
 
     public void UpdatePackageBadge()
     {
-        _lblPackageCount.Text = $"Wipe: {_prefs.WipePackages.Count} · Uninstall: {_prefs.UninstallPackages.Count}";
+        UpdatePreservation();
+        var wipe = _prefs.WipePackages.Count;
+        var remove = _prefs.UninstallPackages.Count;
+        _lblPackageCount.Visible = wipe + remove > 0;
+        _lblPackageCount.Text = IsVi ? $"Xóa {wipe} · Gỡ {remove}" : $"Clear {wipe} · Uninstall {remove}";
     }
 
     private void UpdateMatchCounter()
     {
+        _tips.SetToolTip(_cboModel, NormalizeFilter(_cboModel.Text));
         if (_catalog == null)
         {
-            _lblFilterMatch.Text = "Không tải được catalog.";
+            _lblFilterMatch.Text = IsVi ? "Thiếu danh mục" : "No catalog";
             return;
         }
         var matches = _catalog.FilterDevices(NormalizeFilter(ReadComboText(_cboBrand)), NormalizeFilter(ReadComboText(_cboModel)), NormalizeFilter(ReadComboText(_cboOs)));
         var brandCount = matches.Select(d => d.Brand).Distinct(StringComparer.OrdinalIgnoreCase).Count();
         _lblFilterMatch.Text = matches.Count > 0
-            ? $"Khớp: {matches.Count:N0} máy · {brandCount} hãng (có thể gõ nhiều hãng bằng dấu ,)"
-            : "Không có máy nào khớp bộ lọc — sửa lại Brand / Model / OS";
-        _lblFilterMatch.ForeColor = matches.Count > 0 ? DarkLorTheme.AccentGreen : DarkLorTheme.AccentRed;
+            ? (IsVi ? $"{matches.Count:N0} mẫu · {brandCount} hãng" : $"{matches.Count:N0} {(matches.Count == 1 ? "model" : "models")}")
+            : (IsVi ? "Không khớp" : "No matches");
+        _lblFilterMatch.ForeColor = matches.Count > 0 ? DarkLorTheme.TextMuted : DarkLorTheme.Danger;
     }
+
+    private static string AllLabel => IsVi ? "Tất cả" : "All";
+    private static string RandomLabel => IsVi ? "Ngẫu nhiên" : "Random";
+    private static bool IsRandomCarrier(string value) => value.Equals("Random", StringComparison.OrdinalIgnoreCase)
+        || value.Equals("Ngẫu nhiên", StringComparison.OrdinalIgnoreCase);
 
     private static string NormalizeFilter(string? raw)
     {
         var t = (raw ?? string.Empty).Trim();
-        if (t.Length == 0 || t.Equals("All", StringComparison.OrdinalIgnoreCase) || t == "*")
+        if (t.Length == 0 || t.Equals("All", StringComparison.OrdinalIgnoreCase)
+            || t.Equals("Tất cả", StringComparison.OrdinalIgnoreCase) || t == "*")
             return string.Empty;
         return t;
     }
@@ -930,11 +973,11 @@ public sealed class DevicesChangeTab : UserControl
         var model = ignoreModel ? string.Empty : NormalizeFilter(ReadComboText(_cboModel));
         var os = NormalizeFilter(ReadComboText(_cboOs));
         var carrierRaw = ReadComboText(_cboCarrier).Trim();
-        var carrier = (_chkRandomCarrier.Checked || string.IsNullOrEmpty(carrierRaw) || carrierRaw.Equals("Random", StringComparison.OrdinalIgnoreCase))
+        var carrier = (_chkRandomCarrier.Checked || string.IsNullOrEmpty(carrierRaw) || IsRandomCarrier(carrierRaw))
             ? null
             : carrierRaw;
 
-        ProfileCoherenceGenerator.TryParseSdkSpoofMode(ReadComboText(_cboSdk), out var sdkMode);
+        ProfileCoherenceGenerator.TryParseSdkSpoofMode(SelectedSdkMode, out var sdkMode);
         double? lat = double.TryParse(_txtLat.Text.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var lv) ? lv : null;
         double? lon = double.TryParse(_txtLon.Text.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var ov) ? ov : null;
         var tz = string.IsNullOrWhiteSpace(_txtTz.Text) ? null : _txtTz.Text.Trim();
@@ -1038,14 +1081,13 @@ public sealed class DevicesChangeTab : UserControl
         if (IsDisposed) return;
         Control[] controls =
         [
-            _btnRandomPreview, _btnChange, _btnChangeWipe, _btnRandomChange,
-            _btnChangeFactory,
-            _btnPackageManager, _btnOpenCatalog, _btnTypeText, _btnOpenLink,
-            _cboBrand, _cboModel, _cboOs, _cboCountry, _cboCarrier, _cboSdk, _cboWipe,
+            _btnRandomPreview, _grpPhoneSettings, _btnOpenCatalog, _btnTypeText, _btnOpenLink,
+            _cboBrand, _cboModel, _cboOs,
         ];
         foreach (var c in controls)
             c.Enabled = !busy;
         _fleet.SetOperationLocked(busy);
+        RefreshTargetControls();
     }
 
     private void DisplayProfile(ProfileV1 p)
@@ -1053,7 +1095,7 @@ public sealed class DevicesChangeTab : UserControl
         _infoBrand.Text = p.Build.Brand;
         _infoModel.Text = p.Build.Model;
         _infoMarket.Text = string.IsNullOrWhiteSpace(p.Build.MarketName) ? p.Build.Device : $"{p.Build.MarketName} ({p.Build.Device})";
-        _infoOs.Text = $"Android {p.Build.Release} (SDK {p.Build.Sdk}) · {ProfileCoherenceGenerator.FormatSdkSpoofMode(p.Build.SdkSpoofMode)}";
+        _infoOs.Text = $"Android {p.Build.Release} (SDK {p.Build.Sdk})";
         _infoImei.Text = p.Telephony.Imei0;
         _infoSimCode.Text = $"{p.Telephony.SimOperatorNumeric} ({p.Telephony.SimOperatorName})";
         _infoIccid.Text = p.Telephony.Iccid;
@@ -1074,15 +1116,19 @@ public sealed class DevicesChangeTab : UserControl
     public Task<OperationResult?> ChangeSingleAsync(string serial, bool randomFresh, bool deepWipe)
         => ChangeBatchAsync([serial], randomFresh, deepWipe);
 
-    public Task<OperationResult?> ChangeWithOverrideAsync(bool randomFresh, bool deepWipe)
-        => ChangeBatchAsync(_fleet.CheckedSerials, randomFresh, deepWipe);
+    public Task<OperationResult?> ChangeWithOverrideAsync(bool randomFresh, bool deepWipe, string? wipeModeOverride = null)
+        => ChangeBatchAsync(_fleet.CheckedSerials, randomFresh, deepWipe, wipeModeOverride);
 
     public async Task<OperationResult?> ChangeBatchAsync(IReadOnlyList<string> serials, bool randomFresh, bool deepWipe, string? wipeModeOverride = null)
     {
-        if (_services == null) return null;
+        if (_services == null)
+        {
+            SetOutcomeStatus(IsVi ? "Chế độ chỉ xem. Chưa có cấu hình kết nối." : "View only. Connection settings unavailable.", DarkLorTheme.Warning);
+            return null;
+        }
         if (serials.Count == 0)
         {
-            SetOutcomeStatus("Chưa có thiết bị USB nào được chọn.", DarkLorTheme.AccentAmber);
+            SetOutcomeStatus(IsVi ? "Hãy chọn thiết bị trước." : "Select a device first.", DarkLorTheme.AccentAmber);
             return null;
         }
         if (!TryEnterBusy())
@@ -1096,7 +1142,7 @@ public sealed class DevicesChangeTab : UserControl
                 _stagedPreviewProfile = null;
 
             OperationResult? lastResult = null;
-            var selectedWipe = ReadComboText(_cboWipe);
+            var selectedWipe = SelectedWipeMode;
             var wipeMode = !string.IsNullOrWhiteSpace(wipeModeOverride)
                 ? wipeModeOverride
                 : (deepWipe ? "deep" : (selectedWipe.Length > 0 ? selectedWipe : "none"));
@@ -1111,29 +1157,34 @@ public sealed class DevicesChangeTab : UserControl
                 var rowProxy = _fleet.GetProxyForSerial(serial);
                 var proxyAction = ProxyAction.Keep;
                 ProxySpec? proxySpec = null;
-                if (_chkProxyOnChange.Checked && !string.IsNullOrWhiteSpace(rowProxy) &&
-                    TryParseProxy(rowProxy, out var pt, out var ph, out var pp, out var pu, out var pw))
+                if (_chkProxyOnChange.Checked && !string.IsNullOrWhiteSpace(rowProxy))
                 {
-                    proxyAction = ProxyAction.Replace;
-                    proxySpec = new ProxySpec { Scheme = pt, Host = ph, Port = pp, User = pu, Pass = pw, FailClosed = _chkProxyFailClosed.Checked };
-                    try
+                    var resolvedRowProxy = ProxyGeoService.IsDynamicProxyFeedUrl(rowProxy)
+                        ? await new ProxyGeoService().ResolveProxyInputAsync(rowProxy!, CancellationToken.None)
+                        : rowProxy;
+                    if (!string.IsNullOrWhiteSpace(resolvedRowProxy) &&
+                        TryParseProxy(resolvedRowProxy, out var pt, out var ph, out var pp, out var pu, out var pw))
                     {
-                        var probeSpec = $"{pt}://{ph}:{pp}";
-                        var probeFn = ProxyProbeOverride ?? ((spec, timeout, token) => new ProxyGeoService().ProbeAndResolveAsync(spec, timeout, token));
-                        var probe = await probeFn(probeSpec, TimeSpan.FromSeconds(4), CancellationToken.None);
-                        if (probe.Reachable)
+                        proxyAction = ProxyAction.Replace;
+                        proxySpec = new ProxySpec { Scheme = pt, Host = ph, Port = pp, User = pu, Pass = pw, FailClosed = _chkProxyFailClosed.Checked };
+                        try
                         {
-                            filter = ProxyGeoService.ApplyProbeToFilter(filter, probe, _catalog);
-                            proxyOverrodeGeo = true;
-                            if (!string.IsNullOrWhiteSpace(probe.CountryIso) || !string.IsNullOrWhiteSpace(probe.Timezone))
+                            var probeFn = ProxyProbeOverride ?? ((spec, timeout, token) => new ProxyGeoService().ProbeAndResolveAsync(spec, timeout, token));
+                            var probe = await probeFn(resolvedRowProxy, TimeSpan.FromSeconds(4), CancellationToken.None);
+                            if (probe.Reachable)
                             {
-                                Log($"Proxy Geo [{serial}]: exit={probe.ExitIp ?? "ok"} country={probe.CountryIso ?? filter.CountryIso} tz={probe.Timezone ?? filter.Timezone ?? "?"}");
+                                filter = ProxyGeoService.ApplyProbeToFilter(filter, probe, _catalog);
+                                proxyOverrodeGeo = true;
+                                if (!string.IsNullOrWhiteSpace(probe.CountryIso) || !string.IsNullOrWhiteSpace(probe.Timezone))
+                                {
+                                    Log($"Proxy Geo [{serial}]: exit={probe.ExitIp ?? "ok"} country={probe.CountryIso ?? filter.CountryIso} tz={probe.Timezone ?? filter.Timezone ?? "?"}");
+                                }
                             }
                         }
-                    }
-                    catch (Exception ex)
-                    {
-                        Log($"Proxy Geo [{serial}] bỏ qua (dùng cấu hình hiện tại): {ex.Message}");
+                        catch (Exception ex)
+                        {
+                            Log($"Proxy Geo [{serial}] bỏ qua (dùng cấu hình hiện tại): {ex.Message}");
+                        }
                     }
                 }
 
@@ -1182,11 +1233,12 @@ public sealed class DevicesChangeTab : UserControl
 
                 Log($"Bắt đầu Đổi danh tính [{serial}] -> {profile.Build.Brand} {profile.Build.Model} (Android {profile.Build.Release}, wipe={wipeMode})");
 
-                // Admin-configured auto Keybox / PIF before reboot (supports ProfileServer, local keybox, or bundled Assets/pif.json)
+                // Host-driven auto Keybox / PIF before reboot (keybox pulled strictly in-memory from DarkLor.ProfileServer; never stored locally)
+                var (resolvedServerUrl, _) = IntegrityProvisioner.ResolveProfileServer(_services, _prefs);
                 var wantKeybox = _prefs.AutoApplyKeyboxOnChange &&
-                    (!string.IsNullOrWhiteSpace(_prefs.KeyboxSource) || !string.IsNullOrWhiteSpace(_prefs.ProfileServerUrl) || IntegrityProvisioner.HasBundledKeybox());
+                    (!string.IsNullOrWhiteSpace(_prefs.KeyboxSource) || !string.IsNullOrWhiteSpace(resolvedServerUrl));
                 var wantPif = _prefs.AutoApplyPifOnChange &&
-                    (!string.IsNullOrWhiteSpace(_prefs.ProfileServerUrl) ||
+                    (!string.IsNullOrWhiteSpace(resolvedServerUrl) ||
                      IntegrityProvisioner.HasBundledPif() ||
                      !string.IsNullOrWhiteSpace(_prefs.KeyboxSource));
                 if (wantKeybox || wantPif)
@@ -1197,14 +1249,25 @@ public sealed class DevicesChangeTab : UserControl
                         if (provRes.Applied) Log($"Auto Integrity [{serial}]: {provRes.Message}");
                         else if (!string.IsNullOrWhiteSpace(provRes.RejectedKeyboxReason)) Log($"Auto Integrity [{serial}] cảnh báo: {provRes.Message}");
 
-                        // Synchronize INTEGRITY_IDENTITY_MODE in profile.kv with actual eligible keybox + SDK 33 state.
-                        var finalMode = (_prefs.UseUnifiedIdentityWithKeybox && profile.Build.Sdk == 33 && provRes.KeyboxActive)
+                        // Synchronize INTEGRITY_IDENTITY_MODE and BUILD_SECURITY_PATCH in profile.kv with the
+                        // active Keybox + PIF decision so com.google.android.gms matches keystore2 osPatchLevel.
+                        var finalMode = (_prefs.UseUnifiedIdentityWithKeybox &&
+                                         profile.Build.Sdk == 33 &&
+                                         provRes.KeyboxActive &&
+                                         (provRes.UsedUnifiedPif || !_prefs.AutoApplyPifOnChange))
                             ? "unified"
                             : "pif_split";
-                        if (!string.Equals(profile.Identifiers.IntegrityIdentityMode, finalMode, StringComparison.Ordinal))
+                        var syncedPatch = (provRes.KeyboxActive &&
+                                           !provRes.UsedUnifiedPif &&
+                                           !string.IsNullOrWhiteSpace(provRes.AppliedPifSecurityPatch))
+                            ? provRes.AppliedPifSecurityPatch!.Trim()
+                            : profile.Build.SecurityPatch;
+                        if (!string.Equals(profile.Identifiers.IntegrityIdentityMode, finalMode, StringComparison.Ordinal) ||
+                            !string.Equals(profile.Build.SecurityPatch, syncedPatch, StringComparison.Ordinal))
                         {
                             profile = profile with
                             {
+                                Build = profile.Build with { SecurityPatch = syncedPatch },
                                 Identifiers = profile.Identifiers with { IntegrityIdentityMode = finalMode },
                             };
                             LastGeneratedProfile = profile;
@@ -1289,6 +1352,11 @@ public sealed class DevicesChangeTab : UserControl
             return null;
         }
 
+        if (ProxyGeoService.IsDynamicProxyFeedUrl(rawProxy))
+        {
+            rawProxy = await new ProxyGeoService().ResolveProxyInputAsync(rawProxy, CancellationToken.None) ?? "";
+        }
+
         if (!TryParseProxy(rawProxy, out var type, out var host, out var port, out var user, out var pass))
         {
             SetOutcomeStatus("Proxy sai định dạng — dùng host:port, host:port:user:pass hoặc socks5://...", DarkLorTheme.AccentRed);
@@ -1340,6 +1408,10 @@ public sealed class DevicesChangeTab : UserControl
 
     public async Task ProbeProxyGeoAsync(string serial, string rawProxy, bool applyGeoToDevice)
     {
+        if (ProxyGeoService.IsDynamicProxyFeedUrl(rawProxy))
+        {
+            rawProxy = await new ProxyGeoService().ResolveProxyInputAsync(rawProxy, CancellationToken.None) ?? "";
+        }
         if (!TryParseProxy(rawProxy, out var type, out var host, out var port, out _, out _))
         {
             SetOutcomeStatus("Proxy chưa hợp lệ để kiểm tra IP.", DarkLorTheme.AccentAmber);
@@ -1348,12 +1420,11 @@ public sealed class DevicesChangeTab : UserControl
         _fleet.SetRowMessage(serial, "Đang check IP Proxy...");
         try
         {
-            var probeSpec = $"{type}://{host}:{port}";
-            var geo = await new ProxyGeoService().ProbeAndResolveAsync(probeSpec, TimeSpan.FromSeconds(10), CancellationToken.None);
+            var geo = await new ProxyGeoService().ProbeAndResolveAsync(rawProxy, TimeSpan.FromSeconds(10), CancellationToken.None);
             if (!geo.Reachable)
             {
                 _fleet.SetRowMessage(serial, "Proxy không kết nối được");
-                Log($"Check IP [{serial}] thất bại: không kết nối được {probeSpec}");
+                Log($"Check IP [{serial}] thất bại: không kết nối được {type}://{host}:{port}");
                 return;
             }
 
@@ -1494,7 +1565,7 @@ public sealed class DevicesChangeTab : UserControl
             return OperationResult.Failed("OPERATION_BUSY", "Đang thực hiện lệnh trước đó.");
         try
         {
-            var selectedWipe = ReadComboText(_cboWipe);
+            var selectedWipe = SelectedWipeMode;
             var wipeMode = selectedWipe.Length > 0 && selectedWipe != "none" ? selectedWipe : "standard";
             var spec = new WipeSpec
             {
@@ -1521,7 +1592,7 @@ public sealed class DevicesChangeTab : UserControl
 
     private async Task SendQuickTextAsync()
     {
-        if (_services == null || SelectedSerial is not { Length: > 0 } serial) return;
+        if (_services == null || _fleet.SingleTarget is not { Length: > 0 } serial) return;
         var text = _txtQuickInput.Text;
         if (string.IsNullOrEmpty(text)) return;
         try
@@ -1547,7 +1618,7 @@ public sealed class DevicesChangeTab : UserControl
 
     private async Task OpenQuickLinkAsync()
     {
-        if (_services == null || SelectedSerial is not { Length: > 0 } serial) return;
+        if (_services == null || _fleet.SingleTarget is not { Length: > 0 } serial) return;
         var url = _txtQuickInput.Text.Trim();
         if (string.IsNullOrEmpty(url)) return;
         if (!url.Contains("://", StringComparison.Ordinal)) url = "https://" + url;
@@ -1565,31 +1636,12 @@ public sealed class DevicesChangeTab : UserControl
     public static bool TryParseProxy(string raw, out string type, out string host, out int port, out string? user, out string? pass)
     {
         type = "socks5"; host = string.Empty; port = 0; user = null; pass = null;
-        var s = raw.Trim();
-        if (s.StartsWith("http://", StringComparison.OrdinalIgnoreCase)) { type = "http"; s = s[7..]; }
-        else if (s.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) { type = "http"; s = s[8..]; }
-        else if (s.StartsWith("socks5://", StringComparison.OrdinalIgnoreCase)) { type = "socks5"; s = s[9..]; }
-
-        if (s.Contains('@'))
-        {
-            var at = s.LastIndexOf('@');
-            var creds = s[..at].Split(':', 2);
-            user = creds[0];
-            pass = creds.Length > 1 ? creds[1] : string.Empty;
-            s = s[(at + 1)..];
-        }
-
-        var parts = s.Split(':');
-        if (parts.Length < 2 || !int.TryParse(parts[1], out port) || port <= 0 || port > 65535)
-            return false;
-
-        host = parts[0].Trim();
-        if (string.IsNullOrEmpty(host)) return false;
-        if (parts.Length >= 4 && user == null)
-        {
-            user = parts[2];
-            pass = string.Join(':', parts.Skip(3));
-        }
+        if (!ProxyGeoService.TryParseProxy(raw, "socks5", out var spec) || spec == null) return false;
+        type = spec.Scheme;
+        host = spec.Host;
+        port = spec.Port;
+        user = spec.User;
+        pass = spec.Pass;
         return true;
     }
 

@@ -20,10 +20,14 @@ namespace {
 static constexpr const char* kDefaultResetPackages[] = {
     "com.google.android.gms",
     "com.google.android.gsf",
+    "com.google.android.gsf.login",
     "com.android.vending",
+    "com.google.android.apps.subscriptions.red",
     "com.android.webview",
     "com.google.android.webview",
     "com.android.providers.media",
+    "com.google.android.adservices.api",
+    "com.android.chrome",
 };
 
 void RecordOp(bool ok, size_t removed, WipeExecResult* res) {
@@ -258,6 +262,52 @@ bool RunPmCommand(const char* subcmd, const std::string& package) {
     return RunCommandWithTimeout(arg0, argv, 15000);
 }
 
+bool PackageDataDirExistsOnDevice(const std::string& package) {
+    const std::string ce = "/data/user/0/" + package;
+    const std::string legacy = "/data/data/" + package;
+    return ::access(ce.c_str(), F_OK) == 0 || ::access(legacy.c_str(), F_OK) == 0;
+}
+
+void CleanPerAppWebviewCaches(std::string_view root_prefix,
+                              const WipeSpec& spec,
+                              WipeExecResult* res) {
+    const std::string user0 = JoinWithRoot(root_prefix, "/data/user/0");
+    struct stat root_st{};
+    if (::lstat(user0.c_str(), &root_st) != 0 || !S_ISDIR(root_st.st_mode)) {
+        return;
+    }
+    DIR* dir = ::opendir(user0.c_str());
+    if (!dir) {
+        return;
+    }
+    while (struct dirent* ent = ::readdir(dir)) {
+        const std::string_view name(ent->d_name);
+        if (name == "." || name == "..") continue;
+        const std::string pkg(name);
+        if (!IsValidPackageName(pkg) || IsExempt(spec, pkg)) continue;
+        if ((pkg.starts_with("com.android.") && pkg != "com.android.chrome") ||
+            pkg.starts_with("org.lineageos.")) {
+            continue;
+        }
+        const std::string pkg_dir = user0 + "/" + pkg;
+        struct stat pst{};
+        if (::lstat(pkg_dir.c_str(), &pst) != 0 || !S_ISDIR(pst.st_mode)) continue;
+
+        for (const char* sub : {"/app_webview", "/cache/WebView", "/cache/org.chromium.android_webview"}) {
+            const std::string sub_dir = pkg_dir + sub;
+            struct stat sst{};
+            if (::lstat(sub_dir.c_str(), &sst) == 0 && S_ISDIR(sst.st_mode)) {
+                size_t removed = 0;
+                const bool ok = RemoveTreeContentsOnlyCount(sub_dir, &removed);
+                if (removed > 0 || !ok) {
+                    RecordOp(ok, removed, res);
+                }
+            }
+        }
+    }
+    ::closedir(dir);
+}
+
 void CleanSdcardBase(std::string_view root_prefix,
                      std::string_view base_dir,
                      bool clear_all,
@@ -470,7 +520,8 @@ std::vector<std::string> BuildWipePlan(const WipeSpec& spec, const std::vector<s
 
 WipeExecResult ExecuteWipePlan(const WipeSpec& spec,
                                const std::vector<std::string>& installed_3p,
-                               std::string_view root_prefix) {
+                               std::string_view root_prefix,
+                               std::function<bool(const char* op, const std::string& pkg)> pm_executor) {
     WipeExecResult res;
     const auto plan = BuildWipePlan(spec, installed_3p);
     res.planned_actions = plan.size();
@@ -480,30 +531,40 @@ WipeExecResult ExecuteWipePlan(const WipeSpec& spec,
     const bool wipe_telemetry =
         (spec.mode == "lite" || wipe_accounts_and_gms);
 
-    // 1. Safe package-manager resets / uninstalls (skip real /system/bin/pm inside test sandboxes).
-    if (root_prefix.empty()) {
+    // 1. Safe package-manager resets / uninstalls (skip real /system/bin/pm inside test sandboxes
+    //    unless an injectable pm_executor was explicitly provided).
+    if (root_prefix.empty() || pm_executor) {
         std::set<std::string> cleared;
         std::set<std::string> uninstalled;
-        auto run_pm = [&](const char* op, std::set<std::string>& done, const std::string& package) {
+        auto run_pm = [&](const char* op, std::set<std::string>& done, const std::string& package,
+                          bool skip_if_absent_on_device) {
             if (!IsValidPackageName(package) || IsExempt(spec, package) || !done.insert(package).second) {
+                return;
+            }
+            if (pm_executor) {
+                RecordOp(pm_executor(op, package), 0, &res);
+                return;
+            }
+            if (skip_if_absent_on_device && !PackageDataDirExistsOnDevice(package)) {
+                RecordOp(true, 0, &res);
                 return;
             }
             RecordOp(RunPmCommand(op, package), 0, &res);
         };
         if (wipe_accounts_and_gms) {
             for (const char* package : kDefaultResetPackages) {
-                run_pm("clear", cleared, package);
+                run_pm("clear", cleared, package, true);
             }
         }
         for (const auto& package : spec.wipe_packages) {
-            run_pm("clear", cleared, package);
+            run_pm("clear", cleared, package, true);
         }
         for (const auto& package : spec.uninstall_packages) {
-            run_pm("uninstall", uninstalled, package);
+            run_pm("uninstall", uninstalled, package, false);
         }
         if (spec.mode == "factory_reset") {
             for (const auto& package : installed_3p) {
-                run_pm("uninstall", uninstalled, package);
+                run_pm("uninstall", uninstalled, package, false);
             }
         }
     }
@@ -567,7 +628,12 @@ WipeExecResult ExecuteWipePlan(const WipeSpec& spec,
         }
     }
 
-    // 3. Safe /sdcard (and /data/media/0 on-device backing dir) tracker dotfile / full media cleanup.
+    // 3. Per-app Chromium WebView storage/cookie/shader cleanup across surviving 3P apps.
+    if (wipe_telemetry) {
+        CleanPerAppWebviewCaches(root_prefix, spec, &res);
+    }
+
+    // 4. Safe /sdcard (and /data/media/0 on-device backing dir) tracker dotfile / full media cleanup.
     const bool clear_all_sd = spec.mode == "factory_reset" || spec.wipe_sdcard_all;
     CleanSdcardBase(root_prefix, "/sdcard", clear_all_sd, spec.wipe_sdcard_dotfiles, &res);
     if (root_prefix.empty()) {

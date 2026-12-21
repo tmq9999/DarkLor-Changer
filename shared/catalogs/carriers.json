@@ -8190,15 +8190,6 @@
     "operator_numeric": "26210"
   },
   {
-    "carrier_name": "Debitel",
-    "country_code": "49",
-    "country_iso": "de",
-    "country_name": "Germany",
-    "mcc": "262",
-    "mnc": "n/a",
-    "operator_numeric": "262n/a"
-  },
-  {
     "carrier_name": "E-Plus",
     "country_code": "49",
     "country_iso": "de",
@@ -8296,15 +8287,6 @@
     "mcc": "262",
     "mnc": "11",
     "operator_numeric": "26211"
-  },
-  {
-    "carrier_name": "Talkline",
-    "country_code": "49",
-    "country_iso": "de",
-    "country_name": "Germany",
-    "mcc": "262",
-    "mnc": "n/a",
-    "operator_numeric": "262n/a"
   },
   {
     "carrier_name": "T-mobile/Telekom",

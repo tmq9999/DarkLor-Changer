@@ -2,11 +2,14 @@
 #include "darklor/rpc_protocol.h"
 #include "darklor/usb_net_ctl.h"
 
+#include <arpa/inet.h>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <netinet/in.h>
 #include <string>
+#include <sys/socket.h>
 #include <unistd.h>
 #include <vector>
 
@@ -258,12 +261,57 @@ void TestZeroAdbRpcCommands() {
     std::filesystem::remove_all(tmp);
 }
 
+void TestPerBootUsbSubnetAndLocalTcpPeerUidLookup() {
+    const auto b1 = darklor::GetBootUsbNetSubnet();
+    const auto b2 = darklor::GetBootUsbNetSubnet();
+    CHECK(b1.phone_ip == b2.phone_ip);
+    CHECK(b1.host_ip == b2.host_ip);
+    CHECK(b1.phone_ip.rfind("10.99.", 0) == 0);
+    CHECK(b1.netmask == "255.255.255.252");
+
+    // Verify UID predicate blocks app UIDs (primary user + work profile + webview_zygote 1053)
+    // while allowing root (0) and shell (2000).
+    CHECK(!darklor::IsRejectedLocalAppPeerUid(0));
+    CHECK(!darklor::IsRejectedLocalAppPeerUid(2000));
+    CHECK(darklor::IsRejectedLocalAppPeerUid(1053));
+    CHECK(darklor::IsRejectedLocalAppPeerUid(10000));
+    CHECK(darklor::IsRejectedLocalAppPeerUid(10245));
+    CHECK(darklor::IsRejectedLocalAppPeerUid(1010245));
+
+    // Real loopback TCP socket UID identification via /proc/net/tcp.
+    const int srv = ::socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, IPPROTO_TCP);
+    CHECK(srv >= 0);
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    addr.sin_port = 0;
+    CHECK(::bind(srv, reinterpret_cast<const sockaddr*>(&addr), sizeof(addr)) == 0);
+    socklen_t alen = sizeof(addr);
+    CHECK(::getsockname(srv, reinterpret_cast<sockaddr*>(&addr), &alen) == 0);
+    CHECK(::listen(srv, 4) == 0);
+
+    const int cli = ::socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, IPPROTO_TCP);
+    CHECK(cli >= 0);
+    CHECK(::connect(cli, reinterpret_cast<const sockaddr*>(&addr), sizeof(addr)) == 0);
+    const int acc = ::accept(srv, nullptr, nullptr);
+    CHECK(acc >= 0);
+
+    const auto peer_uid = darklor::LookupLocalTcpPeerUid(acc);
+    CHECK(peer_uid.has_value());
+    CHECK(*peer_uid == static_cast<uint32_t>(::geteuid()));
+
+    ::close(acc);
+    ::close(cli);
+    ::close(srv);
+}
+
 }  // namespace
 
 int main() {
     TestSubnetDerivationAndGatewaylessDhcp();
     TestAuthenticatedDiscovery();
     TestZeroAdbRpcCommands();
+    TestPerBootUsbSubnetAndLocalTcpPeerUidLookup();
     std::printf("test_usb_net: ALL PASS\n");
     return 0;
 }

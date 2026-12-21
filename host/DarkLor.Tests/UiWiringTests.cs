@@ -381,29 +381,62 @@ public class UiWiringTests
     {
         var dir = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString());
         Directory.CreateDirectory(dir);
-        var kbFile = Path.Combine(dir, "admin-keybox.xml");
-        await File.WriteAllTextAsync(kbFile, BuildValidTestKeyboxXml());
-
-        await using var daemon = new MockDarkLordServer(Secret) { CloseOnApplyAndReboot = true };
-        await daemon.StartAsync();
-        var (services, transport) = MakeServices(daemon.Port, dir);
-        transport.DevicesOutput = "List of devices attached\nDEV_AUTO_KB\tdevice\n";
-
-        var prefs = new DarkLor.UI.UiPreferences
+        try
         {
-            KeyboxSource = kbFile,
-            AutoApplyKeyboxOnChange = true,
-            AutoApplyPifOnChange = false,
-            WipePackages = ["com.zhiliaoapp.musically"],
-            UninstallPackages = ["com.example.remove"],
-        };
-        using var tab = CreateHeadless(() => new DevicesChangeTab(services, fleet: null, prefs: prefs));
-        await tab.RefreshDevicesAsync();
-        var res = await tab.ChangeAsync();
+            int hostPort;
+            using (var l = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0))
+            {
+                l.Start();
+                hostPort = ((System.Net.IPEndPoint)l.LocalEndpoint).Port;
+            }
+            var hostUrl = $"http://127.0.0.1:{hostPort}";
+            var hostApp = DarkLor.ProfileServer.ProfileServerApp.Build(new DarkLor.ProfileServer.ProfileServerOptions
+            {
+                BindUrl = hostUrl,
+                DataDir = Path.Combine(dir, "server-data"),
+                EnableLivePifRefresh = false,
+                CheckKeyboxOnlineCrl = false,
+            });
+            await hostApp.StartAsync();
+            try
+            {
+                using (var uploader = new DarkLor.Core.Server.ProfileServerClient(hostUrl, string.Empty, Path.Combine(dir, "cache")))
+                {
+                    var (ok, _, body) = await uploader.UploadKeyboxAsync(BuildValidTestKeyboxXml(), null, checkOnlineCrl: false);
+                    Assert.True(ok, body);
+                }
 
-        Assert.NotNull(res);
-        Assert.Equal(OperationOutcome.Verified, res!.Outcome);
-        Assert.True(daemon.CountCommands("SET_KEYBOX") >= 1);
+                await using var daemon = new MockDarkLordServer(Secret) { CloseOnApplyAndReboot = true };
+                await daemon.StartAsync();
+                var (services, transport) = MakeServices(daemon.Port, dir);
+                transport.DevicesOutput = "List of devices attached\nDEV_AUTO_KB\tdevice\n";
+
+                var prefs = new DarkLor.UI.UiPreferences
+                {
+                    ProfileServerUrl = hostUrl,
+                    AutoApplyKeyboxOnChange = true,
+                    AutoApplyPifOnChange = false,
+                    WipePackages = ["com.zhiliaoapp.musically"],
+                    UninstallPackages = ["com.example.remove"],
+                };
+                using var tab = CreateHeadless(() => new DevicesChangeTab(services, fleet: null, prefs: prefs));
+                await tab.RefreshDevicesAsync();
+                var res = await tab.ChangeAsync();
+
+                Assert.NotNull(res);
+                Assert.Equal(OperationOutcome.Verified, res!.Outcome);
+                Assert.True(daemon.CountCommands("SET_KEYBOX") >= 1);
+            }
+            finally
+            {
+                await hostApp.StopAsync();
+                await hostApp.DisposeAsync();
+            }
+        }
+        finally
+        {
+            try { Directory.Delete(dir, recursive: true); } catch { }
+        }
     }
 
     private static string BuildValidTestKeyboxXml()

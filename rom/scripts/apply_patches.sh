@@ -38,6 +38,8 @@ apply_tree() {
 }
 
 apply_tree kernel/samsung/exynos9810 kernel_samsung_exynos9810
+printf '' > "$TOP/kernel/samsung/exynos9810/.scmversion"
+rm -f "$TOP/kernel/samsung/exynos9810"/localversion*
 apply_tree system/core system_core non_sepolicy
 apply_tree system/sepolicy system_core sepolicy_only
 apply_tree bionic bionic

@@ -1,5 +1,19 @@
+diff --git a/core/java/android/content/ContentProviderClient.java b/core/java/android/content/ContentProviderClient.java
+index cc3c012..0a51181 100644
+--- a/core/java/android/content/ContentProviderClient.java
++++ b/core/java/android/content/ContentProviderClient.java
+@@ -199,7 +199,8 @@ public class ContentProviderClient implements ContentInterface, AutoCloseable {
+             if (cursor == null) {
+                 return null;
+             }
+-            return new CursorWrapperInner(cursor);
++            return ContentResolver.wrapDarkLorCursor(
++                    mPackageName, uri, queryArgs, new CursorWrapperInner(cursor));
+         } catch (DeadObjectException e) {
+             if (!mStable) {
+                 mContentResolver.unstableProviderDied(mContentProvider);
 diff --git a/core/java/android/content/ContentResolver.java b/core/java/android/content/ContentResolver.java
-index 7b9d37e..8323fbf 100644
+index 7b9d37e..c329471 100644
 --- a/core/java/android/content/ContentResolver.java
 +++ b/core/java/android/content/ContentResolver.java
 @@ -1194,7 +1194,8 @@ public abstract class ContentResolver implements ContentInterface {
@@ -7,7 +21,7 @@ index 7b9d37e..8323fbf 100644
          try {
              if (mWrapped != null) {
 -                return mWrapped.query(uri, projection, queryArgs, cancellationSignal);
-+                return wrapDarkLorGsfPartnerCursor(uri, queryArgs,
++                return wrapDarkLorCursor(mPackageName, uri, queryArgs,
 +                        mWrapped.query(uri, projection, queryArgs, cancellationSignal));
              }
          } catch (RemoteException e) {
@@ -17,14 +31,121 @@ index 7b9d37e..8323fbf 100644
              stableProvider = null;
              qCursor = null;
 -            return wrapper;
-+            return wrapDarkLorGsfPartnerCursor(uri, queryArgs, wrapper);
++            return wrapDarkLorCursor(mPackageName, uri, queryArgs, wrapper);
          } catch (RemoteException e) {
              // Arbitrary and not worth documenting, as Activity
              // Manager will kill this process shortly anyway.
-@@ -1266,6 +1267,95 @@ public abstract class ContentResolver implements ContentInterface {
+@@ -1266,6 +1267,202 @@ public abstract class ContentResolver implements ContentInterface {
          }
      }
  
++    static @Nullable Cursor wrapDarkLorCursor(
++            @Nullable String callingPackage,
++            @Nullable Uri uri, @Nullable Bundle queryArgs, @Nullable Cursor cursor) {
++        if (cursor == null || uri == null) {
++            return cursor;
++        }
++        final String authority = uri.getAuthority();
++        if ("com.google.settings".equals(authority)) {
++            return wrapDarkLorGsfPartnerCursor(uri, queryArgs, cursor);
++        }
++        if ("com.google.android.gsf.gservices".equals(authority)) {
++            return wrapDarkLorGsfGservicesCursor(callingPackage, uri, queryArgs, cursor);
++        }
++        return cursor;
++    }
++
++    private static @Nullable Cursor wrapDarkLorGsfGservicesCursor(
++            @Nullable String callingPackage,
++            @NonNull Uri uri, @Nullable Bundle queryArgs, @NonNull Cursor cursor) {
++        if (!com.android.internal.os.DarkLorProfileCache.isGsfIdSpoofAllowed()
++                || !com.android.internal.os.DarkLorProfileCache.isGsfIdSpoofAllowedForPackage(
++                        callingPackage)) {
++            return cursor;
++        }
++        final String gsfId = com.android.internal.os.DarkLorProfileCache.gsfId("");
++        if (TextUtils.isEmpty(gsfId)) {
++            return cursor;
++        }
++        final String[] selectionArgs = queryArgs != null
++                ? queryArgs.getStringArray(QUERY_ARG_SQL_SELECTION_ARGS)
++                : null;
++        boolean queriesAndroidId = false;
++        if (selectionArgs != null) {
++            for (String arg : selectionArgs) {
++                if ("android_id".equals(arg)) {
++                    queriesAndroidId = true;
++                    break;
++                }
++            }
++        }
++        if (cursor.getCount() == 0 && queriesAndroidId) {
++            final android.database.MatrixCursor synthetic =
++                    new android.database.MatrixCursor(new String[] { "key", "value" }, 1);
++            synthetic.addRow(new Object[] { "android_id", gsfId });
++            try {
++                cursor.close();
++            } catch (Throwable ignored) {
++            }
++            return synthetic;
++        }
++        final boolean singleAndroidIdQuery =
++                queriesAndroidId && selectionArgs != null && selectionArgs.length == 1;
++        final int colCount = cursor.getColumnCount();
++        final int namedKeyIdx = cursor.getColumnIndex("key") >= 0
++                ? cursor.getColumnIndex("key")
++                : cursor.getColumnIndex("name");
++        final int keyIdx = namedKeyIdx >= 0 ? namedKeyIdx : (colCount >= 2 ? 0 : -1);
++        final int namedValIdx = cursor.getColumnIndex("value");
++        final int valIdx = namedValIdx >= 0 ? namedValIdx : (colCount >= 2 ? 1 : 0);
++        return new android.database.CursorWrapper(cursor) {
++            private boolean isAndroidIdValueColumn(int columnIndex) {
++                if (columnIndex != valIdx) {
++                    return false;
++                }
++                if (keyIdx >= 0) {
++                    return "android_id".equals(super.getString(keyIdx));
++                }
++                return singleAndroidIdQuery;
++            }
++
++            @Override
++            public String getString(int columnIndex) {
++                if (isAndroidIdValueColumn(columnIndex)) {
++                    return gsfId;
++                }
++                return super.getString(columnIndex);
++            }
++
++            @Override
++            public long getLong(int columnIndex) {
++                if (isAndroidIdValueColumn(columnIndex)) {
++                    try {
++                        return Long.parseLong(gsfId);
++                    } catch (NumberFormatException ignored) {
++                    }
++                }
++                return super.getLong(columnIndex);
++            }
++
++            @Override
++            public boolean isNull(int columnIndex) {
++                if (isAndroidIdValueColumn(columnIndex)) {
++                    return false;
++                }
++                return super.isNull(columnIndex);
++            }
++
++            @Override
++            public int getType(int columnIndex) {
++                if (isAndroidIdValueColumn(columnIndex)) {
++                    return Cursor.FIELD_TYPE_STRING;
++                }
++                return super.getType(columnIndex);
++            }
++        };
++    }
++
 +    private static @Nullable Cursor wrapDarkLorGsfPartnerCursor(
 +            @Nullable Uri uri, @Nullable Bundle queryArgs, @Nullable Cursor cursor) {
 +        if (cursor == null || uri == null || !"com.google.settings".equals(uri.getAuthority())) {
@@ -152,10 +273,10 @@ index 99b15db..74b7ecb 100644
           Value here is the same as WifiStateMachine.DEFAULT_MAX_DHCP_RETRIES -->
 diff --git a/packages/SettingsProvider/src/com/android/providers/settings/DarkLorSettingsHooks.java b/packages/SettingsProvider/src/com/android/providers/settings/DarkLorSettingsHooks.java
 new file mode 100644
-index 0000000..0225d06
+index 0000000..4129d2f
 --- /dev/null
 +++ b/packages/SettingsProvider/src/com/android/providers/settings/DarkLorSettingsHooks.java
-@@ -0,0 +1,123 @@
+@@ -0,0 +1,151 @@
 +package com.android.providers.settings;
 +
 +import android.os.Binder;
@@ -226,6 +347,34 @@ index 0000000..0225d06
 +        return null;
 +    }
 +
++    static String resolveSpoofedSystemSettingForCaller(String name, String currentValue) {
++        if (!isCallerAppUid()) {
++            return null;
++        }
++        return resolveSpoofedSystemSetting(name, currentValue);
++    }
++
++    static String resolveSpoofedSystemSetting(String name, String currentValue) {
++        if (!"screen_off_timeout".equals(name)) {
++            return null;
++        }
++        final String hideFlag = DarkLorProfileCache.profile("ID_HIDE_DEV_OPTIONS");
++        if ("0".equals(hideFlag) || "false".equalsIgnoreCase(hideFlag)) {
++            return null;
++        }
++        if (TextUtils.isEmpty(currentValue)) {
++            return null;
++        }
++        try {
++            final long timeoutMs = Long.parseLong(currentValue.trim());
++            if (timeoutMs >= 1800000L || timeoutMs <= 0L) {
++                return "60000";
++            }
++        } catch (NumberFormatException ignored) {
++        }
++        return null;
++    }
++
 +    static String resolveAndroidId(String packageName, String fallback) {
 +        final String mode = DarkLorProfileCache.profile("IDENTIFIERS_ANDROID_ID_MODE");
 +        if ("per_package_hmac".equals(mode)) {
@@ -280,7 +429,7 @@ index 0000000..0225d06
 +    }
 +}
 diff --git a/packages/SettingsProvider/src/com/android/providers/settings/DatabaseHelper.java b/packages/SettingsProvider/src/com/android/providers/settings/DatabaseHelper.java
-index 62fff96..2f083cf 100644
+index 62fff96..d05b6d7 100644
 --- a/packages/SettingsProvider/src/com/android/providers/settings/DatabaseHelper.java
 +++ b/packages/SettingsProvider/src/com/android/providers/settings/DatabaseHelper.java
 @@ -2263,8 +2263,7 @@ class DatabaseHelper extends SQLiteOpenHelper {
@@ -303,7 +452,7 @@ index 62fff96..2f083cf 100644
              loadIntegerSetting(stmt, Settings.Global.WIFI_SLEEP_POLICY,
                      R.integer.def_wifi_sleep_policy);
 diff --git a/packages/SettingsProvider/src/com/android/providers/settings/SettingsProvider.java b/packages/SettingsProvider/src/com/android/providers/settings/SettingsProvider.java
-index 354fe50..868e4fe 100644
+index 354fe50..c636418 100644
 --- a/packages/SettingsProvider/src/com/android/providers/settings/SettingsProvider.java
 +++ b/packages/SettingsProvider/src/com/android/providers/settings/SettingsProvider.java
 @@ -1362,6 +1362,15 @@ public class SettingsProvider extends ContentProvider {
@@ -442,3 +591,37 @@ index 354fe50..868e4fe 100644
              };
          }
          return null;
+@@ -1819,6 +1871,14 @@ public class SettingsProvider extends ContentProvider {
+ 
+                 Setting setting = mSettingsRegistry.getSettingLocked(
+                         SETTINGS_TYPE_SYSTEM, owningUserId, name);
++                final String spoofedSys = DarkLorSettingsHooks.resolveSpoofedSystemSettingForCaller(
++                        name, setting != null ? setting.getValue() : null);
++                if (spoofedSys != null) {
++                    final SettingsState sysState = mSettingsRegistry.getSettingsLocked(
++                            SETTINGS_TYPE_SYSTEM, owningUserId);
++                    setting = DarkLorSettingsHooks.spoofSettingValue(sysState, setting, name,
++                            spoofedSys, getCallingPackage());
++                }
+                 appendSettingToCursor(result, setting);
+             }
+ 
+@@ -1842,7 +1902,17 @@ public class SettingsProvider extends ContentProvider {
+ 
+         // Get the value.
+         synchronized (mLock) {
+-            return mSettingsRegistry.getSettingLocked(SETTINGS_TYPE_SYSTEM, owningUserId, name);
++            final Setting setting = mSettingsRegistry.getSettingLocked(
++                    SETTINGS_TYPE_SYSTEM, owningUserId, name);
++            final String spoofedSys = DarkLorSettingsHooks.resolveSpoofedSystemSettingForCaller(
++                    name, setting != null ? setting.getValue() : null);
++            if (spoofedSys != null) {
++                final SettingsState sysState = mSettingsRegistry.getSettingsLocked(
++                        SETTINGS_TYPE_SYSTEM, owningUserId);
++                return DarkLorSettingsHooks.spoofSettingValue(sysState, setting, name,
++                        spoofedSys, getCallingPackage());
++            }
++            return setting;
+         }
+     }
+ 

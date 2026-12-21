@@ -14,24 +14,31 @@ public sealed class MainForm : Form
     private readonly HostServices? _services;
     private readonly UiPreferences _prefs;
 
-    private readonly Label _lblUsbBadge = new();
+    private readonly Label _mode = new();
     private readonly Button _btnQuickApi = new();
     private readonly ComboBox _cboLang = new();
 
     private readonly DeviceFleetPanel _fleet;
-    private readonly TabControl _tabs = new();
+    private readonly Panel _pages = new() { Dock = DockStyle.Fill };
+    private readonly NavigationButton[] _navigation = [new("\uE8EA"), new("\uE896"), new("\uE713")];
+    private int _activePage;
+    private readonly ToolTip _hints = new();
     private readonly DevicesChangeTab _devicesTab;
     private readonly BackupRestoreTab _backupTab;
     private readonly ApiSettingsTab _apiTab;
     private readonly Dictionary<string, Dialogs.RemoteScreenForm> _openViewers = new(StringComparer.OrdinalIgnoreCase);
 
-    public int TabCount => _tabs.TabCount;
+    public int TabCount => _navigation.Length;
 
     public MainForm(HostServices? services = null, string? configPath = null)
     {
-        Text = "DarkLor Changer — Rootless Android Fleet Controller";
-        Size = new Size(1340, 840);
-        MinimumSize = new Size(1000, 660);
+        Text = "DarkLor Changer  ·  Galaxy S9+";
+        Icon = DarkLorTheme.AppIcon;
+        AutoScaleDimensions = new SizeF(96, 96);
+        AutoScaleMode = AutoScaleMode.Dpi;
+        MinimumSize = new Size(1000, DevicesChangeTab.WorkspaceHeight + 260);
+        var area = Screen.FromPoint(Cursor.Position).WorkingArea;
+        Size = new Size(Math.Min(1140, area.Width), MinimumSize.Height);
         StartPosition = FormStartPosition.CenterScreen;
         BackColor = DarkLorTheme.BgApp;
         ForeColor = DarkLorTheme.TextPrimary;
@@ -48,57 +55,95 @@ public sealed class MainForm : Form
             _services = new HostServices(cfg);
         }
 
-        // Top compact MiChanger-style Menu + Header strip
-        var header = BuildHeader();
-
-        // Top ALWAYS-VISIBLE Connected Devices Fleet Grid (shared across all 3 tabs!)
         _fleet = new DeviceFleetPanel(_services, _prefs);
-
-        // Only 3 clean, purposeful tabs — all small device utilities live in right-click Context Menu!
         _devicesTab = new DevicesChangeTab(_services, _fleet, _prefs);
         _backupTab = new BackupRestoreTab(_services, enableVerifiedBackupRestore: true);
         _apiTab = new ApiSettingsTab(_services, _prefs);
-
-        _tabs.Dock = DockStyle.Fill;
-        _tabs.Font = DarkLorTheme.BoldFont;
-        _tabs.Padding = new Point(14, 6);
-        _tabs.TabPages.Add(MakeTabPage("Đổi danh tính", _devicesTab));
-        _tabs.TabPages.Add(MakeTabPage("Sao lưu & Khôi phục", _backupTab));
-        _tabs.TabPages.Add(MakeTabPage("Cài đặt & API", _apiTab));
-
+        _pages.Controls.AddRange([_devicesTab, _backupTab, _apiTab]);
+        var header = BuildHeader();
         var split = new SplitContainer
         {
+            Name = "workspace",
             Dock = DockStyle.Fill,
             Orientation = Orientation.Horizontal,
-            Panel1MinSize = 25,
-            Panel2MinSize = 25,
-            SplitterWidth = 5,
-            BackColor = DarkLorTheme.Border,
+            FixedPanel = FixedPanel.Panel1,
+            SplitterWidth = 8,
+            BackColor = DarkLorTheme.BgApp,
+            TabStop = false,
         };
-        split.Panel1.BackColor = DarkLorTheme.BgApp;
+        split.Panel1.BackColor = DarkLorTheme.BgSurface;
         split.Panel2.BackColor = DarkLorTheme.BgApp;
-        split.Panel1.Padding = new Padding(8, 6, 8, 2);
-        split.Panel2.Padding = new Padding(8, 2, 8, 8);
-        split.Panel1.Controls.Add(_fleet);
-        split.Panel2.Controls.Add(_tabs);
-
-        Controls.Add(split);
-        Controls.Add(header);
-
-        WireEvents();
-
-        Load += (_, _) =>
+        split.Panel1.Padding = new Padding(1);
+        split.Panel1.Paint += (_, e) =>
         {
-            split.Panel1MinSize = 180;
-            split.Panel2MinSize = 440;
-            split.SplitterDistance = Math.Clamp(250, split.Panel1MinSize, Math.Max(split.Panel1MinSize, split.Height - split.Panel2MinSize));
+            using var pen = new Pen(DarkLorTheme.Border);
+            e.Graphics.DrawRectangle(pen, 0, 0, split.Panel1.Width - 1, split.Panel1.Height - 1);
         };
+        split.Panel1.Controls.Add(_fleet);
+        split.Panel2.Controls.Add(_pages);
+        var canvas = new Panel
+        {
+            Dock = DockStyle.Fill, Padding = new Padding(10, 8, 10, 10),
+            BackColor = DarkLorTheme.BgApp,
+        };
+        canvas.Controls.Add(split);
+        Controls.Add(canvas);
+        Controls.Add(header);
+        WireEvents();
+        _backupTab.SetTargetDevice(_fleet.SingleTarget);
+        RefreshLocalizedLabels();
+        // Follow available height until the operator adjusts the splitter.
+        bool manuallySized = false, adjusting = false;
+        int preferredHeight = 0;
+        void FitWorkspace()
+        {
+            if (adjusting || !IsHandleCreated || WindowState == FormWindowState.Minimized) return;
+            adjusting = true;
+            try
+            {
+                int Unit(int value) => split.LogicalToDeviceUnits(value);
+                header.Height = Unit(48);
+                canvas.Padding = new Padding(Unit(10), Unit(8), Unit(10), Unit(10));
+                split.SplitterWidth = Unit(8);
+                int available = split.ClientSize.Height - split.SplitterWidth;
+                int minFleet = Unit(128);
+                if (available < minFleet + Unit(240)) return;
+                split.Panel1MinSize = minFleet;
+                split.Panel2MinSize = Math.Min(Unit(DevicesChangeTab.WorkspaceHeight), available - minFleet);
+                // Additional height belongs to the device list, not to gaps between controls.
+                int target = manuallySized ? preferredHeight : available - Unit(DevicesChangeTab.WorkspaceHeight);
+                int maxFleet = available - split.Panel2MinSize;
+                split.SplitterDistance = Math.Clamp(target, minFleet, maxFleet);
+            }
+            finally { adjusting = false; }
+        }
+        split.SplitterMoving += (_, _) => { if (!adjusting) manuallySized = true; };
+        split.SplitterMoved += (_, _) =>
+        {
+            if (!adjusting && manuallySized && split.Capture) preferredHeight = split.SplitterDistance;
+        };
+        split.MouseUp += (_, _) => { if (manuallySized) preferredHeight = split.SplitterDistance; };
+        Load += (_, _) => FitWorkspace();
+        ClientSizeChanged += (_, _) => FitWorkspace();
+        Disposed += (_, _) => _hints.Dispose();
 
         Shown += async (_, _) =>
         {
             if (_services != null)
             {
+                var initialBounds = Bounds;
                 await _fleet.RefreshDevicesAsync();
+                if (IsDisposed) return;
+                // Fit additional rows on first launch without undoing a user's resize or move.
+                if (WindowState == FormWindowState.Normal && Bounds == initialBounds &&
+                    Height == MinimumSize.Height && !manuallySized)
+                {
+                    var work = Screen.FromControl(this).WorkingArea;
+                    var extra = Math.Max(0, _fleet.DeviceRows.Count - 2) * _fleet.DeviceRowHeight;
+                    int grow = Math.Min(extra, Math.Max(0, work.Height - Height));
+                    if (grow > 0)
+                        SetBounds(Left, Math.Max(work.Top, Top - grow / 2), Width, Height + grow);
+                }
                 _devicesTab.PreviewRandomProfile();
             }
         };
@@ -106,108 +151,103 @@ public sealed class MainForm : Form
 
     private Panel BuildHeader()
     {
-        var header = new Panel
+        var header = new TableLayoutPanel
         {
-            Dock = DockStyle.Top,
-            Height = 40,
-            BackColor = DarkLorTheme.BgHeader,
-            Padding = new Padding(14, 0, 14, 1),
+            Dock = DockStyle.Top, Height = 48, ColumnCount = 7, RowCount = 1,
+            BackColor = DarkLorTheme.BgHeader, Padding = new Padding(12, 0, 12, 1),
         };
+        header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 224));
+        foreach (var width in new[] { 128, 141, 134 })
+            header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, width));
+        header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 112));
+        header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 76));
+        header.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         header.Paint += (_, e) =>
         {
-            using var pen = new Pen(DarkLorTheme.Border, 1f);
+            using var pen = new Pen(DarkLorTheme.Border);
             e.Graphics.DrawLine(pen, 0, header.Height - 1, header.Width, header.Height - 1);
         };
-
-        var leftFlow = new FlowLayoutPanel
-        {
-            Dock = DockStyle.Left,
-            Width = 760,
-            FlowDirection = FlowDirection.LeftToRight,
-            WrapContents = false,
-            BackColor = Color.Transparent,
-            Padding = new Padding(0, 6, 0, 0),
-        };
-
         var brand = new Label
         {
-            Text = "DARKLOR CHANGER",
-            AutoSize = true,
-            Font = DarkLorTheme.TitleFont,
-            ForeColor = DarkLorTheme.AccentBlue,
-            Margin = new Padding(0, 3, 12, 0),
+            Text = "DarkLor Changer", Font = DarkLorTheme.TitleFont, Dock = DockStyle.Fill,
+            TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(42, 0, 0, 0),
+            Margin = Padding.Empty, ForeColor = DarkLorTheme.TextPrimary,
         };
-
-        var sub = new Label
+        brand.Paint += (_, e) =>
         {
-            Text = "Samsung S9+ Rootless Fleet Controller · 5-Layer Spoofing · Zero-ADB",
-            AutoSize = true,
-            ForeColor = DarkLorTheme.TextMuted,
-            Font = DarkLorTheme.SmallFont,
-            Margin = new Padding(4, 7, 0, 0),
+            var g = e.Graphics;
+            var s = brand.DeviceDpi / 96f;
+            g.TranslateTransform(0, (brand.Height - 34 * s) / 2f);
+            g.ScaleTransform(s, s);
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+            g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
+            if (DarkLorTheme.AppLogo is { } logo)
+            {
+                g.DrawImage(logo, new RectangleF(0, 0, 34, 34));
+            }
+            else
+            {
+                using var tile = new SolidBrush(DarkLorTheme.AccentBlue);
+                using var icon = new Pen(Color.White, 1.75f);
+                g.FillRoundedRectangle(tile, new RectangleF(0, 1, 32, 32), new SizeF(8, 8));
+                g.DrawRoundedRectangle(icon, new RectangleF(9.5f, 6.5f, 13, 21), new SizeF(2.6f, 2.6f));
+                g.DrawLine(icon, 14, 24.5f, 18, 24.5f);
+            }
         };
-        leftFlow.Controls.AddRange(new Control[] { brand, sub });
-
-        var rightFlow = new FlowLayoutPanel
+        header.Controls.Add(brand, 0, 0);
+        for (int i = 0; i < _navigation.Length; i++)
         {
-            Dock = DockStyle.Right,
-            Width = 340,
-            FlowDirection = FlowDirection.RightToLeft,
-            WrapContents = false,
-            BackColor = Color.Transparent,
-            Padding = new Padding(0, 6, 0, 0),
-        };
+            int page = i;
+            var button = _navigation[i];
+            button.Name = "nav" + i;
+            button.Click += (_, _) => SelectPage(page);
+            header.Controls.Add(button, i + 1, 0);
+        }
 
-        _cboLang.DropDownStyle = ComboBoxStyle.DropDownList;
-        _cboLang.Width = 64;
-        _cboLang.Margin = new Padding(6, 2, 0, 0);
-        DarkLorTheme.StyleCombo(_cboLang);
-        _cboLang.Items.AddRange(new object[] { "VI", "EN" });
-        _cboLang.SelectedIndex = 0;
-        _cboLang.SelectedIndexChanged += (_, _) =>
-        {
-            Strings.CurrentCulture = _cboLang.SelectedIndex == 0 ? "vi-VN" : "en-US";
-            RefreshLocalizedLabels();
-        };
+        _mode.ForeColor = DarkLorTheme.TextMuted;
+        _mode.Font = DarkLorTheme.SmallFont;
+        _mode.Dock = DockStyle.Fill;
+        _mode.AutoEllipsis = true;
+        _mode.TextAlign = ContentAlignment.MiddleRight;
+        _mode.Margin = new Padding(4, 0, 14, 0);
+        header.Controls.Add(_mode, 4, 0);
 
-        _btnQuickApi.Text = "API: OFF";
-        DarkLorTheme.StyleButton(_btnQuickApi, DarkLorTheme.BgElevated, 108, 28);
+        DarkLorTheme.StyleButton(_btnQuickApi, DarkLorTheme.BgSurface, 104, 31);
+        _btnQuickApi.Anchor = AnchorStyles.Right;
+        _btnQuickApi.Margin = Padding.Empty;
+        _btnQuickApi.Enabled = _services != null;
         _btnQuickApi.Click += async (_, _) =>
         {
             if (_services == null) return;
             if (_services.ApiRunning) await _apiTab.StopApiAsync();
             else await _apiTab.StartApiAsync();
         };
-
-        _lblUsbBadge.Text = "USB: 0 online";
-        _lblUsbBadge.AutoSize = false;
-        _lblUsbBadge.Size = new Size(108, 26);
-        _lblUsbBadge.TextAlign = ContentAlignment.MiddleCenter;
-        _lblUsbBadge.BackColor = DarkLorTheme.BgElevated;
-        _lblUsbBadge.ForeColor = DarkLorTheme.TextMuted;
-        _lblUsbBadge.Font = DarkLorTheme.BoldFont;
-        _lblUsbBadge.Margin = new Padding(6, 1, 6, 0);
-
-        rightFlow.Controls.AddRange(new Control[] { _cboLang, _btnQuickApi, _lblUsbBadge });
-        header.Controls.Add(leftFlow);
-        header.Controls.Add(rightFlow);
+        header.Controls.Add(_btnQuickApi, 5, 0);
+        _cboLang.DropDownStyle = ComboBoxStyle.DropDownList;
+        _cboLang.Width = 62;
+        _cboLang.Anchor = AnchorStyles.Right;
+        _cboLang.Margin = Padding.Empty;
+        DarkLorTheme.StyleCombo(_cboLang);
+        _cboLang.Items.AddRange(["VI", "EN"]);
+        _cboLang.SelectedIndex = Strings.CurrentCulture.StartsWith("vi") ? 0 : 1;
+        _cboLang.SelectedIndexChanged += (_, _) =>
+        {
+            Strings.CurrentCulture = _cboLang.SelectedIndex == 0 ? "vi-VN" : "en-US";
+            RefreshLocalizedLabels();
+        };
+        header.Controls.Add(_cboLang, 6, 0);
         return header;
     }
 
     private void WireEvents()
     {
-        _fleet.OnlineCountChanged += count =>
-        {
-            _lblUsbBadge.Text = $"USB: {count} online";
-            _lblUsbBadge.BackColor = count > 0 ? DarkLorTheme.AccentGreen : DarkLorTheme.BgElevated;
-            _lblUsbBadge.ForeColor = count > 0 ? Color.White : DarkLorTheme.TextMuted;
-        };
-
-        _fleet.SelectedDeviceChanged += serial => _backupTab.SetTargetDevice(serial);
+        _fleet.TargetsChanged += () => _backupTab.SetTargetDevice(_fleet.SingleTarget);
         _apiTab.CatalogSynced += profiles => _devicesTab.ReplaceCatalog(profiles);
-        _fleet.SingleChangeRequested += async s => await _devicesTab.ChangeSingleAsync(s, false, false);
-        _fleet.SingleRandomChangeRequested += async s => await _devicesTab.ChangeSingleAsync(s, true, false);
-        _fleet.SingleDeepWipeChangeRequested += async s => await _devicesTab.ChangeSingleAsync(s, false, true);
+        _fleet.SingleChangeRequested += s => _devicesTab.RequestChangeAsync(s);
+        _fleet.SingleRandomChangeRequested += s => _devicesTab.RequestChangeAsync(s, randomFresh: true);
+        _fleet.SingleDeepWipeChangeRequested += s => _devicesTab.RequestChangeAsync(s, wipeOverride: "factory_reset");
         _fleet.SingleSimRequested += async s => await _devicesTab.ChangeSimForSerialAsync(s);
         _fleet.SingleLocationRequested += async s => await _devicesTab.ChangeLocationForSerialAsync(s);
         _fleet.SingleBatteryRequested += async s => await _devicesTab.ApplyBatteryForSerialAsync(s);
@@ -215,7 +255,7 @@ public sealed class MainForm : Form
         _fleet.RowClearProxyRequested += async s => await _devicesTab.ClearProxyForSerialAsync(s);
         _fleet.RowCheckIpRequested += async (s, proxy) => await _devicesTab.ProbeProxyGeoAsync(s, proxy, applyGeoToDevice: false);
         _fleet.ScrcpyRequested += LaunchScrcpy;
-        _fleet.PackageManagerRequested += _ => _devicesTab.OpenPackageManager();
+        _fleet.PackageManagerRequested += serial => _devicesTab.OpenPackageManager(serial);
         _fleet.InstallApkRequested += async s => await InstallApkOnDevicesAsync([s]);
         _fleet.PushFileRequested += PushFileToDeviceAsync;
         _fleet.InstallAdbKeyboardRequested += InstallAdbKeyboardAsync;
@@ -228,9 +268,21 @@ public sealed class MainForm : Form
 
         _apiTab.ApiStateChanged += (running, port) =>
         {
-            _btnQuickApi.Text = running ? $"API: {port}" : "API: OFF";
-            DarkLorTheme.StyleButton(_btnQuickApi, running ? DarkLorTheme.AccentBlue : DarkLorTheme.BgElevated, 108, 28);
+            _runningPort = running ? port : null;
+            RefreshApiButton();
         };
+    }
+
+    private int? _runningPort;
+
+    private void RefreshApiButton()
+    {
+        var vi = _cboLang.SelectedIndex == 0;
+        _btnQuickApi.Text = _runningPort is int port ? $"API · {port}" : vi ? "API · Tắt" : "API · Off";
+        _btnQuickApi.BackColor = _runningPort.HasValue ? DarkLorTheme.GridSelection : DarkLorTheme.BgSurface;
+        var hint = _runningPort.HasValue ? (vi ? "Dừng API" : "Stop API") : (vi ? "Khởi động API" : "Start API");
+        _btnQuickApi.AccessibleName = hint;
+        _hints.SetToolTip(_btnQuickApi, hint);
     }
 
     private async void LaunchScrcpy(string serial)
@@ -450,6 +502,10 @@ public sealed class MainForm : Form
     private async Task RebootDeviceAsync(string serial)
     {
         if (_services == null) return;
+        bool vi = Strings.CurrentCulture.StartsWith("vi", StringComparison.OrdinalIgnoreCase);
+        if (MessageBox.Show(this, vi ? $"Khởi động lại thiết bị {serial}?" : $"Restart device {serial}?",
+                vi ? "Xác nhận khởi động lại" : "Confirm restart", MessageBoxButtons.YesNo, MessageBoxIcon.Question,
+                MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
         try
         {
             await _services.Backend.RebootAsync(serial, null, CancellationToken.None);
@@ -483,37 +539,71 @@ public sealed class MainForm : Form
         }
     }
 
-    private static TabPage MakeTabPage(string title, Control child)
+    private void SelectPage(int page)
     {
-        child.Dock = DockStyle.Fill;
-        var page = new TabPage(title) { BackColor = DarkLorTheme.BgApp, ForeColor = DarkLorTheme.TextPrimary, Padding = new Padding(0) };
-        page.Controls.Add(child);
-        return page;
+        _activePage = page;
+        Control[] pages = [_devicesTab, _backupTab, _apiTab];
+        _pages.SuspendLayout();
+        for (int i = 0; i < pages.Length; i++)
+        {
+            pages[i].Visible = i == page;
+            _navigation[i].MarkSelected(i == page);
+        }
+        _pages.ResumeLayout(true);
+        if (page == 0) _devicesTab.ClearUnfocusedSelections();
+    }
+
+    protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+    {
+        if (keyData is (Keys.Control | Keys.Tab) or (Keys.Control | Keys.Shift | Keys.Tab))
+        {
+            var next = (_activePage + (keyData.HasFlag(Keys.Shift) ? TabCount - 1 : 1)) % TabCount;
+            SelectPage(next);
+            _navigation[next].Focus();
+            return true;
+        }
+        return base.ProcessCmdKey(ref msg, keyData);
     }
 
     private void RefreshLocalizedLabels()
     {
-        if (_cboLang.SelectedIndex == 0)
-        {
-            _tabs.TabPages[0].Text = "Đổi danh tính";
-            _tabs.TabPages[1].Text = "Sao lưu & Khôi phục";
-            _tabs.TabPages[2].Text = "Cài đặt & API";
-        }
-        else
-        {
-            _tabs.TabPages[0].Text = "Change Info";
-            _tabs.TabPages[1].Text = "Backup & Restore";
-            _tabs.TabPages[2].Text = "Settings & API";
-        }
+        var vi = _cboLang.SelectedIndex == 0;
+        _navigation[0].Text = vi ? "Đổi thông tin" : "Change info";
+        _navigation[1].Text = vi ? "Sao lưu" : "Backups";
+        _navigation[2].Text = vi ? "Cài đặt" : "Settings";
+        _hints.SetToolTip(_navigation[1], vi ? "Sao lưu và khôi phục" : "Backup and restore");
+        _hints.SetToolTip(_navigation[2], vi ? "Cài đặt, API và nhật ký" : "Settings, API and activity");
+        _cboLang.AccessibleName = vi ? "Ngôn ngữ" : "Language";
+        _mode.Text = _services == null ? (vi ? "Chỉ xem" : "View only") : "Galaxy S9+";
+        _hints.SetToolTip(_mode, _services == null ? (vi ? "Chưa có cấu hình kết nối" : "Connection settings unavailable") : "SM-G965N");
+        RefreshApiButton();
+        SelectPage(_activePage);
         _fleet.ApplyLocalization();
         _devicesTab.ApplyLocalization();
         _backupTab.ApplyLocalization();
         _apiTab.ApplyLocalization();
     }
 
-    protected override void OnFormClosing(FormClosingEventArgs e)
+    private bool _stoppingApi;
+    protected override async void OnFormClosing(FormClosingEventArgs e)
     {
-        try { _apiTab.StopApiAsync().GetAwaiter().GetResult(); } catch { }
         base.OnFormClosing(e);
+        if (e.Cancel || _services?.ApiRunning != true) return;
+        // Server disposal may resume on the UI thread. Keep its message pump running.
+        e.Cancel = true;
+        if (_stoppingApi) return;
+        _stoppingApi = true;
+        Enabled = false;
+        try
+        {
+            await _apiTab.StopApiAsync();
+            if (!IsDisposed) BeginInvoke(Close);
+        }
+        catch (Exception ex)
+        {
+            _stoppingApi = false;
+            Enabled = true;
+            _fleet.SetStatus(ex.Message, DarkLorTheme.Danger);
+        }
     }
 }

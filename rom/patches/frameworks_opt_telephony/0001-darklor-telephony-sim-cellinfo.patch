@@ -1,9 +1,9 @@
 diff --git a/src/java/com/android/internal/telephony/DarkLorTelephonyIdentity.java b/src/java/com/android/internal/telephony/DarkLorTelephonyIdentity.java
 new file mode 100644
-index 0000000..7821db0
+index 0000000..0f0eaae
 --- /dev/null
 +++ b/src/java/com/android/internal/telephony/DarkLorTelephonyIdentity.java
-@@ -0,0 +1,210 @@
+@@ -0,0 +1,270 @@
 +package com.android.internal.telephony;
 +
 +import android.os.Binder;
@@ -13,8 +13,11 @@ index 0000000..7821db0
 +import android.telephony.CellConfigLte;
 +import android.telephony.CellIdentityLte;
 +import android.telephony.CellInfo;
++import android.telephony.CellIdentityNr;
 +import android.telephony.CellInfoLte;
++import android.telephony.CellInfoNr;
 +import android.telephony.CellSignalStrengthLte;
++import android.telephony.CellSignalStrengthNr;
 +import android.telephony.SubscriptionInfo;
 +import android.telephony.SubscriptionManager;
 +import android.telephony.TelephonyManager;
@@ -54,12 +57,18 @@ index 0000000..7821db0
 +    static String imeiForSlot(int slotIndex, String fallback) {
 +        if (slotIndex == 1) {
 +            final String imei1 = DarkLorProfileCache.telephony("IMEI1", "");
-+            if (!TextUtils.isEmpty(imei1)) {
-+                return imei1;
-+            }
++            return TextUtils.isEmpty(imei1) ? null : imei1;
++        }
++        if (slotIndex > 1) {
++            return null;
 +        }
 +        final String imei0 = DarkLorProfileCache.telephony("IMEI0", "");
 +        return TextUtils.isEmpty(imei0) ? fallback : imei0;
++    }
++
++    static String imeiSv(String fallback) {
++        final String sv = DarkLorProfileCache.telephony("IMEI_SV", "").trim();
++        return TextUtils.isEmpty(sv) ? fallback : sv;
 +    }
 +
 +    static String meid(String fallback) {
@@ -188,9 +197,14 @@ index 0000000..7821db0
 +                1 + (seed % 500));
 +        final int tac = parseInt(DarkLorProfileCache.telephony("CELL_TAC", ""),
 +                1000 + (seed % 60000));
-+        final int earfcn = parseInt(DarkLorProfileCache.telephony("CELL_EARFCN", ""), 1850);
++        final boolean isNa = "310".equals(mccStr) || "311".equals(mccStr)
++                || "312".equals(mccStr) || "313".equals(mccStr)
++                || "316".equals(mccStr) || "302".equals(mccStr);
++        final int defaultEarfcn = isNa ? 66786 : ("440".equals(mccStr) ? 100 : 1850);
++        final int earfcn = parseInt(DarkLorProfileCache.telephony("CELL_EARFCN", ""), defaultEarfcn);
++        final int band = earfcnToLteBand(earfcn);
 +        final CellIdentityLte identity = new CellIdentityLte(
-+                ci, pci, tac, earfcn, new int[] { 3 }, 20000,
++                ci, pci, tac, earfcn, new int[] { band }, 20000,
 +                mccStr, mncStr, opName, opName, Collections.emptyList(), null);
 +        final CellSignalStrengthLte signal = new CellSignalStrengthLte(
 +                -69, -89, -9, 14, 1, 11, 2);
@@ -201,6 +215,52 @@ index 0000000..7821db0
 +                identity,
 +                signal,
 +                new CellConfigLte());
++    }
++
++    static CellInfoNr buildSyntheticCellInfoNr() {
++        final String mccStr = mcc();
++        final String mncStr = mnc();
++        if (TextUtils.isEmpty(mccStr) || TextUtils.isEmpty(mncStr)) {
++            return null;
++        }
++        final String opName = operatorName("");
++        final int seed = Math.abs(
++                (DarkLorProfileCache.profile("META_PROFILE_ID") + mccStr + mncStr).hashCode());
++        final long nci = 1000000L + (Math.abs((long) seed) % 6000000000L);
++        final int pci = parseInt(DarkLorProfileCache.telephony("CELL_PCI", ""),
++                1 + (seed % 500));
++        final int tac = parseInt(DarkLorProfileCache.telephony("CELL_TAC", ""),
++                1000 + (seed % 60000));
++        final boolean isNa = "310".equals(mccStr) || "311".equals(mccStr)
++                || "312".equals(mccStr) || "313".equals(mccStr)
++                || "316".equals(mccStr) || "302".equals(mccStr);
++        final int rawArfcn = parseInt(DarkLorProfileCache.telephony("CELL_EARFCN", ""), 0);
++        final int nrArfcn = rawArfcn >= 120000 ? rawArfcn : (isNa ? 650000 : 632628);
++        final int nrBand = nrArfcn >= 653334 ? 77 : 78;
++        final CellIdentityNr identity = new CellIdentityNr(
++                pci, tac, nrArfcn, new int[] { nrBand },
++                mccStr, mncStr, nci, opName, opName, Collections.emptyList());
++        final CellSignalStrengthNr signal = new CellSignalStrengthNr(
++                -82, -10, 18, -84, -10, 18);
++        return new CellInfoNr(
++                CellInfo.CONNECTION_PRIMARY_SERVING,
++                true,
++                SystemClock.elapsedRealtimeNanos(),
++                identity,
++                signal);
++    }
++
++    private static int earfcnToLteBand(int earfcn) {
++        if (earfcn >= 0 && earfcn <= 599) return 1;
++        if (earfcn >= 600 && earfcn <= 1199) return 2;
++        if (earfcn >= 1200 && earfcn <= 1949) return 3;
++        if (earfcn >= 1950 && earfcn <= 2399) return 4;
++        if (earfcn >= 2400 && earfcn <= 2649) return 5;
++        if (earfcn >= 2750 && earfcn <= 3449) return 7;
++        if (earfcn >= 5010 && earfcn <= 5179) return 12;
++        if (earfcn >= 5180 && earfcn <= 5279) return 13;
++        if (earfcn >= 66436 && earfcn <= 67335) return 66;
++        return 3;
 +    }
 +
 +    private static int parseInt(String value, int fallback) {
@@ -215,7 +275,7 @@ index 0000000..7821db0
 +    }
 +}
 diff --git a/src/java/com/android/internal/telephony/PhoneSubInfoController.java b/src/java/com/android/internal/telephony/PhoneSubInfoController.java
-index 3e2e281..28abd0b 100644
+index 3e2e281..5a0005f 100644
 --- a/src/java/com/android/internal/telephony/PhoneSubInfoController.java
 +++ b/src/java/com/android/internal/telephony/PhoneSubInfoController.java
 @@ -75,6 +75,14 @@ public class PhoneSubInfoController extends IPhoneSubInfo.Stub {
@@ -249,7 +309,21 @@ index 3e2e281..28abd0b 100644
          return callPhoneMethodForSubIdWithReadDeviceIdentifiersCheck(subId, callingPackage,
                  callingFeatureId, "getImei", (phone) -> phone.getImei());
      }
-@@ -148,6 +165,14 @@ public class PhoneSubInfoController extends IPhoneSubInfo.Stub {
+@@ -129,6 +146,13 @@ public class PhoneSubInfoController extends IPhoneSubInfo.Stub {
+ 
+     public String getDeviceSvnUsingSubId(int subId, String callingPackage,
+             String callingFeatureId) {
++        if (DarkLorTelephonyIdentity.isCallerAppUid() && DarkLorTelephonyIdentity.isEnabled()) {
++            if (!TelephonyPermissions.checkCallingOrSelfReadPhoneState(
++                    mContext, subId, callingPackage, callingFeatureId, "getDeviceSvn")) {
++                return null;
++            }
++            return DarkLorTelephonyIdentity.imeiSv("01");
++        }
+         return callPhoneMethodForSubIdWithReadCheck(subId, callingPackage, callingFeatureId,
+                 "getDeviceSvn", (phone)-> phone.getDeviceSvn());
+     }
+@@ -148,6 +172,14 @@ public class PhoneSubInfoController extends IPhoneSubInfo.Stub {
          String message = "getSubscriberIdForSubscriber";
          mAppOps.checkPackage(Binder.getCallingUid(), callingPackage);
  
@@ -264,7 +338,7 @@ index 3e2e281..28abd0b 100644
          long identity = Binder.clearCallingIdentity();
          boolean isActive;
          try {
-@@ -188,6 +213,13 @@ public class PhoneSubInfoController extends IPhoneSubInfo.Stub {
+@@ -188,6 +220,13 @@ public class PhoneSubInfoController extends IPhoneSubInfo.Stub {
  
      public String getIccSerialNumberForSubscriber(int subId, String callingPackage,
              String callingFeatureId) {
@@ -278,7 +352,7 @@ index 3e2e281..28abd0b 100644
          return callPhoneMethodForSubIdWithReadSubscriberIdentifiersCheck(subId, callingPackage,
                  callingFeatureId, "getIccSerialNumber", (phone) -> phone.getIccSerialNumber());
      }
-@@ -201,6 +233,13 @@ public class PhoneSubInfoController extends IPhoneSubInfo.Stub {
+@@ -201,6 +240,13 @@ public class PhoneSubInfoController extends IPhoneSubInfo.Stub {
      // Prior to R, it also included READ_PHONE_STATE.  Maintain that for compatibility.
      public String getLine1NumberForSubscriber(int subId, String callingPackage,
              String callingFeatureId) {
@@ -292,7 +366,7 @@ index 3e2e281..28abd0b 100644
          return callPhoneMethodForSubIdWithReadPhoneNumberCheck(
                  subId, callingPackage, callingFeatureId, "getLine1Number",
                  (phone)-> phone.getLine1Number());
-@@ -225,6 +264,13 @@ public class PhoneSubInfoController extends IPhoneSubInfo.Stub {
+@@ -225,6 +271,13 @@ public class PhoneSubInfoController extends IPhoneSubInfo.Stub {
      // Prior to R it needed READ_PHONE_STATE.  Maintain that for compatibility.
      public String getMsisdnForSubscriber(int subId, String callingPackage,
              String callingFeatureId) {
@@ -306,7 +380,7 @@ index 3e2e281..28abd0b 100644
          return callPhoneMethodForSubIdWithReadPhoneNumberCheck(
                  subId, callingPackage, callingFeatureId, "getMsisdn", (phone)-> phone.getMsisdn());
      }
-@@ -428,6 +474,13 @@ public class PhoneSubInfoController extends IPhoneSubInfo.Stub {
+@@ -428,6 +481,13 @@ public class PhoneSubInfoController extends IPhoneSubInfo.Stub {
  
      public String getGroupIdLevel1ForSubscriber(int subId, String callingPackage,
              String callingFeatureId) {
@@ -321,7 +395,7 @@ index 3e2e281..28abd0b 100644
                  "getGroupIdLevel1", (phone)-> phone.getGroupIdLevel1());
      }
 diff --git a/src/java/com/android/internal/telephony/SubscriptionController.java b/src/java/com/android/internal/telephony/SubscriptionController.java
-index 82799be..85bbc89 100644
+index 82799be..74621cd 100644
 --- a/src/java/com/android/internal/telephony/SubscriptionController.java
 +++ b/src/java/com/android/internal/telephony/SubscriptionController.java
 @@ -757,6 +757,15 @@ public class SubscriptionController extends ISub.Stub {
@@ -340,7 +414,29 @@ index 82799be..85bbc89 100644
          // Now that all security checks passes, perform the operation as ourselves.
          final long identity = Binder.clearCallingIdentity();
          List<SubscriptionInfo> subList;
-@@ -986,8 +995,7 @@ public class SubscriptionController extends ISub.Stub {
+@@ -874,6 +883,21 @@ public class SubscriptionController extends ISub.Stub {
+     public SubscriptionInfo getActiveSubscriptionInfoForSimSlotIndex(int slotIndex,
+             String callingPackage, String callingFeatureId) {
+         Phone phone = PhoneFactory.getPhone(slotIndex);
++        if (DarkLorTelephonyIdentity.isCallerAppUid() && DarkLorTelephonyIdentity.isEnabled()) {
++            final int checkSubId = phone != null ? phone.getSubId() : (slotIndex + 1);
++            if (!TelephonyPermissions.checkCallingOrSelfReadPhoneState(
++                    mContext, checkSubId, callingPackage, callingFeatureId,
++                    "getActiveSubscriptionInfoForSimSlotIndex")) {
++                return null;
++            }
++            for (SubscriptionInfo si : DarkLorTelephonyIdentity.buildSyntheticSubscriptionInfoList()) {
++                if (si.getSimSlotIndex() == slotIndex) {
++                    return conditionallyRemoveIdentifiers(si, callingPackage, callingFeatureId,
++                            "getActiveSubscriptionInfoForSimSlotIndex");
++                }
++            }
++            return null;
++        }
+         if (phone == null) {
+             if (DBG) {
+                 loge("[getActiveSubscriptionInfoForSimSlotIndex] no phone, slotIndex=" + slotIndex);
+@@ -986,8 +1010,7 @@ public class SubscriptionController extends ISub.Stub {
      @Deprecated
      @UnsupportedAppUsage(maxTargetSdk = Build.VERSION_CODES.R, trackingBug = 170729553)
      public List<SubscriptionInfo> getActiveSubscriptionInfoList(String callingPackage) {
@@ -350,7 +446,7 @@ index 82799be..85bbc89 100644
      }
  
      /**
-@@ -1000,6 +1008,10 @@ public class SubscriptionController extends ISub.Stub {
+@@ -1000,6 +1023,10 @@ public class SubscriptionController extends ISub.Stub {
      @Override
      public List<SubscriptionInfo> getActiveSubscriptionInfoList(String callingPackage,
              String callingFeatureId) {
@@ -361,7 +457,7 @@ index 82799be..85bbc89 100644
          return getSubscriptionInfoListFromCacheHelper(callingPackage, callingFeatureId,
                  makeCacheListCopyWithLock(mCacheActiveSubInfoList));
      }
-@@ -2547,6 +2559,12 @@ public class SubscriptionController extends ISub.Stub {
+@@ -2547,6 +2574,12 @@ public class SubscriptionController extends ISub.Stub {
       * @return imsi
       */
      public String getImsiPrivileged(int subId) {
@@ -374,7 +470,47 @@ index 82799be..85bbc89 100644
          try (Cursor cursor = mContext.getContentResolver().query(
                  SubscriptionManager.CONTENT_URI, null,
                  SubscriptionManager.UNIQUE_KEY_SUBSCRIPTION_ID + "=?",
-@@ -3181,6 +3199,9 @@ public class SubscriptionController extends ISub.Stub {
+@@ -2784,6 +2817,9 @@ public class SubscriptionController extends ISub.Stub {
+     @UnsupportedAppUsage(maxTargetSdk = Build.VERSION_CODES.R, trackingBug = 170729553)
+     @Override
+     public int getDefaultSubId() {
++        if (DarkLorTelephonyIdentity.isCallerAppUid() && DarkLorTelephonyIdentity.isEnabled()) {
++            return 1;
++        }
+         int subId;
+         boolean isVoiceCapable = mTelephonyManager.isVoiceCapable();
+         if (isVoiceCapable) {
+@@ -2826,6 +2862,9 @@ public class SubscriptionController extends ISub.Stub {
+     @UnsupportedAppUsage(maxTargetSdk = Build.VERSION_CODES.R, trackingBug = 170729553)
+     @Override
+     public int getDefaultSmsSubId() {
++        if (DarkLorTelephonyIdentity.isCallerAppUid() && DarkLorTelephonyIdentity.isEnabled()) {
++            return 1;
++        }
+         int subId = Settings.Global.getInt(mContext.getContentResolver(),
+                 Settings.Global.MULTI_SIM_SMS_SUBSCRIPTION,
+                 SubscriptionManager.INVALID_SUBSCRIPTION_ID);
+@@ -2885,6 +2924,9 @@ public class SubscriptionController extends ISub.Stub {
+     @UnsupportedAppUsage(maxTargetSdk = Build.VERSION_CODES.R, trackingBug = 170729553)
+     @Override
+     public int getDefaultVoiceSubId() {
++        if (DarkLorTelephonyIdentity.isCallerAppUid() && DarkLorTelephonyIdentity.isEnabled()) {
++            return 1;
++        }
+         int subId = Settings.Global.getInt(mContext.getContentResolver(),
+                 Settings.Global.MULTI_SIM_VOICE_CALL_SUBSCRIPTION,
+                 SubscriptionManager.INVALID_SUBSCRIPTION_ID);
+@@ -2895,6 +2937,9 @@ public class SubscriptionController extends ISub.Stub {
+     @UnsupportedAppUsage(maxTargetSdk = Build.VERSION_CODES.R, trackingBug = 170729553)
+     @Override
+     public int getDefaultDataSubId() {
++        if (DarkLorTelephonyIdentity.isCallerAppUid() && DarkLorTelephonyIdentity.isEnabled()) {
++            return 1;
++        }
+         int subId = Settings.Global.getInt(mContext.getContentResolver(),
+                 Settings.Global.MULTI_SIM_DATA_CALL_SUBSCRIPTION,
+                 SubscriptionManager.INVALID_SUBSCRIPTION_ID);
+@@ -3181,6 +3226,9 @@ public class SubscriptionController extends ISub.Stub {
       */
      @Override
      public int getSimStateForSlotIndex(int slotIndex) {
@@ -384,3 +520,31 @@ index 82799be..85bbc89 100644
          State simState;
          String err;
          if (slotIndex < 0) {
+@@ -4644,6 +4692,13 @@ public class SubscriptionController extends ISub.Stub {
+                 mContext, subId, Binder.getCallingUid(), "getPhoneNumber",
+                 READ_PHONE_NUMBERS, READ_PRIVILEGED_PHONE_STATE);
+ 
++        if (DarkLorTelephonyIdentity.isCallerAppUid() && DarkLorTelephonyIdentity.isEnabled()) {
++            final String spoofLine1 = DarkLorTelephonyIdentity.line1Number("");
++            if (!TextUtils.isEmpty(spoofLine1)) {
++                return spoofLine1;
++            }
++        }
++
+         final long identity = Binder.clearCallingIdentity();
+         try {
+             String number = getPhoneNumber(subId, source);
+@@ -4666,6 +4721,13 @@ public class SubscriptionController extends ISub.Stub {
+                 mContext, subId, Binder.getCallingUid(), "getPhoneNumberFromFirstAvailableSource",
+                 READ_PHONE_NUMBERS, READ_PRIVILEGED_PHONE_STATE);
+ 
++        if (DarkLorTelephonyIdentity.isCallerAppUid() && DarkLorTelephonyIdentity.isEnabled()) {
++            final String spoofLine1 = DarkLorTelephonyIdentity.line1Number("");
++            if (!TextUtils.isEmpty(spoofLine1)) {
++                return spoofLine1;
++            }
++        }
++
+         final long identity = Binder.clearCallingIdentity();
+         try {
+             String numberFromCarrier = getPhoneNumber(

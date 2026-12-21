@@ -211,7 +211,7 @@ darklor::DiscoveryDeviceInfo BuildLiveDiscoveryInfo(const std::string& cache_dir
     darklor::DiscoveryDeviceInfo info;
     info.hw_serial = darklor::ReadHardwareSerial();
     info.tcp_port = tcp_port;
-    const auto subnet = darklor::DeriveUsbNetSubnet(info.hw_serial);
+    const auto subnet = darklor::GetBootUsbNetSubnet();
     info.usb_ip = subnet.phone_ip;
     info.usb_iface = darklor::DetectActiveUsbNetInterface();
     info.lan_ip = darklor::DetectLanIpv4();
@@ -324,6 +324,12 @@ void HandleClientConnection(int client, bool is_unix, std::string peer_ip,
             return;
         }
     } else {
+        if (const auto local_uid = darklor::LookupLocalTcpPeerUid(client)) {
+            if (darklor::IsRejectedLocalAppPeerUid(*local_uid)) {
+                DebugLog("tcp local app peer rejected");
+                return;
+            }
+        }
         int one = 1;
         (void)::setsockopt(client, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
         (void)::setsockopt(client, SOL_SOCKET, SO_KEEPALIVE, &one, sizeof(one));
@@ -513,6 +519,15 @@ int Serve(const std::string& socket_path, const std::string& cache_dir,
         return 1;
     }
 
+    (void)darklor::SyncKeyboxMeta(cache_dir);
+    {
+        const auto boot_kres = darklor::PushKernelStateDetailed(
+            (cache_dir + "/profile.kv").c_str(), "/dev/darklor_ctl");
+        if (boot_kres.ok) {
+            DebugLog("boot kernel state pushed from profile");
+        }
+    }
+    (void)darklor::TproxyManager(cache_dir).InstallPermanentGuard();
     if (udp_port > 0) {
         std::thread(RunUdpDiscoveryLoop, udp_port, tcp_port, secret, cache_dir).detach();
     }
@@ -616,6 +631,7 @@ int main(int argc, char** argv) {
         } else if (arg == "--no-usb-net") {
             enable_usb_net = false;
         } else if (arg == "--early-init") {
+            (void)darklor::SyncKeyboxMeta("/cache/darklor");
             if (darklor::PushKernelStateFromProfile("/cache/darklor/profile.kv", "/dev/darklor_ctl")) {
                 DebugLog("kernel state pushed from profile");
             } else {

@@ -46,13 +46,18 @@ struct KState {
     char soc_family[64];
     char soc_machine[64];
     char soc_revision[32];
+    uint32_t storage_total_gb;
+    uint32_t cpu_little_max_khz;
+    uint32_t cpu_big_max_khz;
+    uint32_t cpu_prime_max_khz;
 };
 
-static_assert(sizeof(KState) == 2216, "KState ABI must match darklor_kstate_uapi v2");
+static_assert(sizeof(KState) == 2232, "KState ABI must match darklor_kstate_uapi v3");
 
-// _IOW('D', 0x1, struct darklor_kstate_uapi) with sizeof 2216 (0x8a8).
-// Verified against kernel uapi header: DARKLOR_IOC_SET_STATE = 0x48a84401.
-constexpr unsigned long kIocSetState = 0x48a84401UL;
+// _IOW('D', 0x1, struct darklor_kstate_uapi):
+// v3 sizeof == 2232 (0x8b8) -> 0x48b84401; v2 sizeof == 2216 (0x8a8) -> 0x48a84401.
+constexpr unsigned long kIocSetStateV3 = 0x48b84401UL;
+constexpr unsigned long kIocSetStateV2 = 0x48a84401UL;
 
 void CopyStr(char* dst, size_t dst_size, std::string_view src) {
     if (dst_size == 0) return;
@@ -155,7 +160,7 @@ KernelPushResult PushKernelStateDetailed(const char* kv_path, const char* ctl_pa
     }
 
     KState st{};
-    st.version = 2;
+    st.version = 3;
     st.valid = 1;
 
     const auto get = [&](const char* k) -> std::string_view {
@@ -201,6 +206,11 @@ KernelPushResult PushKernelStateDetailed(const char* kv_path, const char* ctl_pa
     ParseUuidBytes(get("KERNEL_BOOT_ID"), st.boot_id);
     ParseMac(get("KERNEL_WLAN_MAC"), st.wlan_mac);
 
+    st.storage_total_gb = static_cast<uint32_t>(ParseUlong(get("HARDWARE_STORAGE_TOTAL_GB"), 0));
+    st.cpu_little_max_khz = static_cast<uint32_t>(ParseUlong(get("HARDWARE_CPU_MAX_FREQ_LITTLE_KHZ"), 0));
+    st.cpu_big_max_khz = static_cast<uint32_t>(ParseUlong(get("HARDWARE_CPU_MAX_FREQ_BIG_KHZ"), 0));
+    st.cpu_prime_max_khz = static_cast<uint32_t>(ParseUlong(get("HARDWARE_CPU_MAX_FREQ_PRIME_KHZ"), 0));
+
     const int cfd = ::open(ctl_path, O_WRONLY | O_CLOEXEC);
     if (cfd < 0) {
         res.err_no = errno;
@@ -208,8 +218,13 @@ KernelPushResult PushKernelStateDetailed(const char* kv_path, const char* ctl_pa
         res.stage = "open_ctl";
         return res;
     }
-    const int rc = ::ioctl(cfd, static_cast<unsigned long>(kIocSetState), &st);
-    const int saved_errno = errno;
+    int rc = ::ioctl(cfd, kIocSetStateV3, &st);
+    int saved_errno = errno;
+    if (rc != 0 && (saved_errno == EINVAL || saved_errno == ENOTTY)) {
+        st.version = 2;
+        rc = ::ioctl(cfd, kIocSetStateV2, &st);
+        saved_errno = errno;
+    }
     ::close(cfd);
     if (rc == 0) {
         res.ok = true;

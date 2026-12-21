@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using DarkLor.Core.Models;
@@ -6,13 +7,13 @@ namespace DarkLor.Core.Profiles;
 
 // Emits profile.kv in the canonical format the ROM parses: sorted KEY=VALUE lines
 // plus a trailing SHA256=<hex> checksum, <= 64 KiB. Key names match exactly the
-// identifiers the ROM's init/framework/zygote patches read (BUILD_*, HARDWARE_*,
-// NETWORK_*, LOCATION_*, TELEPHONY_<UPPER>, BATTERY_*, IDENTIFIERS_*, META_*).
+// identifiers the ROM's init/framework/zygote/kernel patches read (BUILD_*, PROP_RO_*,
+// HARDWARE_*, NETWORK_*, LOCATION_*, TELEPHONY_*, BATTERY_*, IDENTIFIERS_*, META_*).
 public static class ProfileKvEncoder
 {
     public const int MaxProfileKvBytes = 65536;
 
-    private static string Inv(double v) => v.ToString("0.######", System.Globalization.CultureInfo.InvariantCulture);
+    private static string Inv(double v) => v.ToString("0.######", CultureInfo.InvariantCulture);
 
     private static void AddIfNotEmpty(IDictionary<string, string> kv, string key, string? value)
     {
@@ -71,6 +72,21 @@ public static class ProfileKvEncoder
         return string.Join(',', valid);
     }
 
+    private static string EncodeSensorMap(IDictionary<string, string>? map, string fieldName)
+    {
+        if (map is not { Count: > 0 }) return string.Empty;
+        var parts = new List<string>(map.Count);
+        foreach (var (k, v) in map)
+        {
+            if (string.IsNullOrWhiteSpace(k) || string.IsNullOrWhiteSpace(v))
+                continue;
+            if (k.Contains(',') || k.Contains(':') || v.Contains(','))
+                throw new ArgumentException($"Invalid delimiter in {fieldName} entry '{k}:{v}'.");
+            parts.Add($"{k}:{v}");
+        }
+        return string.Join(',', parts);
+    }
+
     private static string NormalizeIntegrityIdentityMode(string? mode)
     {
         if (string.IsNullOrWhiteSpace(mode)) return "unified";
@@ -81,6 +97,24 @@ public static class ProfileKvEncoder
 
     public static string Encode(ProfileV1 profile)
     {
+        int memMb = profile.Hardware.MemTotalMb > 0 ? profile.Hardware.MemTotalMb : 8192;
+        int storageGb = profile.Hardware.StorageTotalGb > 0
+            ? profile.Hardware.StorageTotalGb
+            : (memMb >= 16384 ? 512 : memMb >= 8192 ? 256 : 128);
+        int littleKhz = profile.Hardware.CpuMaxFreqLittleKhz > 0 ? profile.Hardware.CpuMaxFreqLittleKhz : 2050000;
+        int bigKhz = profile.Hardware.CpuMaxFreqBigKhz > 0 ? profile.Hardware.CpuMaxFreqBigKhz : 3200000;
+        int firstApi = profile.Build.FirstApiLevel > 0 ? profile.Build.FirstApiLevel : profile.Build.Sdk;
+        var (parsedType, parsedTags) = ProfileCoherenceGenerator.ParseBuildTypeAndTags(profile.Build.Fingerprint);
+        var buildType = !string.IsNullOrWhiteSpace(profile.Build.Type) ? profile.Build.Type : parsedType;
+        var buildTags = !string.IsNullOrWhiteSpace(profile.Build.Tags) ? profile.Build.Tags : parsedTags;
+        var buildUser = !string.IsNullOrWhiteSpace(profile.Build.User)
+            ? profile.Build.User
+            : ProfileCoherenceGenerator.DefaultBuildUserForBrand(profile.Build.Brand);
+        var clientIdBase = !string.IsNullOrWhiteSpace(profile.Build.ClientIdBase)
+            ? profile.Build.ClientIdBase
+            : ProfileCoherenceGenerator.DefaultClientIdBaseForBrand(profile.Build.Brand);
+        int drainDecipctHour = Math.Clamp(profile.Battery.DrainPctPerHour * 10, 0, 1000);
+
         var kv = new SortedDictionary<string, string>(StringComparer.Ordinal)
         {
             ["BUILD_BRAND"] = profile.Build.Brand,
@@ -93,13 +127,19 @@ public static class ProfileKvEncoder
             ["BUILD_BOOTLOADER"] = profile.Build.Bootloader,
             ["BUILD_BASEBAND"] = profile.Build.Baseband,
             ["BUILD_RELEASE"] = profile.Build.Release,
-            ["BUILD_SDK"] = profile.Build.Sdk.ToString(),
+            ["BUILD_SDK"] = profile.Build.Sdk.ToString(CultureInfo.InvariantCulture),
             ["BUILD_SDK_SPOOF_MODE"] = ProfileCoherenceGenerator.FormatSdkSpoofMode(profile.Build.SdkSpoofMode),
             ["BUILD_SECURITY_PATCH"] = profile.Build.SecurityPatch,
             ["BUILD_INCREMENTAL"] = profile.Build.Incremental,
             ["BUILD_DESCRIPTION"] = profile.Build.Description,
             ["BUILD_DISPLAY_ID"] = profile.Build.DisplayId,
             ["BUILD_FINGERPRINT"] = profile.Build.Fingerprint,
+
+            ["PROP_RO_BUILD_USER"] = buildUser,
+            ["PROP_RO_BUILD_TYPE"] = buildType,
+            ["PROP_RO_BUILD_TAGS"] = buildTags,
+            ["PROP_RO_COM_GOOGLE_CLIENTIDBASE"] = clientIdBase,
+            ["PROP_RO_PRODUCT_FIRST_API_LEVEL"] = firstApi.ToString(CultureInfo.InvariantCulture),
 
             ["HARDWARE_CPU_HARDWARE"] = profile.Hardware.CpuHardware,
             ["HARDWARE_SERIAL_NO"] = profile.Hardware.SerialNo,
@@ -109,7 +149,10 @@ public static class ProfileKvEncoder
             ["HARDWARE_VK_VENDOR_ID"] = profile.Hardware.VkVendorId,
             ["HARDWARE_VK_DEVICE_ID"] = profile.Hardware.VkDeviceId,
             ["HARDWARE_VK_DEVICE_NAME"] = profile.Hardware.VkDeviceName,
-            ["HARDWARE_SENSOR_VENDOR_MAP"] = string.Join(',', profile.Hardware.SensorVendorMap.Select(p => $"{p.Key}:{p.Value}")),
+            ["HARDWARE_SENSOR_VENDOR_MAP"] = EncodeSensorMap(profile.Hardware.SensorVendorMap, "SensorVendorMap"),
+            ["HARDWARE_STORAGE_TOTAL_GB"] = storageGb.ToString(CultureInfo.InvariantCulture),
+            ["HARDWARE_CPU_MAX_FREQ_LITTLE_KHZ"] = littleKhz.ToString(CultureInfo.InvariantCulture),
+            ["HARDWARE_CPU_MAX_FREQ_BIG_KHZ"] = bigKhz.ToString(CultureInfo.InvariantCulture),
 
             ["NETWORK_WIFI_MAC"] = profile.Network.WifiMac,
             ["NETWORK_WIFI_SSID"] = profile.Network.WifiSsid,
@@ -119,8 +162,9 @@ public static class ProfileKvEncoder
 
             ["LOCATION_LATITUDE"] = Inv(profile.Location.Latitude),
             ["LOCATION_LONGITUDE"] = Inv(profile.Location.Longitude),
+            ["LOCATION_ALTITUDE"] = Inv(profile.Location.Altitude),
             ["LOCATION_ACCURACY_M"] = Inv(profile.Location.AccuracyM),
-            ["LOCATION_GNSS_SV_COUNT"] = profile.Location.GnssSatellites.ToString(),
+            ["LOCATION_GNSS_SV_COUNT"] = profile.Location.GnssSatellites.ToString(CultureInfo.InvariantCulture),
 
             ["TELEPHONY_IMEI0"] = profile.Telephony.Imei0,
             ["TELEPHONY_IMSI"] = profile.Telephony.Imsi,
@@ -131,10 +175,10 @@ public static class ProfileKvEncoder
             ["TELEPHONY_COUNTRY_ISO"] = profile.Telephony.SimCountryIso,
             ["TELEPHONY_NETWORK_TYPE"] = profile.Telephony.NetworkType,
 
-            ["BATTERY_LEVEL_START"] = profile.Battery.LevelStart.ToString(),
-            ["BATTERY_DRAIN_DECIPCT_HOUR"] = profile.Battery.DrainPctPerHour.ToString(),
-            ["BATTERY_TEMP_DECIDEGC"] = profile.Battery.TempDecidegc.ToString(),
-            ["BATTERY_VOLTAGE_MV"] = profile.Battery.VoltageMv.ToString(),
+            ["BATTERY_LEVEL_START"] = profile.Battery.LevelStart.ToString(CultureInfo.InvariantCulture),
+            ["BATTERY_DRAIN_DECIPCT_HOUR"] = drainDecipctHour.ToString(CultureInfo.InvariantCulture),
+            ["BATTERY_TEMP_DECIDEGC"] = profile.Battery.TempDecidegc.ToString(CultureInfo.InvariantCulture),
+            ["BATTERY_VOLTAGE_MV"] = profile.Battery.VoltageMv.ToString(CultureInfo.InvariantCulture),
             ["BATTERY_HIDE_USB_CHARGING"] = profile.Battery.HideUsbCharging ? "1" : "0",
 
             ["IDENTIFIERS_ANDROID_ID_MODE"] = profile.Identifiers.AndroidIdMode,
@@ -142,25 +186,26 @@ public static class ProfileKvEncoder
             ["ID_HIDE_DEV_OPTIONS"] = profile.Identifiers.HideDevOptions ? "1" : "0",
             ["INTEGRITY_IDENTITY_MODE"] = NormalizeIntegrityIdentityMode(profile.Identifiers.IntegrityIdentityMode),
 
-            // Kernel-tier state — consumed by darklord --early-init and pushed into
-            // /dev/darklor_ctl. The kernel substitutes these in /proc/cmdline,
-            // /proc/cpuinfo, /proc/version, boot_id, wlan0 address, battery sysfs.
+            // Kernel-tier state — consumed by darklord --early-init and pushed into /dev/darklor_ctl.
             ["KERNEL_CPU_MODEL_NAME"] = profile.Hardware.CpuModelName,
             ["KERNEL_SOC_ID"] = profile.Hardware.SocId,
             ["KERNEL_RELEASE"] = profile.Hardware.KernelRelease,
             ["KERNEL_VERSION"] = profile.Hardware.KernelVersion,
             ["KERNEL_BOOT_ID"] = profile.Meta.BootId,
             ["KERNEL_WLAN_MAC"] = profile.Network.WifiMac,
-            ["KERNEL_MEM_TOTAL_MB"] = (profile.Hardware.MemTotalMb > 0 ? profile.Hardware.MemTotalMb : 8192).ToString(),
-            ["HARDWARE_MEM_TOTAL_MB"] = (profile.Hardware.MemTotalMb > 0 ? profile.Hardware.MemTotalMb : 8192).ToString(),
+            ["KERNEL_MEM_TOTAL_MB"] = memMb.ToString(CultureInfo.InvariantCulture),
+            ["HARDWARE_MEM_TOTAL_MB"] = memMb.ToString(CultureInfo.InvariantCulture),
             ["KERNEL_CMDLINE"] = BuildCmdline(profile),
 
             ["META_PROFILE_ID"] = profile.Meta.ProfileId,
             ["META_WIDEVINE_SEED"] = profile.Meta.WidevineSeed,
         };
+
         AddIfNotEmpty(kv, "META_VERIFIED_BOOT_HASH", profile.Meta.VerifiedBootHash);
+        AddIfNotEmpty(kv, "META_VERIFIED_BOOT_KEY", profile.Meta.VerifiedBootKey);
         AddIfNotEmpty(kv, "LOCATION_TIMEZONE", profile.Location.Timezone);
         AddIfNotEmpty(kv, "LOCATION_LOCALE", profile.Location.Locale);
+        AddIfNotEmpty(kv, "BUILD_MARKET_NAME", profile.Build.MarketName);
         AddIfNotEmpty(kv, "BUILD_ID", profile.Build.BuildId);
         AddIfNotEmpty(kv, "BUILD_FLAVOR", profile.Build.Flavor);
         AddIfNotEmpty(kv, "BUILD_HOST", profile.Build.Host);
@@ -170,7 +215,9 @@ public static class ProfileKvEncoder
         AddIfNotEmpty(kv, "BUILD_SOC_MANUFACTURER", profile.Build.SocManufacturer);
         AddIfNotEmpty(kv, "BUILD_SOC_MODEL", profile.Build.SocModel);
         if (profile.Build.FirstApiLevel > 0)
-            AddIfNotEmpty(kv, "BUILD_FIRST_API_LEVEL", profile.Build.FirstApiLevel.ToString());
+            AddIfNotEmpty(kv, "BUILD_FIRST_API_LEVEL", profile.Build.FirstApiLevel.ToString(CultureInfo.InvariantCulture));
+        if (profile.Hardware.CpuMaxFreqPrimeKhz > 0)
+            AddIfNotEmpty(kv, "HARDWARE_CPU_MAX_FREQ_PRIME_KHZ", profile.Hardware.CpuMaxFreqPrimeKhz.ToString(CultureInfo.InvariantCulture));
         AddIfNotEmpty(kv, "HARDWARE_CPU_IMPLEMENTER", profile.Hardware.CpuImplementer);
         AddIfNotEmpty(kv, "HARDWARE_CPU_PART_LITTLE", profile.Hardware.CpuPartLittle);
         AddIfNotEmpty(kv, "HARDWARE_CPU_PART_BIG", profile.Hardware.CpuPartBig);
@@ -185,15 +232,34 @@ public static class ProfileKvEncoder
         AddIfNotEmpty(kv, "HARDWARE_GRALLOC", profile.Hardware.HwGralloc);
         AddIfNotEmpty(kv, "HARDWARE_KEYSTORE", profile.Hardware.HwKeystore);
         AddIfNotEmpty(kv, "HARDWARE_SENSOR_DEFAULT_VENDOR", profile.Hardware.SensorDefaultVendor);
+        AddIfNotEmpty(kv, "HARDWARE_SENSOR_NAME_MAP", EncodeSensorMap(profile.Hardware.SensorNameMap, "SensorNameMap"));
+
+        AddIfNotEmpty(kv, "TELEPHONY_IMEI1", profile.Telephony.Imei1);
+        AddIfNotEmpty(kv, "TELEPHONY_IMEI_SV", profile.Telephony.ImeiSv);
+        AddIfNotEmpty(kv, "TELEPHONY_MEID", profile.Telephony.Meid);
+        AddIfNotEmpty(kv, "TELEPHONY_EID", profile.Telephony.Eid);
+        AddIfNotEmpty(kv, "TELEPHONY_GID1", profile.Telephony.Gid1);
         AddIfNotEmpty(kv, "TELEPHONY_RIL_IMPL", profile.Telephony.RilImpl);
         if (profile.Telephony.CarrierId > 0)
-            AddIfNotEmpty(kv, "TELEPHONY_CARRIER_ID", profile.Telephony.CarrierId.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            AddIfNotEmpty(kv, "TELEPHONY_CARRIER_ID", profile.Telephony.CarrierId.ToString(CultureInfo.InvariantCulture));
+        if (profile.Telephony.CellCi > 0)
+            AddIfNotEmpty(kv, "TELEPHONY_CELL_CI", profile.Telephony.CellCi.ToString(CultureInfo.InvariantCulture));
+        if (profile.Telephony.CellCi > 0 || profile.Telephony.CellEarfcn > 0 || profile.Telephony.CellPci > 0)
+            AddIfNotEmpty(kv, "TELEPHONY_CELL_PCI", Math.Max(0, profile.Telephony.CellPci).ToString(CultureInfo.InvariantCulture));
+        if (profile.Telephony.CellTac > 0)
+            AddIfNotEmpty(kv, "TELEPHONY_CELL_TAC", profile.Telephony.CellTac.ToString(CultureInfo.InvariantCulture));
+        if (profile.Telephony.CellEarfcn > 0)
+            AddIfNotEmpty(kv, "TELEPHONY_CELL_EARFCN", profile.Telephony.CellEarfcn.ToString(CultureInfo.InvariantCulture));
+
+        AddIfNotEmpty(kv, "IDENTIFIERS_ANDROID_ID_FIXED", profile.Identifiers.AndroidIdFixed);
+        AddIfNotEmpty(kv, "IDENTIFIERS_GSF_ID", profile.Identifiers.GsfId);
         var deviceName = !string.IsNullOrEmpty(profile.Identifiers.DeviceName)
             ? profile.Identifiers.DeviceName
             : (!string.IsNullOrEmpty(profile.Build.MarketName) ? profile.Build.MarketName : profile.Build.Model);
         AddIfNotEmpty(kv, "IDENTIFIERS_DEVICE_NAME", deviceName);
         AddIfNotEmpty(kv, "BUILD_NATIVE_SDK_PROP_PACKAGES", EncodeNativeSdkPropPackages(profile.Build.NativeSdkPropPackages));
         AddIfNotEmpty(kv, "BUILD_JAVA_SDK_ALLOWLIST", EncodeNativeSdkPropPackages(profile.Build.JavaSdkAllowlist));
+
         var bodyBuilder = new StringBuilder();
         foreach (var (key, value) in kv)
         {
@@ -208,8 +274,6 @@ public static class ProfileKvEncoder
         return output;
     }
 
-    // Locked-bootloader command line presented to app UIDs: verifiedbootstate green,
-    // flash locked, no Samsung/Knox/Exynos tokens on non-Samsung target devices.
     private static string BuildCmdline(ProfileV1 p)
     {
         var isSamsung = string.Equals(p.Build.Brand, "samsung", StringComparison.OrdinalIgnoreCase);

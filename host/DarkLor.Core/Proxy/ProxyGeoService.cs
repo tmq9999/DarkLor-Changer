@@ -1,3 +1,4 @@
+using System.Net.Security;
 using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
@@ -17,12 +18,176 @@ public sealed class ProxyGeoService
     public ProxyGeoService() : this(new HttpClient()) { }
     public ProxyGeoService(HttpClient geoClient) => _geoClient = geoClient;
 
-    // Accepts "scheme://host:port", "host:port" (auto-detect), or URI form.
+    // Accepts "scheme://host:port", "host:port" (auto-detect), "host:port:user:pass",
+    // or "scheme://user:pass@host:port".
+    public static bool TryParseProxy(string? raw, string defaultScheme, out ProxySpec? spec)
+    {
+        spec = null;
+        if (string.IsNullOrWhiteSpace(raw)) return false;
+        var s = raw.Trim();
+        var scheme = string.IsNullOrWhiteSpace(defaultScheme) ? "socks5" : defaultScheme.Trim().ToLowerInvariant();
+        if (scheme == "socks") scheme = "socks5";
+
+        if (s.StartsWith("http://", StringComparison.OrdinalIgnoreCase)) { scheme = "http"; s = s[7..]; }
+        else if (s.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) { scheme = "http"; s = s[8..]; }
+        else if (s.StartsWith("socks5://", StringComparison.OrdinalIgnoreCase)) { scheme = "socks5"; s = s[9..]; }
+        else if (s.StartsWith("socks://", StringComparison.OrdinalIgnoreCase)) { scheme = "socks5"; s = s[8..]; }
+
+        s = s.TrimEnd('/');
+        string? user = null;
+        string? pass = null;
+        var at = s.LastIndexOf('@');
+        if (at >= 0)
+        {
+            var creds = s[..at].Split(':', 2);
+            user = creds[0];
+            pass = creds.Length > 1 ? creds[1] : string.Empty;
+            s = s[(at + 1)..];
+        }
+
+        var parts = s.Split(':');
+        if (parts.Length < 2 || !int.TryParse(parts[1], out var port) || port <= 0 || port > 65535)
+            return false;
+
+        var host = parts[0].Trim();
+        if (string.IsNullOrEmpty(host)) return false;
+        if (parts.Length >= 4 && user == null)
+        {
+            user = parts[2];
+            pass = string.Join(':', parts.Skip(3));
+        }
+
+        spec = new ProxySpec
+        {
+            Scheme = scheme,
+            Host = host,
+            Port = port,
+            User = user,
+            Pass = pass,
+            FailClosed = true,
+        };
+        return true;
+    }
+
+    public static bool IsDynamicProxyFeedUrl(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return false;
+        var s = raw.Trim();
+        if (!s.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
+            !s.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+            return false;
+        if (!Uri.TryCreate(s, UriKind.Absolute, out var uri)) return false;
+        return uri.AbsolutePath.Length > 1 || !string.IsNullOrEmpty(uri.Query);
+    }
+
+    public async Task<string?> ResolveProxyInputAsync(string rawInput, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(rawInput)) return null;
+        var trimmed = rawInput.Trim();
+        if (!IsDynamicProxyFeedUrl(trimmed)) return trimmed;
+
+        using var req = new HttpRequestMessage(HttpMethod.Get, trimmed);
+        req.Headers.TryAddWithoutValidation("User-Agent", "Mozilla/5.0");
+        using var resp = await _geoClient.SendAsync(req, ct);
+        resp.EnsureSuccessStatusCode();
+        var body = await resp.Content.ReadAsStringAsync(ct);
+        var candidates = new List<(string Line, ProxySpec Spec)>();
+        foreach (var line in body.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (TryParseProxy(line, "socks5", out var parsed) && parsed != null)
+            {
+                candidates.Add((line, parsed));
+                if (candidates.Count >= 8) break;
+            }
+        }
+        if (candidates.Count == 0) return null;
+        if (candidates.Count == 1) return candidates[0].Line;
+
+        foreach (var candidate in candidates.Take(6))
+        {
+            if (ct.IsCancellationRequested) break;
+            using var peerCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            peerCts.CancelAfter(TimeSpan.FromMilliseconds(3500));
+            if (await ProbeHttps204Async(candidate.Spec, peerCts.Token))
+                return candidate.Line;
+        }
+        return candidates[0].Line;
+    }
+
+    private static async Task<bool> ProbeHttps204Async(ProxySpec spec, CancellationToken ct)
+    {
+        try
+        {
+            using var client = new TcpClient();
+            await client.ConnectAsync(spec.Host, spec.Port, ct);
+            await using var stream = client.GetStream();
+
+            if (string.Equals(spec.Scheme, "http", StringComparison.OrdinalIgnoreCase))
+            {
+                var authHdr = !string.IsNullOrEmpty(spec.User)
+                    ? $"Proxy-Authorization: Basic {Convert.ToBase64String(Encoding.UTF8.GetBytes($"{spec.User}:{spec.Pass ?? ""}"))}\r\n"
+                    : "";
+                var connectReq = Encoding.ASCII.GetBytes(
+                    $"CONNECT www.google.com:443 HTTP/1.1\r\nHost: www.google.com:443\r\n{authHdr}\r\n");
+                await stream.WriteAsync(connectReq, ct);
+                var hdrBuf = new byte[512];
+                var n = await ReadWithTimeout(stream, hdrBuf, ct);
+                var head = Encoding.ASCII.GetString(hdrBuf, 0, n);
+                if (n <= 0 || (!head.Contains(" 200", StringComparison.Ordinal)))
+                    return false;
+            }
+            else
+            {
+                bool hasAuth = !string.IsNullOrEmpty(spec.User);
+                byte[] greeting = hasAuth ? new byte[] { 0x05, 0x02, 0x00, 0x02 } : new byte[] { 0x05, 0x01, 0x00 };
+                await stream.WriteAsync(greeting, ct);
+                var buf = new byte[2];
+                var n = await ReadWithTimeout(stream, buf, ct);
+                if (n != 2 || buf[0] != 0x05 || buf[1] == 0xFF)
+                    return false;
+                if (buf[1] == 0x02 && (!hasAuth || !await Socks5UserPassAuthAsync(stream, spec.User!, spec.Pass ?? "", ct)))
+                    return false;
+                if (!await Socks5ConnectAsync(stream, "www.google.com", 443, ct))
+                    return false;
+            }
+
+            await using var ssl = new SslStream(stream, leaveInnerStreamOpen: true);
+            await ssl.AuthenticateAsClientAsync(new SslClientAuthenticationOptions { TargetHost = "www.google.com" }, ct);
+            var httpReq = Encoding.ASCII.GetBytes(
+                "GET /generate_204 HTTP/1.1\r\nHost: www.google.com\r\nConnection: close\r\n\r\n");
+            await ssl.WriteAsync(httpReq, ct);
+            var respBuf = new byte[64];
+            int total = 0;
+            while (total < respBuf.Length)
+            {
+                var read = await ssl.ReadAsync(respBuf.AsMemory(total, respBuf.Length - total), ct);
+                if (read <= 0) break;
+                total += read;
+                if (Encoding.ASCII.GetString(respBuf, 0, total).Contains('\n')) break;
+            }
+            var statusLine = Encoding.ASCII.GetString(respBuf, 0, total);
+            return statusLine.StartsWith("HTTP/1.", StringComparison.Ordinal) &&
+                   (statusLine.Contains(" 204", StringComparison.Ordinal) || statusLine.Contains(" 200", StringComparison.Ordinal));
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     public async Task<ProxyProbeResult> ProbeAndResolveAsync(string rawProxySpec, TimeSpan timeout, CancellationToken ct)
     {
-        if (!TryParse(rawProxySpec, out var schemeHint, out var host, out var port))
+        var resolvedSpec = rawProxySpec;
+        if (IsDynamicProxyFeedUrl(rawProxySpec))
+        {
+            using var feedCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            feedCts.CancelAfter(timeout);
+            resolvedSpec = await ResolveProxyInputAsync(rawProxySpec, feedCts.Token) ?? "";
+        }
+        if (!TryParseProxy(resolvedSpec, "socks5", out var spec) || spec == null)
             return new ProxyProbeResult(false, null, null, null, null, null, null, null);
 
+        string? schemeHint = resolvedSpec.Contains("://", StringComparison.Ordinal) ? spec.Scheme : null;
         string? detected = schemeHint;
         try
         {
@@ -31,18 +196,25 @@ public sealed class ProxyGeoService
             var tok = linked.Token;
 
             using var client = new TcpClient();
-            await client.ConnectAsync(host, port, tok);
+            await client.ConnectAsync(spec.Host, spec.Port, tok);
             await using var stream = client.GetStream();
 
             if (detected == null || detected == "socks5")
             {
-                await stream.WriteAsync(new byte[] { 0x05, 0x01, 0x00 }, tok);
+                bool hasAuth = !string.IsNullOrEmpty(spec.User);
+                byte[] greeting = hasAuth ? new byte[] { 0x05, 0x02, 0x00, 0x02 } : new byte[] { 0x05, 0x01, 0x00 };
+                await stream.WriteAsync(greeting, tok);
                 var buf = new byte[2];
                 var n = await ReadWithTimeout(stream, buf, tok);
-                if (n == 2 && buf[0] == 0x05)
+                if (n == 2 && buf[0] == 0x05 && buf[1] != 0xFF)
                 {
+                    if (buf[1] == 0x02)
+                    {
+                        if (!hasAuth || !await Socks5UserPassAuthAsync(stream, spec.User!, spec.Pass ?? "", tok))
+                            return new ProxyProbeResult(false, "socks5", null, null, null, null, null, null);
+                    }
                     detected = "socks5";
-                    // Request CONNECT to httpbin-style echo target for exit-IP resolution.
+                    // Request CONNECT to ip-api target for exit-IP resolution.
                     if (await Socks5ConnectAsync(stream, "ip-api.com", 80, tok))
                     {
                         var geo = await QueryGeoThroughStreamAsync(stream, tok);
@@ -54,7 +226,10 @@ public sealed class ProxyGeoService
 
             if (detected == null || detected == "http")
             {
-                var probe = Encoding.ASCII.GetBytes("CONNECT ip-api.com:80 HTTP/1.1\r\n\r\n");
+                var authHdr = !string.IsNullOrEmpty(spec.User)
+                    ? $"Proxy-Authorization: Basic {Convert.ToBase64String(Encoding.UTF8.GetBytes($"{spec.User}:{spec.Pass ?? ""}"))} \r\n".Replace(" \r\n", "\r\n")
+                    : "";
+                var probe = Encoding.ASCII.GetBytes($"CONNECT ip-api.com:80 HTTP/1.1\r\nHost: ip-api.com:80\r\n{authHdr}\r\n");
                 await stream.WriteAsync(probe, tok);
                 var head = new byte[64];
                 var n2 = await ReadWithTimeout(stream, head, tok);
@@ -141,28 +316,27 @@ public sealed class ProxyGeoService
         return new ProxyApplyResult(true, null, "OK");
     }
 
-    private static bool TryParse(string raw, out string? scheme, out string host, out int port)
-    {
-        scheme = null; host = ""; port = 0;
-        if (string.IsNullOrWhiteSpace(raw)) return false;
-        if (raw.Contains("://"))
-        {
-            if (!Uri.TryCreate(raw, UriKind.Absolute, out var uri)) return false;
-            scheme = uri.Scheme.Equals("http", StringComparison.OrdinalIgnoreCase) ? "http" : "socks5";
-            host = uri.Host;
-            port = uri.Port;
-            return port > 0;
-        }
-        var parts = raw.Trim().Split(':');
-        if (parts.Length < 2 || !int.TryParse(parts[^1], out port)) return false;
-        host = parts[0];
-        return port > 0;
-    }
-
     private static async Task<int> ReadWithTimeout(NetworkStream stream, byte[] buf, CancellationToken ct)
     {
         try { return await stream.ReadAsync(buf, ct); }
         catch { return 0; }
+    }
+
+    private static async Task<bool> Socks5UserPassAuthAsync(NetworkStream stream, string user, string pass, CancellationToken ct)
+    {
+        var uBytes = Encoding.UTF8.GetBytes(user);
+        var pBytes = Encoding.UTF8.GetBytes(pass);
+        if (uBytes.Length > 255 || pBytes.Length > 255) return false;
+        var req = new byte[3 + uBytes.Length + pBytes.Length];
+        req[0] = 0x01;
+        req[1] = (byte)uBytes.Length;
+        uBytes.CopyTo(req, 2);
+        req[2 + uBytes.Length] = (byte)pBytes.Length;
+        pBytes.CopyTo(req, 3 + uBytes.Length);
+        await stream.WriteAsync(req, ct);
+        var resp = new byte[2];
+        var n = await ReadWithTimeout(stream, resp, ct);
+        return n == 2 && resp[0] == 0x01 && resp[1] == 0x00;
     }
 
     private static async Task<bool> Socks5ConnectAsync(NetworkStream stream, string host, int port, CancellationToken ct)

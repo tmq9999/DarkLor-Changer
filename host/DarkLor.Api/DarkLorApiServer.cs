@@ -1,11 +1,13 @@
 using System.Diagnostics;
 using DarkLor.Api.Models;
+using DarkLor.Api.Routes;
 using DarkLor.Core.Automation;
 using DarkLor.Core.Backup;
 using DarkLor.Core.Catalog;
 using DarkLor.Core.Devices;
 using DarkLor.Core.Integrity;
 using DarkLor.Core.Models;
+using DarkLor.Core.Offer;
 using DarkLor.Core.Profiles;
 using DarkLor.Core.Proxy;
 using DarkLor.Core.Rpc;
@@ -23,6 +25,7 @@ public sealed class DarkLorApiServer : IAsyncDisposable
     private readonly CatalogRepository _catalog;
     private readonly ProxyGeoService _geoService = new();
     private readonly KeyboxInspector _keyboxInspector;
+    private readonly OfferLinkService? _offerLinks;
     private readonly bool _ownsKeyboxInspector;
     private WebApplication? _app;
     public Uri BaseAddress { get; private set; } = new("http://127.0.0.1:0");
@@ -41,6 +44,7 @@ public sealed class DarkLorApiServer : IAsyncDisposable
         _generator = new ProfileCoherenceGenerator(_catalog);
         _keyboxInspector = keyboxInspector ?? new KeyboxInspector();
         _ownsKeyboxInspector = keyboxInspector == null;
+        _offerLinks = backend != null ? new OfferLinkService(backend) : null;
     }
 
     private static string Serial(HttpRequest req) => req.Query["serial"].ToString();
@@ -128,6 +132,9 @@ public sealed class DarkLorApiServer : IAsyncDisposable
         app.MapGet("/installapp", InstallAppEndpoint);
         app.MapGet("/updateintegrityfix", (HttpRequest req) => WriteOp(req, "UPDATEINTEGRITYFIX", (client, ct) =>
             client.SetPifAsync(req.Query["json"].ToString(), ct)));
+
+        app.MapMiChangerCompatRoutes(this);
+        app.MapDarkLorExtensionRoutes(this);
     }
 
     private async Task StatusEndpoint(HttpRequest req, HttpResponse res)
@@ -225,11 +232,17 @@ public sealed class DarkLorApiServer : IAsyncDisposable
         var action = ProxyAction.Keep;
         if (!string.IsNullOrWhiteSpace(proxyRaw))
         {
-            var probe = await _geoService.ProbeAndResolveAsync(proxyRaw!, TimeSpan.FromSeconds(4), req.HttpContext.RequestAborted);
-            profile = ProxyGeoService.EnrichFromProbe(profile, probe);
-            LastGeneratedProfile = profile;
-            proxySpec = ParseProxy(proxyRaw, "socks5");
-            if (proxySpec != null) action = ProxyAction.Replace;
+            var resolvedProxy = ProxyGeoService.IsDynamicProxyFeedUrl(proxyRaw)
+                ? await _geoService.ResolveProxyInputAsync(proxyRaw!, req.HttpContext.RequestAborted)
+                : proxyRaw;
+            if (!string.IsNullOrWhiteSpace(resolvedProxy))
+            {
+                var probe = await _geoService.ProbeAndResolveAsync(resolvedProxy!, TimeSpan.FromSeconds(4), req.HttpContext.RequestAborted);
+                profile = ProxyGeoService.EnrichFromProbe(profile, probe);
+                LastGeneratedProfile = profile;
+                proxySpec = ParseProxy(resolvedProxy, "socks5");
+                if (proxySpec != null) action = ProxyAction.Replace;
+            }
         }
         var wipe = new WipeSpec { Mode = LastWipeMode };
         return await ChangeAsync(serial, profile, wipe, sw, req.HttpContext.RequestAborted, action, proxySpec);
@@ -264,18 +277,24 @@ public sealed class DarkLorApiServer : IAsyncDisposable
             await client.WipeCleanAsync(new WipeSpec(), ct);
     });
 
-    private Task<ApiResultDto> SetProxyEndpoint(HttpRequest req)
+    private async Task<ApiResultDto> SetProxyEndpoint(HttpRequest req)
     {
-        var spec = ParseProxy(req.Query["proxy"], "http");
-        if (spec == null) return Task.FromResult(Fail("SETPROXY", "BAD_PROXY", Stopwatch.StartNew()));
-        return WriteOp(req, "SETPROXY", (client, ct) => client.SetProxyAsync(spec, ct));
+        var raw = req.Query["proxy"].ToString();
+        if (ProxyGeoService.IsDynamicProxyFeedUrl(raw))
+            raw = await _geoService.ResolveProxyInputAsync(raw, req.HttpContext.RequestAborted) ?? "";
+        var spec = ParseProxy(raw, "http");
+        if (spec == null) return Fail("SETPROXY", "BAD_PROXY", Stopwatch.StartNew());
+        return await WriteOp(req, "SETPROXY", (client, ct) => client.SetProxyAsync(spec, ct));
     }
 
-    private Task<ApiResultDto> SetSocksEndpoint(HttpRequest req)
+    private async Task<ApiResultDto> SetSocksEndpoint(HttpRequest req)
     {
-        var spec = ParseProxy(FirstNonEmpty(req.Query["socks"], req.Query["proxy"]), "socks5");
-        if (spec == null) return Task.FromResult(Fail("SETSOCKS", "BAD_SOCKS", Stopwatch.StartNew()));
-        return WriteOp(req, "SETSOCKS", (client, ct) => client.SetProxyAsync(spec, ct));
+        var raw = FirstNonEmpty(req.Query["socks"], req.Query["proxy"]) ?? "";
+        if (ProxyGeoService.IsDynamicProxyFeedUrl(raw))
+            raw = await _geoService.ResolveProxyInputAsync(raw, req.HttpContext.RequestAborted) ?? "";
+        var spec = ParseProxy(raw, "socks5");
+        if (spec == null) return Fail("SETSOCKS", "BAD_SOCKS", Stopwatch.StartNew());
+        return await WriteOp(req, "SETSOCKS", (client, ct) => client.SetProxyAsync(spec, ct));
     }
 
     private async Task<ApiResultDto> BackupOnlyEndpoint(HttpRequest req)
@@ -373,6 +392,77 @@ public sealed class DarkLorApiServer : IAsyncDisposable
         return Results.Json(rows);
     }
 
+    // MiChanger #13 /redirectofferlink — sweep the G1 BACKUP_STREAM for the
+    // EFT token, then open https://one.google.com/offer/{TOKEN}.
+    // MiChanger contract: on success the Message field contains the URL.
+    internal async Task<ApiResultDto> RedirectOfferLinkEndpoint(HttpRequest req)
+    {
+        var sw = Stopwatch.StartNew();
+        var serial = Serial(req);
+        if (string.IsNullOrWhiteSpace(serial)) return Fail("REDIRECTOFFERLINK", "MISSING_SERIAL", sw);
+        if (_offerLinks == null) return Fail("REDIRECTOFFERLINK", "DEVICE_BACKEND_UNAVAILABLE", sw);
+        var open = !string.Equals(req.Query["open"].ToString(), "false", StringComparison.OrdinalIgnoreCase);
+        try
+        {
+            var scan = await _offerLinks.ScanAsync(serial, req.HttpContext.RequestAborted);
+            if (scan.OfferUrl == null)
+            {
+                var f1 = scan.Eligibility?.F1?.ToString() ?? "?";
+                return Fail("REDIRECTOFFERLINK",
+                    $"NO_TOKEN (f1={f1}, model={scan.Model ?? "?"}, in_offer_list={scan.ModelInOfferList})", sw);
+            }
+            if (open)
+            {
+                try
+                {
+                    await _offerLinks.OpenOfferUrlAsync(serial, scan.OfferUrl, req.HttpContext.RequestAborted);
+                }
+                catch (Exception ex)
+                {
+                    return Ok("REDIRECTOFFERLINK", $"{scan.OfferUrl} (open_failed: {ex.Message})", sw);
+                }
+            }
+            return Ok("REDIRECTOFFERLINK", scan.OfferUrl, sw);
+        }
+        catch (DarkLorRpcException ex) { return Fail("REDIRECTOFFERLINK", ex.ErrorCode, sw); }
+        catch (Exception ex) { return Fail("REDIRECTOFFERLINK", ex.Message, sw); }
+    }
+
+    // /offerstatus — full scan JSON: tokens, hits, f1/f5 eligibility, model gate.
+    internal async Task<IResult> OfferStatusEndpoint(HttpRequest req)
+    {
+        var sw = Stopwatch.StartNew();
+        var serial = Serial(req);
+        if (string.IsNullOrWhiteSpace(serial)) return Results.Json(Fail("OFFERSTATUS", "MISSING_SERIAL", sw));
+        if (_offerLinks == null) return Results.Json(Fail("OFFERSTATUS", "DEVICE_BACKEND_UNAVAILABLE", sw));
+        try
+        {
+            return Results.Json(await _offerLinks.ScanAsync(serial, req.HttpContext.RequestAborted));
+        }
+        catch (DarkLorRpcException ex) { return Results.Json(Fail("OFFERSTATUS", ex.ErrorCode, sw)); }
+        catch (Exception ex) { return Results.Json(Fail("OFFERSTATUS", ex.Message, sw)); }
+    }
+
+    // /offerflow — trigger eligibility (OPEN_URL /redeemoffer) -> wait -> scan -> open token.
+    internal async Task<IResult> OfferFlowEndpoint(HttpRequest req)
+    {
+        var sw = Stopwatch.StartNew();
+        var serial = Serial(req);
+        if (string.IsNullOrWhiteSpace(serial)) return Results.Json(Fail("OFFERFLOW", "MISSING_SERIAL", sw));
+        if (_offerLinks == null) return Results.Json(Fail("OFFERFLOW", "DEVICE_BACKEND_UNAVAILABLE", sw));
+        var triggerRaw = req.Query["trigger"].ToString();
+        var trigger = triggerRaw is "" or "true" or "1";
+        var open = !string.Equals(req.Query["open"].ToString(), "false", StringComparison.OrdinalIgnoreCase);
+        var wait = ParseInt(req.Query["wait"], 20);
+        var flow = FirstNonEmpty(req.Query["flow"], req.Query["url"]);
+        try
+        {
+            return Results.Json(await _offerLinks.RunFlowAsync(serial, trigger, open, wait, flow, req.HttpContext.RequestAborted));
+        }
+        catch (DarkLorRpcException ex) { return Results.Json(Fail("OFFERFLOW", ex.ErrorCode, sw)); }
+        catch (Exception ex) { return Results.Json(Fail("OFFERFLOW", ex.Message, sw)); }
+    }
+
     private async Task<ApiResultDto> ChangeAsync(string serial, ProfileV1 profile, WipeSpec wipe, Stopwatch sw, CancellationToken ct, ProxyAction action = ProxyAction.Keep, ProxySpec? proxySpec = null)
     {
         try
@@ -420,28 +510,7 @@ public sealed class DarkLorApiServer : IAsyncDisposable
     }
 
     private static ProxySpec? ParseProxy(string? raw, string defaultScheme)
-    {
-        if (string.IsNullOrWhiteSpace(raw)) return null;
-        raw = raw.Trim();
-        string scheme = defaultScheme;
-        if (raw.Contains("://"))
-        {
-            var idx = raw.IndexOf("://", StringComparison.Ordinal);
-            scheme = raw[..idx].ToLowerInvariant();
-            raw = raw[(idx + 3)..];
-        }
-        var parts = raw.Split(':');
-        if (parts.Length < 2 || !int.TryParse(parts[1], out var port)) return null;
-        return new ProxySpec
-        {
-            Scheme = scheme == "socks" ? "socks5" : scheme,
-            Host = parts[0],
-            Port = port,
-            User = parts.Length > 2 ? parts[2] : null,
-            Pass = parts.Length > 3 ? parts[3] : null,
-            FailClosed = true,
-        };
-    }
+        => ProxyGeoService.TryParseProxy(raw, defaultScheme, out var spec) ? spec : null;
 
     public async ValueTask DisposeAsync()
     {

@@ -1,5 +1,5 @@
 diff --git a/framework/java/android/bluetooth/BluetoothAdapter.java b/framework/java/android/bluetooth/BluetoothAdapter.java
-index 9ea4275..c406ffb 100644
+index 9ea4275..a6a1631 100644
 --- a/framework/java/android/bluetooth/BluetoothAdapter.java
 +++ b/framework/java/android/bluetooth/BluetoothAdapter.java
 @@ -58,8 +58,10 @@ import android.os.Build;
@@ -13,13 +13,14 @@ index 9ea4275..c406ffb 100644
  import android.util.Log;
  import android.util.Pair;
  
-@@ -1531,7 +1533,14 @@ public final class BluetoothAdapter {
+@@ -1531,7 +1533,15 @@ public final class BluetoothAdapter {
      @RequiresBluetoothConnectPermission
      public String getAddress() {
          try {
 -            return mManagerService.getAddress(mAttributionSource);
 +            final String address = mManagerService.getAddress(mAttributionSource);
-+            if (address != null && DarkLorBluetoothBridge.isAppUid(Process.myUid())) {
++            if (address != null && !DEFAULT_MAC_ADDRESS.equals(address)
++                    && DarkLorBluetoothBridge.isAppUid(Process.myUid())) {
 +                final String spoofMac = DarkLorBluetoothBridge.bluetoothMac("");
 +                if (!TextUtils.isEmpty(spoofMac)) {
 +                    return spoofMac;
@@ -29,7 +30,7 @@ index 9ea4275..c406ffb 100644
          } catch (RemoteException e) {
              Log.e(TAG, "", e);
          }
-@@ -1549,7 +1558,14 @@ public final class BluetoothAdapter {
+@@ -1549,7 +1559,14 @@ public final class BluetoothAdapter {
      @RequiresPermission(android.Manifest.permission.BLUETOOTH_CONNECT)
      public String getName() {
          try {
@@ -111,24 +112,39 @@ index 0000000..3d8537a
 +    }
 +}
 diff --git a/service/java/com/android/server/bluetooth/BluetoothManagerService.java b/service/java/com/android/server/bluetooth/BluetoothManagerService.java
-index 994b438..a393acb 100644
+index 994b438..0e6ad32 100644
 --- a/service/java/com/android/server/bluetooth/BluetoothManagerService.java
 +++ b/service/java/com/android/server/bluetooth/BluetoothManagerService.java
-@@ -1920,6 +1920,13 @@ public class BluetoothManagerService extends IBluetoothManager.Stub {
+@@ -1920,11 +1920,28 @@ public class BluetoothManagerService extends IBluetoothManager.Stub {
              return null;
          }
  
-+        if (DarkLorBluetoothServiceBridge.isAppUid(Binder.getCallingUid())) {
++        final String callingPkg = attributionSource != null
++                ? attributionSource.getPackageName() : null;
++        final boolean privilegedCaller =
++                DarkLorBluetoothServiceBridge.isPrivilegedSpoofPackage(callingPkg);
+         if (mContext.checkCallingOrSelfPermission(Manifest.permission.LOCAL_MAC_ADDRESS)
+                 != PackageManager.PERMISSION_GRANTED) {
++            if (privilegedCaller) {
++                final String spoofMac = DarkLorBluetoothServiceBridge.bluetoothMac("");
++                if (!TextUtils.isEmpty(spoofMac)) {
++                    return spoofMac;
++                }
++            }
+             return BluetoothAdapter.DEFAULT_MAC_ADDRESS;
+         }
+ 
++        if (DarkLorBluetoothServiceBridge.isAppUid(Binder.getCallingUid()) || privilegedCaller) {
 +            final String spoofMac = DarkLorBluetoothServiceBridge.bluetoothMac("");
 +            if (!TextUtils.isEmpty(spoofMac)) {
 +                return spoofMac;
 +            }
 +        }
 +
-         if (mContext.checkCallingOrSelfPermission(Manifest.permission.LOCAL_MAC_ADDRESS)
-                 != PackageManager.PERMISSION_GRANTED) {
-             return BluetoothAdapter.DEFAULT_MAC_ADDRESS;
-@@ -1954,6 +1961,13 @@ public class BluetoothManagerService extends IBluetoothManager.Stub {
+         try {
+             mBluetoothLock.readLock().lock();
+             if (mBluetooth != null) {
+@@ -1954,6 +1971,13 @@ public class BluetoothManagerService extends IBluetoothManager.Stub {
              return null;
          }
  
@@ -144,10 +160,10 @@ index 994b438..a393acb 100644
              if (mBluetooth != null) {
 diff --git a/service/java/com/android/server/bluetooth/DarkLorBluetoothServiceBridge.java b/service/java/com/android/server/bluetooth/DarkLorBluetoothServiceBridge.java
 new file mode 100644
-index 0000000..5a3b024
+index 0000000..6a1ad54
 --- /dev/null
 +++ b/service/java/com/android/server/bluetooth/DarkLorBluetoothServiceBridge.java
-@@ -0,0 +1,59 @@
+@@ -0,0 +1,64 @@
 +package com.android.server.bluetooth;
 +
 +import android.annotation.SuppressLint;
@@ -185,6 +201,11 @@ index 0000000..5a3b024
 +    static boolean isAppUid(int uid) {
 +        return uid >= Process.FIRST_APPLICATION_UID
 +                && (uid % PER_USER_RANGE) >= Process.FIRST_APPLICATION_UID;
++    }
++
++    static boolean isPrivilegedSpoofPackage(String callingPackage) {
++        return "com.android.settings".equals(callingPackage)
++                || "com.darklor.audit".equals(callingPackage);
 +    }
 +
 +    static String bluetoothName(String fallback) {

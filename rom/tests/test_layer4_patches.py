@@ -173,9 +173,15 @@ def test_settings_provider_hooks_call_and_query_paths_with_caller_uid():
 
 
 def test_location_gnss_and_telephony_framework_hooks_are_real():
-    p = _patch("frameworks_base", "0003-darklor-location-gnss-wifi-bt.patch")
-    assert "SupplicantManager.java" not in p
-    assert "DarkLorWifiIdentity.java" not in p
+    p0001 = _patch("frameworks_base", "0001-darklor-profile-cache-and-build-pif-sdk.patch")
+    p0003 = _patch("frameworks_base", "0003-darklor-location-gnss-wifi-bt.patch")
+    assert "SupplicantManager.java" not in p0003
+    assert "DarkLorWifiIdentity.java" not in p0003
+    # TelephonyManager.java must live EXCLUSIVELY in 0001 (0 duplicate hunks in 0003!).
+    assert "TelephonyManager.java" not in p0003 or "diff --git a/telephony/java/android/telephony/TelephonyManager.java" not in p0003
+    assert "diff --git a/telephony/java/android/telephony/TelephonyManager.java" not in p0003
+    assert "diff --git a/telephony/java/android/telephony/TelephonyManager.java" in p0001
+
     for needle in (
         "LocationManagerService.java",
         "LocationProviderManager.java",
@@ -189,16 +195,27 @@ def test_location_gnss_and_telephony_framework_hooks_are_real():
         "DarkLorProfileCache.gaussianMicroDrift(",
         "DarkLorProfileCache.locationAltitude(",
         "out.setMock(false)",
-        "TelephonyManager.java",
         "ServiceState.java",
+        "buildDarkLorNetworkRegistrationInfos()",
         "EuiccManager.java",
+        "DarkLorProfileCache.hasEuicc()",
+    ):
+        assert needle in p0003, f"missing Location/GNSS/ServiceState/Euicc hook in 0003: {needle}"
+
+    for tm_needle in (
+        "TelephonyManager.java",
+        "SubscriptionManager.java",
         "buildDarkLorCellInfoLte()",
+        "buildDarkLorCellInfoNr()",
+        "getActiveModemCount()",
+        "getDeviceSoftwareVersionForSlot(",
+        "getDefaultDataSubscriptionId()",
         "DarkLorProfileCache.telephony(\"IMEI0\"",
         "DarkLorProfileCache.telephony(\"IMEI1\"",
+        "DarkLorProfileCache.telephony(\"IMEI_SV\"",
         "DarkLorProfileCache.telephony(\"MEID\"",
         "DarkLorProfileCache.telephony(\"IMSI\"",
         "DarkLorProfileCache.telephony(\"ICCID\"",
-        "DarkLorProfileCache.telephony(\"EID\"",
         "DarkLorProfileCache.telephony(\"LINE1NUMBER\"",
         "DarkLorProfileCache.telephony(\"OPERATOR_NAME\"",
         "DarkLorProfileCache.telephony(\"OPERATOR_NUMERIC\"",
@@ -206,7 +223,67 @@ def test_location_gnss_and_telephony_framework_hooks_are_real():
         "DarkLorProfileCache.telephony(\"NETWORK_TYPE\"",
         "return SIM_STATE_READY;",
     ):
-        assert needle in p, f"missing Location/GNSS/Telephony hook: {needle}"
+        assert tm_needle in p0001, f"missing consolidated Telephony/Subscription hook in 0001: {tm_needle}"
+    assert 'DarkLorProfileCache.telephony("EID"' in p0003
+
+
+def test_ws5_ram_storage_mac_redaction_gsf_sensors_input_and_battery_hardening():
+    p0001 = _patch("frameworks_base", "0001-darklor-profile-cache-and-build-pif-sdk.patch")
+    p0002 = _patch("frameworks_base", "0002-darklor-settings-adb-hide-and-ssaid.patch")
+    p0004 = _patch("frameworks_base", "0004-darklor-sensors-battery-pm-hide.patch")
+    wifi = _patch("packages_modules_Wifi", "0001-darklor-wifi-identity-and-scan-results.patch")
+    bt = _patch("packages_modules_Bluetooth", "0001-darklor-bluetooth-identity.patch")
+
+    # 1. os.version reflection on Properties.defaults at top of configureProcess(), isolated UIDs, 64-bit ABI, initial SDK clamp
+    cfg_idx = p0001.index("public static void configureProcess(String processName, boolean isSystemApp)")
+    cfg_end = p0001.index("\n+    }", cfg_idx)
+    cfg_body = p0001[cfg_idx:cfg_end]
+    assert "KERNEL_RELEASE" in cfg_body
+    assert "skipOsVersion" in cfg_body
+    assert cfg_body.index("KERNEL_RELEASE") < cfg_body.index("if (usePifSplit)")
+    assert '"os.version"' in p0001
+    assert '"defaults"' in p0001
+    assert "Process.isIsolated(Process.myUid())" in cfg_body
+    assert "DEVICE_INITIAL_SDK_INT" in p0001
+    assert "MEDIA_PERFORMANCE_CLASS" in p0001
+    assert "SUPPORTED_32_BIT_ABIS" in p0001
+
+    # 2. GSF gservices android_id (excluding ALL com.google.* processes incl. com.google.process.gapps/.gservices!) + screen_off_timeout masking
+    assert '"com.google.android.gsf.gservices".equals(authority)' in p0002
+    assert "wrapDarkLorGsfGservicesCursor(" in p0002
+    assert "DarkLorProfileCache.isGsfIdSpoofAllowed()" in p0002
+    gsf_idx = p0001.index("public static boolean isGsfIdSpoofAllowed()")
+    gsf_end = p0001.index("\n+    }", gsf_idx)
+    gsf_body = p0001[gsf_idx:gsf_end]
+    assert '"com.google."' in gsf_body or "com.google.process." in gsf_body
+    assert '"screen_off_timeout".equals(name)' in p0002
+    assert 'return "60000";' in p0002
+
+    # 3. ActivityManagerService RAM + StorageStatsService storage + MAX86915 hidden on Samsung + TMD4906 kept + Input/IME + StrongBox/eUICC features
+    for needle4 in (
+        "ActivityManagerService.java",
+        "DarkLorProfileCache.hardwareMemTotalMb(",
+        "StorageStatsService.java",
+        "DarkLorProfileCache.hardwareStorageTotalGb(",
+        "!DarkLorProfileCache.isS9HardwareTarget()",
+        "TYPE_LIGHT:",
+        "TYPE_PROXIMITY:",
+        "DarkLorProfileCache.batteryDrainDeciPctPerHour(",
+        "InputMethodManagerService.java",
+        '"com.android.adbkeyboard".equals(pkg)',
+        "InputDevice.java",
+        '"goodix_ts"',
+        "FEATURE_TELEPHONY_EUICC",
+        "FEATURE_STRONGBOX_KEYSTORE",
+    ):
+        assert needle4 in p0004, f"0004 missing WS5 hardening: {needle4}"
+
+    # 4. Stock Android 13 02:00:00:00:00:00 MAC redaction for unprivileged 3P apps in Wifi & Bluetooth
+    assert "REDACT_FOR_LOCAL_MAC_ADDRESS" in wifi
+    assert "info.setMacAddress(WifiInfo.DEFAULT_MAC_ADDRESS);" in wifi
+    assert "WIFI_STANDARD_11AX" in wifi
+    assert "Manifest.permission.LOCAL_MAC_ADDRESS" in bt
+    assert "return BluetoothAdapter.DEFAULT_MAC_ADDRESS;" in bt
 
 
 def test_sensors_battery_and_computer_engine_pm_hooks_are_real():
@@ -459,6 +536,42 @@ def test_vending_sdk32_and_spoof_vending_finger_keyboxless_integrity():
     sdk_end = p.index("\n+    }", sdk_idx)
     sdk_body = p[sdk_idx:sdk_end]
     assert "if (sFixedSdkOverride > 0)" in sdk_body
+
+
+def test_pif_split_skips_abi_and_mpc_and_modern_samsung_hides_s9_custom_sensors():
+    p0001 = _patch("frameworks_base", "0001-darklor-profile-cache-and-build-pif-sdk.patch")
+    p0004 = _patch("frameworks_base", "0004-darklor-sensors-battery-pm-hide.patch")
+
+    # gms.unstable and spoofVendingFinger Play Store must skip applyAbiFields and
+    # MEDIA_PERFORMANCE_CLASS in pif_split (86bf036 Java-vs-Bionic ABI parity), and must
+    # never clamp DEVICE_INITIAL_SDK_INT to 33 even in unified_strict mode.
+    apply_idx = p0001.index("private static void applyMapToBuildFields(")
+    apply_end = p0001.index("\n+    }", apply_idx)
+    apply_body = p0001[apply_idx:apply_end]
+    assert "!GMS_UNSTABLE.equals(sProcessName) && !isPlayStoreWithPifFinger()" in apply_body
+    assert "if (!isPifSplitIsolatedIdentityProcess())" in apply_body
+    assert "isPifSplitIsolatedIdentityProcess()" in p0001
+
+    # Modern Samsung targets (SM-S911B S23/S24/S25) must hide S9-only mType >= 65536 sensors
+    # (TMD4906 RGB IR, SContext) and spoof sensor/input names; only literal S9 hardware keeps them.
+    hide_idx = p0004.index("boolean shouldHideForDarkLor()")
+    hide_end = p0004.index("\n+    }", hide_idx)
+    hide_body = p0004[hide_idx:hide_end]
+    assert "if (DarkLorProfileCache.isS9HardwareTarget())" in hide_body
+    assert "if (DarkLorProfileCache.isSamsungTarget())" not in hide_body
+    assert "if (!DarkLorProfileCache.isS9HardwareTarget())" in p0004
+
+
+def test_pm_hiding_applies_to_google_integrity_callers_and_all_darklor_packages():
+    p0001 = _patch("frameworks_base", "0001-darklor-profile-cache-and-build-pif-sdk.patch")
+    p0004 = _patch("frameworks_base", "0004-darklor-sensors-battery-pm-hide.patch")
+    assert 'packageName.startsWith("com.darklor.")' in p0001
+    assert "public static boolean isGoogleIntegrityCaller(String packageName)" in p0001
+    assert "DarkLorProfileCache.isGoogleIntegrityCaller(callingPs.getPackageName())" in p0004
+    assert "DarkLorProfileCache.isGoogleIntegrityCaller(member.getPackageName())" in p0004
+    assert "DarkLorProfileCache.isGoogleIntegrityCaller(pkg)" in p0004
+
+
 
 
 

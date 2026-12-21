@@ -40,7 +40,8 @@ public static class ComboSearchHelper
                 term = string.Empty;
             }
 
-            if (term.Equals("All", StringComparison.OrdinalIgnoreCase) || term == "*")
+            if (term.Equals("All", StringComparison.OrdinalIgnoreCase)
+                || term.Equals("Tất cả", StringComparison.OrdinalIgnoreCase) || term == "*")
                 term = string.Empty;
 
             var all = getAllItems();

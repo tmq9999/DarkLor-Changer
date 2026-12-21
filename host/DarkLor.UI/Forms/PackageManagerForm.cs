@@ -2,15 +2,20 @@ using System.Drawing;
 using System.Windows.Forms;
 using DarkLor.Core;
 using DarkLor.Core.Catalog;
+using DarkLor.UI.Localization;
 
 namespace DarkLor.UI.Forms;
 
-// 3-column Package Manager dialog modeled directly on MiChangerPro's PackageManagerForm:
-// Left: live installed packages from device (searchable, multi-select, Wipe/Uninstall now)
-// Middle: >> / << / + / Copy / Clear controls
-// Right: persisted Wipe-on-Change list (top) + Uninstall-on-Change list (bottom)
+// Immediate device actions stay separate from the two saved package lists.
 public sealed class PackageManagerForm : Form
 {
+    private static bool IsVi => Strings.CurrentCulture.StartsWith("vi", StringComparison.OrdinalIgnoreCase);
+    private static string WipeTitle => IsVi ? "Xóa dữ liệu khi đổi thông tin" : "Clear data when changing device info";
+    private static string UninstallTitle => IsVi ? "Gỡ cài đặt khi đổi thông tin" : "Uninstall when changing device info";
+    private static string PackageCount(int count) => IsVi
+        ? $"{count:N0} gói"
+        : $"{count:N0} {(count == 1 ? "package" : "packages")}";
+
     private readonly HostServices? _services;
     private readonly string _deviceSerial;
     private readonly UiPreferences _prefs;
@@ -26,8 +31,8 @@ public sealed class PackageManagerForm : Form
 
     private readonly ListBox _lstWipe = new();
     private readonly ListBox _lstUninstall = new();
-    private readonly Label _lblWipeTitle = new();
-    private readonly Label _lblUninstallTitle = new();
+    private readonly SectionBox _wipeBox = new();
+    private readonly SectionBox _uninstallBox = new();
     private readonly Label _lblStatus = new();
 
     private readonly List<string> _allLoadedPackages = new();
@@ -43,9 +48,9 @@ public sealed class PackageManagerForm : Form
         _prefs = prefs;
         _prefsPath = prefsPath;
 
-        Text = string.IsNullOrEmpty(_deviceSerial)
-            ? "Package Manager — Chọn gói Wipe / Uninstall khi Change"
-            : $"Package Manager — {_deviceSerial}";
+        var title = IsVi ? "Quản lý ứng dụng" : "Manage apps";
+        Text = string.IsNullOrEmpty(_deviceSerial) ? title : $"{title} — {_deviceSerial}";
+        Icon = DarkLorTheme.AppIcon;
         StartPosition = FormStartPosition.CenterParent;
         Size = new Size(1060, 620);
         MinimumSize = new Size(880, 500);
@@ -55,6 +60,11 @@ public sealed class PackageManagerForm : Form
         Font = DarkLorTheme.UiFont;
 
         BuildLayout();
+        bool hasDevice = _services != null && !string.IsNullOrWhiteSpace(_deviceSerial);
+        _btnLoad.Enabled = _chkShowSystem.Enabled = _txtSearch.Enabled = hasDevice;
+        _btnWipeNow.Enabled = _btnUninstallNow.Enabled = false;
+        _lstInstalled.SelectedIndexChanged += (_, _) =>
+            _btnWipeNow.Enabled = _btnUninstallNow.Enabled = hasDevice && _lstInstalled.SelectedIndices.Count > 0;
         SeedFromPreferences();
 
         Shown += async (_, _) =>
@@ -64,219 +74,234 @@ public sealed class PackageManagerForm : Form
         };
     }
 
+    protected override bool ProcessDialogKey(Keys keyData)
+    {
+        if (keyData != Keys.Escape) return base.ProcessDialogKey(keyData);
+        Close();
+        return true;
+    }
+
     private void BuildLayout()
     {
+        var vi = IsVi;
         var root = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
-            ColumnCount = 3,
-            RowCount = 2,
-            Padding = new Padding(12),
+            ColumnCount = 2,
+            RowCount = 3,
+            Padding = new Padding(16),
             BackColor = DarkLorTheme.BgApp,
         };
-        root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 47f));
-        root.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 86f));
-        root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 53f));
-        root.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 38f));
+        root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 46f));
+        root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 54f));
+        root.RowStyles.Add(new RowStyle(SizeType.Percent, 54f));
+        root.RowStyles.Add(new RowStyle(SizeType.Percent, 46f));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
 
-        // LEFT: Installed packages on device
+        var installed = new SectionBox
+        {
+            Text = vi ? "Ứng dụng đã cài" : "Installed apps",
+            Dock = DockStyle.Fill,
+            Margin = new Padding(0, 0, 6, 0),
+        };
         var leftPanel = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
-            ColumnCount = 1,
-            RowCount = 4,
-            BackColor = DarkLorTheme.BgSurface,
-            Padding = new Padding(8),
+            ColumnCount = 2,
+            RowCount = 5,
+            Margin = Padding.Empty,
         };
-        leftPanel.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
-        leftPanel.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));
+        leftPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        leftPanel.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        leftPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        leftPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         leftPanel.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        leftPanel.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
+        leftPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        leftPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
-        var leftTop = new FlowLayoutPanel
+        var loadRow = new FlowLayoutPanel
         {
             Dock = DockStyle.Fill,
-            FlowDirection = FlowDirection.LeftToRight,
-            WrapContents = false,
-            BackColor = Color.Transparent,
-            Margin = new Padding(0),
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            Margin = new Padding(0, 0, 0, 12),
         };
-        _btnLoad.Text = "Tải danh sách app";
-        DarkLorTheme.StyleButton(_btnLoad, DarkLorTheme.BgElevated, 130, 28);
+        _btnLoad.Text = vi ? "Tải danh sách" : "Load apps";
+        DarkLorTheme.StyleButton(_btnLoad, DarkLorTheme.BgElevated, 120, 32);
+        _btnLoad.Margin = Padding.Empty;
         _btnLoad.Click += async (_, _) => await LoadPackagesAsync();
 
-        _chkShowSystem.Text = "Gồm app hệ thống";
+        _chkShowSystem.Text = vi ? "Gồm ứng dụng hệ thống" : "Include system apps";
         DarkLorTheme.StyleCheckBox(_chkShowSystem);
-        _chkShowSystem.Margin = new Padding(8, 5, 6, 0);
+        _chkShowSystem.Margin = new Padding(12, 6, 0, 0);
         _chkShowSystem.CheckedChanged += async (_, _) => await LoadPackagesAsync();
-
-        _lblCount.Text = "0 gói";
-        _lblCount.AutoSize = true;
-        _lblCount.ForeColor = DarkLorTheme.TextMuted;
-        _lblCount.Margin = new Padding(8, 7, 0, 0);
-        leftTop.Controls.AddRange(new Control[] { _btnLoad, _chkShowSystem, _lblCount });
+        loadRow.Controls.AddRange([_btnLoad, _chkShowSystem]);
 
         _txtSearch.Dock = DockStyle.Fill;
-        _txtSearch.PlaceholderText = "Tìm tên gói cài trên máy (vd: tiktok, facebook, google)...";
+        _txtSearch.Margin = Padding.Empty;
+        _txtSearch.AccessibleName = vi ? "Tìm ứng dụng theo tên gói" : "Find apps by package name";
+        _txtSearch.PlaceholderText = vi ? "Tìm theo tên gói" : "Search packages";
         DarkLorTheme.StyleTextBox(_txtSearch);
         _txtSearch.TextChanged += (_, _) => ApplySearchFilter();
 
-        _lstInstalled.Dock = DockStyle.Fill;
-        _lstInstalled.SelectionMode = SelectionMode.MultiExtended;
-        _lstInstalled.IntegralHeight = false;
-        DarkLorTheme.StyleListBox(_lstInstalled);
-        _lstInstalled.Font = DarkLorTheme.MonoFont;
+        _lblCount.Text = PackageCount(0);
+        _lblCount.AutoSize = true;
+        _lblCount.Anchor = AnchorStyles.Right;
+        _lblCount.ForeColor = DarkLorTheme.TextMuted;
+        _lblCount.Margin = new Padding(12, 0, 0, 0);
+
+        StylePackageList(_lstInstalled, installed.Text);
+        _lstInstalled.Margin = new Padding(0, 12, 0, 0);
         _lstInstalled.DoubleClick += (_, _) => AddSelectedToWipe();
 
-        var leftBottom = new FlowLayoutPanel
+        var hint = DarkLorTheme.MakeMutedLabel(vi
+            ? "Nhấp đúp để thêm vào danh sách xóa dữ liệu."
+            : "Double-click to add to the clear data list.");
+        hint.Margin = new Padding(0, 8, 0, 12);
+
+        var immediateActions = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
-            FlowDirection = FlowDirection.LeftToRight,
-            WrapContents = false,
-            BackColor = Color.Transparent,
-            Margin = new Padding(0, 4, 0, 0),
-        };
-        _btnWipeNow.Text = "Wipe dữ liệu ngay";
-        DarkLorTheme.StyleButton(_btnWipeNow, DarkLorTheme.BgElevated, 140, 30);
-        _btnWipeNow.Click += async (_, _) => await WipeSelectedImmediatelyAsync();
-
-        _btnUninstallNow.Text = "Gỡ cài đặt ngay";
-        DarkLorTheme.StyleButton(_btnUninstallNow, DarkLorTheme.AccentRed, 130, 30);
-        _btnUninstallNow.Click += async (_, _) => await UninstallSelectedImmediatelyAsync();
-
-        var lblHint = new Label
-        {
-            Text = "Double-click -> thêm Wipe",
+            ColumnCount = 2,
+            RowCount = 1,
             AutoSize = true,
-            ForeColor = DarkLorTheme.TextMuted,
-            Font = DarkLorTheme.SmallFont,
-            Margin = new Padding(8, 8, 0, 0),
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            Margin = Padding.Empty,
         };
-        leftBottom.Controls.AddRange(new Control[] { _btnWipeNow, _btnUninstallNow, lblHint });
+        immediateActions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+        immediateActions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+        _btnWipeNow.Text = vi ? "Xóa dữ liệu ngay" : "Clear data now";
+        _btnUninstallNow.Text = vi ? "Gỡ cài đặt ngay" : "Uninstall now";
+        foreach (var button in new[] { _btnWipeNow, _btnUninstallNow })
+        {
+            DarkLorTheme.StyleButton(button, DarkLorTheme.BgElevated, height: 34);
+            DarkLorTheme.StyleDestructive(button);
+            button.Dock = DockStyle.Fill;
+        }
+        _btnWipeNow.Margin = new Padding(0, 0, 4, 0);
+        _btnUninstallNow.Margin = new Padding(4, 0, 0, 0);
+        _btnWipeNow.Click += async (_, _) => await WipeSelectedImmediatelyAsync();
+        _btnUninstallNow.Click += async (_, _) => await UninstallSelectedImmediatelyAsync();
+        immediateActions.Controls.Add(_btnWipeNow, 0, 0);
+        immediateActions.Controls.Add(_btnUninstallNow, 1, 0);
 
-        leftPanel.Controls.Add(leftTop, 0, 0);
-        leftPanel.Controls.Add(_txtSearch, 0, 1);
+        leftPanel.Controls.Add(loadRow, 0, 0);
+        var searchFrame = new InputFrame(_txtSearch) { Height = 28, MinimumSize = new Size(40, 28), Margin = Padding.Empty };
+        leftPanel.Controls.Add(searchFrame, 0, 1);
+        leftPanel.Controls.Add(_lblCount, 1, 1);
         leftPanel.Controls.Add(_lstInstalled, 0, 2);
-        leftPanel.Controls.Add(leftBottom, 0, 3);
-        root.Controls.Add(leftPanel, 0, 0);
+        leftPanel.Controls.Add(hint, 0, 3);
+        leftPanel.Controls.Add(immediateActions, 0, 4);
+        foreach (var row in new Control[] { loadRow, _lstInstalled, hint, immediateActions })
+            leftPanel.SetColumnSpan(row, 2);
+        installed.Controls.Add(leftPanel);
+        root.Controls.Add(installed, 0, 0);
+        root.SetRowSpan(installed, 2);
 
-        // MIDDLE: Action buttons split for top (Wipe) and bottom (Uninstall)
-        var midPanel = new TableLayoutPanel
+        var presets = new FlowLayoutPanel
         {
             Dock = DockStyle.Fill,
-            ColumnCount = 1,
-            RowCount = 2,
-            BackColor = DarkLorTheme.BgApp,
-            Padding = new Padding(4, 24, 4, 4),
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            Margin = new Padding(0, 0, 0, 8),
         };
-        midPanel.RowStyles.Add(new RowStyle(SizeType.Percent, 50f));
-        midPanel.RowStyles.Add(new RowStyle(SizeType.Percent, 50f));
-
-        var midWipe = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false };
-        midWipe.Controls.Add(MakeMidBtn(">>", DarkLorTheme.BgElevated, (_, _) => AddSelectedToWipe()));
-        midWipe.Controls.Add(MakeMidBtn("<<", DarkLorTheme.BgElevated, (_, _) => RemoveSelectedFrom(_lstWipe)));
-        midWipe.Controls.Add(MakeMidBtn("+ Nhập", DarkLorTheme.BgElevated, (_, _) => PromptAddCustom(_lstWipe)));
-        midWipe.Controls.Add(MakeMidBtn("Copy", DarkLorTheme.BgElevated, (_, _) => CopyList(_lstWipe)));
-        midWipe.Controls.Add(MakeMidBtn("Xóa hết", DarkLorTheme.BgElevated, (_, _) => ClearList(_lstWipe)));
-
-        var midUninst = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new Padding(0, 16, 0, 0) };
-        midUninst.Controls.Add(MakeMidBtn(">>", DarkLorTheme.BgElevated, (_, _) => AddSelectedToUninstall()));
-        midUninst.Controls.Add(MakeMidBtn("<<", DarkLorTheme.BgElevated, (_, _) => RemoveSelectedFrom(_lstUninstall)));
-        midUninst.Controls.Add(MakeMidBtn("+ Nhập", DarkLorTheme.BgElevated, (_, _) => PromptAddCustom(_lstUninstall)));
-        midUninst.Controls.Add(MakeMidBtn("Copy", DarkLorTheme.BgElevated, (_, _) => CopyList(_lstUninstall)));
-        midUninst.Controls.Add(MakeMidBtn("Xóa hết", DarkLorTheme.BgElevated, (_, _) => ClearList(_lstUninstall)));
-
-        midPanel.Controls.Add(midWipe, 0, 0);
-        midPanel.Controls.Add(midUninst, 0, 1);
-        root.Controls.Add(midPanel, 1, 0);
-
-        // RIGHT: Wipe list (top) + Uninstall list (bottom)
-        var rightPanel = new TableLayoutPanel
-        {
-            Dock = DockStyle.Fill,
-            ColumnCount = 1,
-            RowCount = 2,
-            BackColor = DarkLorTheme.BgApp,
-        };
-        rightPanel.RowStyles.Add(new RowStyle(SizeType.Percent, 50f));
-        rightPanel.RowStyles.Add(new RowStyle(SizeType.Percent, 50f));
-
-        var wipeBox = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, BackColor = DarkLorTheme.BgSurface, Padding = new Padding(8), Margin = new Padding(0, 0, 0, 6) };
-        wipeBox.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));
-        wipeBox.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-
-        var wipeHdr = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Margin = new Padding(0) };
-        _lblWipeTitle.Text = "Danh sách gói WIPE khi Change (0)";
-        _lblWipeTitle.AutoSize = true;
-        _lblWipeTitle.Font = DarkLorTheme.BoldFont;
-        _lblWipeTitle.ForeColor = DarkLorTheme.AccentBlue;
-        _lblWipeTitle.Margin = new Padding(0, 4, 10, 0);
-        var btnPresetSocial = new Button { Text = "+ Social" };
-        DarkLorTheme.StyleButton(btnPresetSocial, DarkLorTheme.BgElevated, 72, 24);
+        var presetLabel = DarkLorTheme.MakeMutedLabel(vi ? "Thêm nhanh" : "Quick add");
+        presetLabel.Margin = new Padding(0, 6, 12, 0);
+        var btnPresetSocial = new Button { Text = vi ? "Mạng xã hội" : "Social apps", Margin = new Padding(0, 0, 8, 0) };
+        DarkLorTheme.StyleButton(btnPresetSocial, DarkLorTheme.BgElevated, 108, 30);
         btnPresetSocial.Click += (_, _) => AddPresets(_lstWipe, ["com.zhiliaoapp.musically", "com.ss.android.ugc.trill", "com.facebook.katana", "com.instagram.android", "org.telegram.messenger"]);
-        var btnPresetBrowser = new Button { Text = "+ Chrome" };
-        DarkLorTheme.StyleButton(btnPresetBrowser, DarkLorTheme.BgElevated, 78, 24);
+        var btnPresetBrowser = new Button { Text = vi ? "Trình duyệt" : "Browsers", Margin = Padding.Empty };
+        DarkLorTheme.StyleButton(btnPresetBrowser, DarkLorTheme.BgElevated, 104, 30);
         btnPresetBrowser.Click += (_, _) => AddPresets(_lstWipe, ["com.android.chrome", "com.sec.android.app.sbrowser"]);
-        wipeHdr.Controls.AddRange(new Control[] { _lblWipeTitle, btnPresetSocial, btnPresetBrowser });
+        presets.Controls.AddRange([presetLabel, btnPresetSocial, btnPresetBrowser]);
 
-        _lstWipe.Dock = DockStyle.Fill;
-        _lstWipe.SelectionMode = SelectionMode.MultiExtended;
-        _lstWipe.IntegralHeight = false;
-        DarkLorTheme.StyleListBox(_lstWipe);
-        _lstWipe.Font = DarkLorTheme.MonoFont;
-        _lstWipe.DoubleClick += (_, _) => RemoveSelectedFrom(_lstWipe);
-        wipeBox.Controls.Add(wipeHdr, 0, 0);
-        wipeBox.Controls.Add(_lstWipe, 0, 1);
+        _wipeBox.Margin = new Padding(6, 0, 0, 6);
+        _uninstallBox.Margin = new Padding(6, 6, 0, 0);
+        BuildListSection(_wipeBox, _lstWipe, WipeTitle, AddSelectedToWipe, presets);
+        BuildListSection(_uninstallBox, _lstUninstall, UninstallTitle, AddSelectedToUninstall);
+        root.Controls.Add(_wipeBox, 1, 0);
+        root.Controls.Add(_uninstallBox, 1, 1);
 
-        var uninstBox = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, BackColor = DarkLorTheme.BgSurface, Padding = new Padding(8), Margin = new Padding(0, 4, 0, 0) };
-        uninstBox.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));
-        uninstBox.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-
-        _lblUninstallTitle.Text = "Danh sách gói UNINSTALL khi Change (0)";
-        _lblUninstallTitle.AutoSize = true;
-        _lblUninstallTitle.Font = DarkLorTheme.BoldFont;
-        _lblUninstallTitle.ForeColor = DarkLorTheme.AccentRed;
-        _lblUninstallTitle.Margin = new Padding(0, 4, 0, 0);
-
-        _lstUninstall.Dock = DockStyle.Fill;
-        _lstUninstall.SelectionMode = SelectionMode.MultiExtended;
-        _lstUninstall.IntegralHeight = false;
-        DarkLorTheme.StyleListBox(_lstUninstall);
-        _lstUninstall.Font = DarkLorTheme.MonoFont;
-        _lstUninstall.DoubleClick += (_, _) => RemoveSelectedFrom(_lstUninstall);
-        uninstBox.Controls.Add(_lblUninstallTitle, 0, 0);
-        uninstBox.Controls.Add(_lstUninstall, 0, 1);
-
-        rightPanel.Controls.Add(wipeBox, 0, 0);
-        rightPanel.Controls.Add(uninstBox, 0, 1);
-        root.Controls.Add(rightPanel, 2, 0);
-
-        // BOTTOM STATUS + CLOSE
-        var footer = new Panel { Dock = DockStyle.Fill, BackColor = DarkLorTheme.BgApp, Padding = new Padding(0, 6, 0, 0) };
+        var footer = new Panel { Dock = DockStyle.Fill, Margin = new Padding(0, 12, 0, 0) };
         _lblStatus.Dock = DockStyle.Fill;
+        _lblStatus.AutoEllipsis = true;
         _lblStatus.ForeColor = DarkLorTheme.TextMuted;
         _lblStatus.TextAlign = ContentAlignment.MiddleLeft;
         _lblStatus.Text = string.IsNullOrEmpty(_deviceSerial)
-            ? "Chưa chọn máy — vẫn có thể chỉnh sửa danh sách sẵn."
-            : $"Đang gắn máy {_deviceSerial}. Mọi thay đổi tự động lưu.";
-        var btnClose = new Button { Text = "Lưu & Đóng", Dock = DockStyle.Right };
-        DarkLorTheme.StyleButton(btnClose, DarkLorTheme.AccentBlue, 118, 30);
+            ? (vi ? "Chưa chọn thiết bị. Bạn vẫn có thể chỉnh sửa hai danh sách." : "No device selected. You can still edit both lists.")
+            : (vi ? $"Thiết bị {_deviceSerial}  ·  Danh sách tự động lưu" : $"Device {_deviceSerial}  ·  Lists are saved automatically");
+        var btnClose = new Button { Text = vi ? "Lưu và đóng" : "Save and close", Dock = DockStyle.Right };
+        DarkLorTheme.StyleButton(btnClose, DarkLorTheme.AccentBlue, 136, 36);
         btnClose.Click += (_, _) => { SaveToPreferences(); DialogResult = DialogResult.OK; Close(); };
         footer.Controls.Add(_lblStatus);
         footer.Controls.Add(btnClose);
-        root.Controls.Add(footer, 0, 1);
-        root.SetColumnSpan(footer, 3);
-
+        root.Controls.Add(footer, 0, 2);
+        root.SetColumnSpan(footer, 2);
         Controls.Add(root);
     }
 
-    private static Button MakeMidBtn(string text, Color bg, EventHandler onClick)
+    private static void StylePackageList(ListBox list, string title)
     {
-        var b = new Button { Text = text, Margin = new Padding(2, 3, 2, 3) };
-        DarkLorTheme.StyleButton(b, bg, 72, 30);
-        b.Click += onClick;
-        return b;
+        list.Dock = DockStyle.Fill;
+        list.AccessibleName = title;
+        list.Margin = Padding.Empty;
+        list.SelectionMode = SelectionMode.MultiExtended;
+        list.IntegralHeight = false;
+        list.HorizontalScrollbar = true;
+        DarkLorTheme.StyleListBox(list);
+        list.Font = DarkLorTheme.MonoFont;
+    }
+
+    private void BuildListSection(SectionBox box, ListBox list, string title, Action addSelected, Control? presets = null)
+    {
+        box.Dock = DockStyle.Fill;
+        StylePackageList(list, title);
+        list.DoubleClick += (_, _) => RemoveSelectedFrom(list);
+
+        var content = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = 1,
+            RowCount = 3,
+            Margin = Padding.Empty,
+        };
+        content.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        content.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        content.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
+        if (presets != null) content.Controls.Add(presets, 0, 0);
+        content.Controls.Add(list, 0, 1);
+
+        var actions = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = 5,
+            RowCount = 1,
+            Margin = new Padding(0, 8, 0, 0),
+        };
+        void AddAction(string label, int weight, Action onClick)
+        {
+            var column = actions.Controls.Count;
+            actions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, weight));
+            var button = new Button
+            {
+                Text = label,
+                AccessibleName = $"{label} · {title}",
+                Dock = DockStyle.Fill,
+                Margin = new Padding(0, 0, column == actions.ColumnCount - 1 ? 0 : 8, 0),
+            };
+            DarkLorTheme.StyleButton(button, DarkLorTheme.BgElevated, height: 32);
+            button.Click += (_, _) => onClick();
+            actions.Controls.Add(button, column, 0);
+        }
+
+        var vi = IsVi;
+        AddAction(vi ? "Thêm gói" : "Add", 21, addSelected);
+        AddAction(vi ? "Bỏ gói" : "Remove", 20, () => RemoveSelectedFrom(list));
+        AddAction(vi ? "Nhập…" : "Enter…", 19, () => PromptAddCustom(list));
+        AddAction(vi ? "Sao chép" : "Copy", 22, () => CopyList(list));
+        AddAction(vi ? "Bỏ hết" : "Clear list", 18, () => ClearList(list));
+        content.Controls.Add(actions, 0, 2);
+        box.Controls.Add(content);
     }
 
     private void SeedFromPreferences()
@@ -294,11 +319,11 @@ public sealed class PackageManagerForm : Form
     {
         if (_services == null || string.IsNullOrEmpty(_deviceSerial))
         {
-            _lblStatus.Text = "Chưa có thiết bị USB đang chọn để tải gói.";
+            _lblStatus.Text = IsVi ? "Chọn thiết bị để tải danh sách ứng dụng." : "Select a device to load its apps.";
             return;
         }
         _btnLoad.Enabled = false;
-        _lblStatus.Text = $"Đang đọc danh sách app từ {_deviceSerial}...";
+        _lblStatus.Text = IsVi ? $"Đang tải ứng dụng từ {_deviceSerial}…" : $"Loading apps from {_deviceSerial}…";
         try
         {
             _allLoadedPackages.Clear();
@@ -331,11 +356,12 @@ public sealed class PackageManagerForm : Form
             }
             _allLoadedPackages.Sort(StringComparer.OrdinalIgnoreCase);
             ApplySearchFilter();
-            _lblStatus.Text = $"Đã tải {_allLoadedPackages.Count} gói từ {_deviceSerial}.";
+            var count = PackageCount(_allLoadedPackages.Count);
+            _lblStatus.Text = IsVi ? $"Đã tải {count} từ {_deviceSerial}." : $"Loaded {count} from {_deviceSerial}.";
         }
         catch (Exception ex)
         {
-            _lblStatus.Text = $"Lỗi đọc danh sách gói: {ex.Message}";
+            _lblStatus.Text = IsVi ? $"Không thể tải danh sách gói. {ex.Message}" : $"Could not load packages. {ex.Message}";
         }
         finally
         {
@@ -360,7 +386,7 @@ public sealed class PackageManagerForm : Form
         {
             _lstInstalled.EndUpdate();
         }
-        _lblCount.Text = $"{filtered.Count}/{_allLoadedPackages.Count} gói";
+        _lblCount.Text = $"{filtered.Count:N0} / {PackageCount(_allLoadedPackages.Count)}";
     }
 
     public void AddSelectedToWipe() => MoveSelected(_lstInstalled, _lstWipe);
@@ -415,15 +441,19 @@ public sealed class PackageManagerForm : Form
         if (items.Length > 0)
         {
             Clipboard.SetText(string.Join(Environment.NewLine, items));
-            _lblStatus.Text = $"Đã copy {items.Length} package vào Clipboard.";
+            _lblStatus.Text = IsVi
+                ? $"Đã sao chép {items.Length} tên gói."
+                : $"Copied {items.Length} package {(items.Length == 1 ? "name" : "names")}.";
         }
     }
 
     private void PromptAddCustom(ListBox target)
     {
+        var vi = IsVi;
         using var dlg = new Form
         {
-            Text = "Thêm danh sách Package ID (mỗi dòng 1 gói)",
+            Text = vi ? "Nhập tên gói" : "Enter package names",
+            Icon = DarkLorTheme.AppIcon,
             Size = new Size(460, 300),
             StartPosition = FormStartPosition.CenterParent,
             BackColor = DarkLorTheme.BgApp,
@@ -433,14 +463,42 @@ public sealed class PackageManagerForm : Form
             MaximizeBox = false,
             MinimizeBox = false,
         };
-        var txt = new TextBox { Dock = DockStyle.Fill, Multiline = true, ScrollBars = ScrollBars.Vertical, Font = DarkLorTheme.MonoFont };
+        var txt = new TextBox
+        {
+            Dock = DockStyle.Fill,
+            Multiline = true,
+            ScrollBars = ScrollBars.Vertical,
+            AccessibleName = vi ? "Tên gói, mỗi dòng một gói" : "Package names, one per line",
+            Margin = new Padding(0, 8, 0, 12),
+        };
         DarkLorTheme.StyleTextBox(txt);
-        var btnOk = new Button { Text = "Thêm vào danh sách", Dock = DockStyle.Bottom };
-        DarkLorTheme.StyleButton(btnOk, DarkLorTheme.AccentBlue, 140, 34);
+        txt.Font = DarkLorTheme.MonoFont;
+        var actions = new FlowLayoutPanel
+        {
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            Anchor = AnchorStyles.Right,
+            WrapContents = false,
+            Margin = Padding.Empty,
+        };
+        var cancel = new Button { Text = vi ? "Hủy" : "Cancel", DialogResult = DialogResult.Cancel, Margin = new Padding(0, 0, 8, 0) };
+        DarkLorTheme.StyleButton(cancel, DarkLorTheme.BgElevated, 88, 36);
+        dlg.CancelButton = cancel;
+        var btnOk = new Button { Text = vi ? "Thêm vào danh sách" : "Add to list", Margin = Padding.Empty };
+        DarkLorTheme.StyleButton(btnOk, DarkLorTheme.AccentBlue, 164, 36);
         btnOk.Click += (_, _) => { dlg.DialogResult = DialogResult.OK; dlg.Close(); };
-        var wrap = new Panel { Dock = DockStyle.Fill, Padding = new Padding(10) };
-        wrap.Controls.Add(txt);
-        wrap.Controls.Add(btnOk);
+        actions.Controls.AddRange([cancel, btnOk]);
+        var wrap = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Padding = new Padding(16) };
+        wrap.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        wrap.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        wrap.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        var hint = DarkLorTheme.MakeMutedLabel(vi
+            ? "Nhập mỗi tên gói trên một dòng, ví dụ com.android.chrome."
+            : "Enter one package per line, for example com.android.chrome.");
+        hint.Margin = Padding.Empty;
+        wrap.Controls.Add(hint, 0, 0);
+        wrap.Controls.Add(txt, 0, 1);
+        wrap.Controls.Add(actions, 0, 2);
         dlg.Controls.Add(wrap);
         if (dlg.ShowDialog(this) == DialogResult.OK)
         {
@@ -454,7 +512,11 @@ public sealed class PackageManagerForm : Form
         if (_services == null || string.IsNullOrEmpty(_deviceSerial)) return;
         var pkgs = _lstInstalled.SelectedItems.OfType<string>().ToArray();
         if (pkgs.Length == 0) return;
-        if (MessageBox.Show(this, $"Xóa dữ liệu ngay cho {pkgs.Length} gói đã chọn?\n{string.Join("\n", pkgs.Take(8))}", "Xác nhận Wipe", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
+        var count = PackageCount(pkgs.Length);
+        var prompt = IsVi ? $"Xóa dữ liệu ngay cho {count} đã chọn?" : $"Clear app data for {count} now?";
+        if (MessageBox.Show(this, $"{prompt}\n{string.Join("\n", pkgs.Take(8))}",
+            IsVi ? "Xác nhận xóa dữ liệu" : "Confirm data removal", MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
+            MessageBoxDefaultButton.Button2) != DialogResult.Yes)
             return;
         try
         {
@@ -465,7 +527,7 @@ public sealed class PackageManagerForm : Form
             foreach (var p in pkgs)
                 await _services.Backend.TransportFor(_deviceSerial).RunAsync(_deviceSerial, $"shell pm clear {p}", CancellationToken.None);
         }
-        _lblStatus.Text = $"Đã wipe dữ liệu {pkgs.Length} gói trên {_deviceSerial}.";
+        _lblStatus.Text = IsVi ? $"Đã xóa dữ liệu của {count} trên {_deviceSerial}." : $"Cleared data for {count} on {_deviceSerial}.";
     }
 
     private async Task UninstallSelectedImmediatelyAsync()
@@ -473,7 +535,11 @@ public sealed class PackageManagerForm : Form
         if (_services == null || string.IsNullOrEmpty(_deviceSerial)) return;
         var pkgs = _lstInstalled.SelectedItems.OfType<string>().ToArray();
         if (pkgs.Length == 0) return;
-        if (MessageBox.Show(this, $"Gỡ cài đặt ngay {pkgs.Length} gói đã chọn?\n{string.Join("\n", pkgs.Take(8))}", "Xác nhận Gỡ cài đặt", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
+        var count = PackageCount(pkgs.Length);
+        var prompt = IsVi ? $"Gỡ cài đặt và xóa dữ liệu ngay cho {count} đã chọn?" : $"Uninstall {count} and clear their data now?";
+        if (MessageBox.Show(this, $"{prompt}\n{string.Join("\n", pkgs.Take(8))}",
+            IsVi ? "Xác nhận gỡ cài đặt" : "Confirm uninstall", MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
+            MessageBoxDefaultButton.Button2) != DialogResult.Yes)
             return;
         try
         {
@@ -490,7 +556,7 @@ public sealed class PackageManagerForm : Form
             }
         }
         await LoadPackagesAsync();
-        _lblStatus.Text = $"Đã gỡ {pkgs.Length} gói trên {_deviceSerial}.";
+        _lblStatus.Text = IsVi ? $"Đã gỡ {count} trên {_deviceSerial}." : $"Uninstalled {count} from {_deviceSerial}.";
     }
 
     private void SaveToPreferences()
@@ -502,7 +568,7 @@ public sealed class PackageManagerForm : Form
 
     private void UpdateCounts()
     {
-        _lblWipeTitle.Text = $"Danh sách gói WIPE khi Change ({_lstWipe.Items.Count})";
-        _lblUninstallTitle.Text = $"Danh sách gói UNINSTALL khi Change ({_lstUninstall.Items.Count})";
+        _wipeBox.Text = $"{WipeTitle} ({_lstWipe.Items.Count})";
+        _uninstallBox.Text = $"{UninstallTitle} ({_lstUninstall.Items.Count})";
     }
 }

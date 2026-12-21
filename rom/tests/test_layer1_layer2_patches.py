@@ -32,21 +32,31 @@ def _extract_c_pair_array(text: str, var_name: str) -> list[tuple[str, str]]:
 def test_kernel_driver_patch_defines_ioctl_locking_uid_gate_and_proc_misc_hiding():
     p = _patch("kernel_samsung_exynos9810", "0001-darklor-kern-driver.patch")
     assert "DARKLOR_IOC_SET_STATE" in p
+    assert "DARKLOR_IOC_SET_STATE_V2" in p
+    assert "DARKLOR_KSTATE_V2_SIZE 2216" in p
+    assert "DARKLOR_KSTATE_V3_SIZE 2232" in p
     assert "rcu_read_lock" in p
     assert "spinlock" in p or "spin_lock" in p
-    assert "current_uid().val >= 10000" in p or "uid.val >= 10000" in p
+    assert "(uid % 100000) >= 10000" in p or "(uid.val % 100000) >= 10000" in p
+    assert "AID_WEBVIEW_ZYGOTE" in p
     assert "/proc/misc" in p or "proc_misc" in p
     assert "darklor_ctl" in p
+    assert "darklor_get_spoofed_midr" in p
 
 
 def test_kernel_procfs_sysfs_battery_hooks_cover_required_leaks():
     p = _patch("kernel_samsung_exynos9810", "0002-darklor-procfs-sysfs-battery-hooks.patch")
     for needle in [
+        "arch/arm64/kernel/cpufeature.c", "SYS_MIDR_EL1", "emulate_mrs",
+        "drivers/cpufreq/cpufreq.c", "schedutil",
         "fs/proc/cmdline.c", "arch/arm64/kernel/cpuinfo.c", "fs/proc/meminfo.c",
-        "fs/proc/version.c", "kernel/sys.c", "drivers/char/random.c", "soc0",
-        "net/core/dev.c", "power_supply", "Discharging", "usb/online",
+        "fs/proc/version.c", "kernel/sys.c", "kernel/utsname_sysctl.c",
+        "drivers/char/random.c", "soc0", "drivers/scsi/scsi_sysfs.c",
+        "fs/statfs.c", "F2FS_SUPER_MAGIC", "fs/namei.c", "fs/readdir.c",
+        "fs/kernfs/dir.c", "fs/proc_namespace.c", "drivers/input/input.c",
+        "net/core/dev.c", "net/ipv4/tcp_ipv4.c", "power_supply", "Discharging", "usb/online",
     ]:
-        assert needle in p
+        assert needle in p, f"kernel 0002 missing {needle}"
 
 
 def test_star2lte_defconfig_enables_tproxy_and_stealth():
@@ -73,7 +83,8 @@ def test_system_core_patch_verifies_kv_fstab_fallback_and_usb_serial():
 
 def test_bionic_patch_gates_sdk_override_by_uid_and_mode():
     p = _patch("bionic", "0001-bionic-per-uid-sdk-hook.patch")
-    assert "getuid() >= 10000" in p
+    assert "darklor_is_app_uid" in p
+    assert "(uid % 100000U) >= 10000U || uid == 1053U" in p
     assert "downward_full" in p
     assert "native_sdk_prop_packages" in p
     assert "ro.build.version.sdk" in p
@@ -90,16 +101,21 @@ def test_device_patches_include_overlay_and_pinned_usb_serial():
 def test_system_core_never_maps_ro_hardware_or_boot_hardware_or_boot_serialno():
     p = _patch("system_core", "0001-init-early-profile-props-and-fstab-fallback.patch")
     added = "\n".join(_added_lines(p))
+    # Never map hardware/board/platform/release anywhere in init (early or post-boot).
     assert "BUILD_HARDWARE" not in added
     assert "HARDWARE_CPU_HARDWARE" not in added
-    assert "BUILD_BOARD" not in added
+    assert '"BUILD_BOARD"' not in added
     assert "BUILD_PLATFORM" not in added
     assert "BUILD_RELEASE" not in added
-    assert "BUILD_SECURITY_PATCH" not in added
 
-    mapped_pairs = re.findall(r'\{\s*"([A-Z0-9_]+)"\s*,\s*"([^"]+)"\s*\}', added)
-    direct_sets = re.findall(r'DarklorApplyOverlayProperty\([^,]+,\s*"([^"]+)"', added)
-    map_writes = re.findall(r'\(\*properties\)\["([^"]+)"\]', added)
+    # Early-boot overlay (before vold/Keymaster 3.0 FBE decrypt) must never map forbidden global props.
+    early_end = added.index("void DarklorApplyPostBootProperties() {")
+    early_added = added[:early_end]
+    assert "BUILD_SECURITY_PATCH" not in early_added
+
+    mapped_pairs = re.findall(r'\{\s*"([A-Z0-9_]+)"\s*,\s*"([^"]+)"\s*\}', early_added)
+    direct_sets = re.findall(r'DarklorApplyOverlayProperty\([^,]+,\s*"([^"]+)"', early_added)
+    map_writes = re.findall(r'\(\*properties\)\["([^"]+)"\]', early_added)
     all_targets = {prop for _, prop in mapped_pairs} | set(direct_sets) | set(map_writes)
     for forbidden in (
         "ro.hardware",
@@ -117,7 +133,23 @@ def test_system_core_never_maps_ro_hardware_or_boot_hardware_or_boot_serialno():
         "build.version.release_or_codename",
         "build.version.release_or_preview_display",
     ):
-        assert forbidden not in all_targets, f"init must never map {forbidden}"
+        assert forbidden not in all_targets, f"early-boot init must never map {forbidden}"
+
+    # Post-boot Stage 2 must also never touch HAL/USB/release properties.
+    postboot_added = added[early_end:]
+    postboot_sets = set(re.findall(r'DarklorUpdateOrSetProperty\(\s*"([^"]+)"', postboot_added))
+    postboot_pairs = {k for k, _ in re.findall(r'\{\s*"([^"]+)"\s*,\s*"([^"]+)"\s*\}', postboot_added)}
+    for always_forbidden in (
+        "ro.hardware",
+        "ro.boot.hardware",
+        "ro.boot.serialno",
+        "ro.product.board",
+        "ro.board.platform",
+        "ro.build.version.release",
+        "ro.build.version.release_or_codename",
+        "ro.build.version.release_or_preview_display",
+    ):
+        assert always_forbidden not in (postboot_sets | postboot_pairs)
 
     for guard in (
         '"ro.boot.verifiedbootstate"',
@@ -134,7 +166,7 @@ def test_system_core_never_maps_ro_hardware_or_boot_hardware_or_boot_serialno():
         '".build.version.security_patch"',
         '".build.security_patch"',
     ):
-        assert guard in added, f"IsForbiddenGlobalProperty must guard {guard}"
+        assert guard in early_added, f"IsForbiddenGlobalProperty must guard {guard}"
 
 
 def test_system_core_maps_partition_scoped_and_extended_build_properties():
@@ -306,12 +338,21 @@ def test_verified_boot_defaults_and_bionic_pif_parity_for_gms_unstable():
         '"ro.boot.flash.locked"',
         '"ro.boot.vbmeta.device_state"',
         '"ro.boot.veritymode"',
+        '"ro.boot.veritymode.managed"',
+        '"ro.boot.vbmeta.hash_alg"',
+        '"ro.boot.vbmeta.avb_version"',
         '"ro.boot.warranty_bit"',
         '"ro.warranty_bit"',
         '"ro.is_ever_orange"',
     ):
         assert prop in sc, f"system_core/0001 missing verified-boot default {prop}"
-    assert "__system_property_find(prop_name) == nullptr" in sc
+    assert "DarklorScrubCustomRomProperties" in sc
+    assert '"ro.lineage."' in sc and '"ro.modversion"' in sc and '".selinux"' in sc
+    assert "DarklorApplyPostBootProperties" in sc
+    assert '"darklor_postboot_props"' in sc
+    assert '"sys.oem_unlock_allowed"' in sc
+    assert "ExtractRkpVbhFromKeyboxXml" in sc
+    assert "__system_property_update" in sc
 
     bi = "\n".join(_added_lines(_patch("bionic", "0001-bionic-per-uid-sdk-hook.patch")))
     assert '"/cache/darklor/pif.json"' in bi
@@ -406,4 +447,107 @@ def test_bionic_and_init_sync_vbmeta_digest_from_rkp_keybox_and_attestation_id_p
     ctor_start = bi.index("void darklor_preload_prop_state()")
     ctor_body = bi[ctor_start : ctor_start + 450]
     assert ctor_body.index("darklor_preload_keybox_rkp_vbh()") < ctor_body.index("darklor_preload_profile_kv()")
+
+
+def test_bionic_exec_fallback_handles_long_fingerprints_and_soc_first_api():
+    bi = "\n".join(_added_lines(_patch("bionic", "0001-bionic-per-uid-sdk-hook.patch")))
+    fn_start = bi.index("void darklor_ensure_exec_fallback_loaded() {")
+    fn_end = bi.index("\n}", fn_start)
+    exec_body = bi[fn_start:fn_end]
+    assert "fp_is_stock" in exec_body
+    assert '"ro.build.description"' in exec_body
+    assert '"ro.build.id"' in exec_body
+    assert '"ro.soc.model"' in exec_body
+    assert '"SM8750"' in exec_body and '"SM8850"' in exec_body
+    assert exec_body.index("fp_is_stock") < exec_body.index('"ro.build.description"') < exec_body.index('strncmp(bid, "CP"')
+
+
+def test_tproxy_dns_prefers_doh_and_google_dot_with_bounded_cache():
+    tproxy_src = (ROOT / "vendor" / "darklor" / "tproxy" / "hev_socks5_tproxy.cpp").read_text(encoding="utf-8")
+    tbl_start = tproxy_src.index("constexpr DnsTarget kDnsServers[]")
+    tbl_end = tproxy_src.index("};", tbl_start)
+    tbl = tproxy_src[tbl_start:tbl_end]
+    assert tbl.index("cloudflare-dns.com") < tbl.index("dns.google")
+    assert "kDnsConnectTimeoutMs = 5000;" in tproxy_src
+    assert "kDnsIoTimeoutSec = 6;" in tproxy_src
+    assert "TryBorrowDohConn" in tproxy_src and "ReturnDohConn" in tproxy_src
+    assert 'OpenUpstreamTunnel(cfg, dns_dst, "", kDnsConnectTimeoutMs, kDnsIoTimeoutSec);' in tproxy_src
+
+    res_start = tproxy_src.index("std::string ResolveDnsWireQuery(")
+    res_end = tproxy_src.index("\nvoid ", res_start + 30) if "\nvoid " in tproxy_src[res_start + 30:] else len(tproxy_src)
+    res_body = tproxy_src[res_start:res_end]
+    assert "DnsCacheEntry" in res_body
+    assert "InFlightLookup" in res_body
+    assert "cache.size() >= 512" in res_body
+    assert res_body.index("QueryDnsOverHttpsSingle") < res_body.index("QueryDnsOverTcp53Single") < res_body.index("QueryDnsOverTlsSingle")
+    assert "ParseTlsSni" in tproxy_src and "ParseHttpHost" in tproxy_src
+
+
+def test_kernel_vfs_hides_build_prop_and_lineage_markers_from_apps():
+    k0002 = _patch("kernel_samsung_exynos9810", "0002-darklor-procfs-sysfs-battery-hooks.patch")
+    for needle in (
+        "darklor_is_build_prop_parent",
+        "darklor_dirent_is_build_prop_parent",
+        "darklor_name_has_lineageos",
+        "darklor_dirent_has_lineageos",
+        '"build.prop"',
+        '"init.darklor.rc"',
+        '"init.lineage"',
+        '"addon.d"',
+        '"adb_keys"',
+        '"default-permissions"',
+        '"system_ext"',
+        '"/dev/usb-ffs/adb"',
+        '"/sys/kernel/debug"',
+        '"/data_mirror"',
+    ):
+        assert needle in k0002, f"kernel/0002 missing VFS stealth hook {needle}"
+
+
+def test_raw_prop_hardening_and_default_off_trace_dg_contract():
+    sc = "\n".join(_added_lines(_patch("system_core", "0001-init-early-profile-props-and-fstab-fallback.patch")))
+    assert '{"BUILD_BOOTLOADER", "ro.boot.bootloader"}' in sc
+    assert "IsSamsungProprietaryBootKey" in sc
+    for prop_key in ('"ap_serial"', '"odin_download"', '"fmm_lock"', '"carrierid"', '"wb."'):
+        assert prop_key in sc, f"system_core/0001 missing raw cmdline filter {prop_key}"
+
+    bi1 = "\n".join(_added_lines(_patch("bionic", "0001-bionic-per-uid-sdk-hook.patch")))
+    for needle in (
+        "init.svc.mobicore",
+        "init.svc.cpboot-daemon",
+        "init.svc.lhd",
+        "init.svc.gpsd",
+        "init.svc.sec_gnss_service",
+        "init.svc.zygote_secondary",
+        "dev.mnt.",
+        "ril.ICC_TYPE",
+        "ro.vndk.version",
+        "dalvik.vm.isa.arm64.variant",
+        "ro.zygote",
+        "/dev/block/by-name/frp",
+        "UpsideDownCake",
+        "VanillaIceCream",
+        "Baklava",
+        "CinnamonBun",
+        "darklor_atfork_prepare",
+        "trace_dg",
+    ):
+        assert needle in bi1, f"bionic/0001 missing hardening/trace {needle}"
+
+    bi2 = "\n".join(_added_lines(_patch("bionic", "0002-bionic-dg-runtime-tracer.patch")))
+    assert "DarkLorTraceLk" in bi2 and "TRACE_DG=1" in bi2
+
+    k0001 = _patch("kernel_samsung_exynos9810", "0001-darklor-kern-driver.patch")
+    assert "DARKLOR_IOC_SET_TRACE" in k0001
+    assert "DARKLOR_IOC_READ_TRACE" in k0001
+    assert "atomic_read(&darklor_trace_enabled_flag)" in k0001
+
+    k0004 = _patch("kernel_samsung_exynos9810", "0004-darklor-dg-syscall-tracer.patch")
+    for op in ("OPEN", "ACCESS", "STAT", "READLINK", "EXEC", "CONN", "MMAP"):
+        assert f'"{op}"' in k0004, f"kernel/0004 missing trace tag {op}"
+    assert "darklor_should_deny_prop_path" in k0004
+    assert '"u:object_r:init_service_status_private_prop"' in k0004
+
+
+
 

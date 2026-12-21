@@ -22,6 +22,21 @@ public sealed record KeyboxActiveResponseDto(
     string Summary,
     string Xml);
 
+public sealed record KeyboxStatusDto(
+    bool Present,
+    string? Sha256,
+    string? Verdict,
+    bool IsRkp,
+    string? RkpStatus,
+    string? BootState,
+    bool LeafIsCa,
+    bool AnyRevoked,
+    bool RevocationChecked,
+    bool Eligible,
+    DateTimeOffset? EarliestNotAfterUtc,
+    DateTimeOffset? UpdatedUtc,
+    string Summary);
+
 public sealed record ProfileServerSyncResult(
     bool FromServer,
     int ProfileCount,
@@ -109,12 +124,21 @@ public sealed class ProfileServerClient : IDisposable
         }
     }
 
-    public async Task<(string PifJson, bool FromServer)> FetchLatestPifAsync(CancellationToken ct = default)
+    public Task<(string PifJson, bool FromServer)> FetchLatestPifAsync(CancellationToken ct = default)
+        => FetchLatestPifAsync(device: null, ct: ct);
+
+    public async Task<(string PifJson, bool FromServer)> FetchLatestPifAsync(string? device, CancellationToken ct = default)
     {
-        var cachePath = Path.Combine(_cacheDir, "pif-latest.json");
+        var devSlug = string.IsNullOrWhiteSpace(device)
+            ? "latest"
+            : new string(device.Trim().ToLowerInvariant().Where(c => char.IsLetterOrDigit(c) || c is '_' or '-').ToArray());
+        var cachePath = Path.Combine(_cacheDir, devSlug == "latest" ? "pif-latest.json" : $"pif-{devSlug}.json");
+        var relativePath = string.IsNullOrWhiteSpace(device)
+            ? "/v1/pif/latest"
+            : $"/v1/pif/latest?device={Uri.EscapeDataString(device.Trim())}";
         try
         {
-            using var req = CreateRequest(HttpMethod.Get, "/v1/pif/latest");
+            using var req = CreateRequest(HttpMethod.Get, relativePath);
             using var resp = await _http.SendAsync(req, ct);
             resp.EnsureSuccessStatusCode();
             var raw = await resp.Content.ReadAsStringAsync(ct);
@@ -130,32 +154,87 @@ public sealed class ProfileServerClient : IDisposable
         }
     }
 
-    public async Task<(KeyboxActiveResponseDto? Keybox, bool FromServer)> FetchActiveKeyboxAsync(CancellationToken ct = default)
+    public async Task<(string PoolJson, bool FromServer)> FetchPifPoolAsync(CancellationToken ct = default)
     {
-        var cachePath = Path.Combine(_cacheDir, "keybox-active.json");
+        var cachePath = Path.Combine(_cacheDir, "pif-pool.json");
         try
         {
-            using var req = CreateRequest(HttpMethod.Get, "/v1/keybox/active");
+            using var req = CreateRequest(HttpMethod.Get, "/v1/pif/pool");
             using var resp = await _http.SendAsync(req, ct);
-            if (resp.StatusCode == System.Net.HttpStatusCode.NotFound)
-                return (null, true);
             resp.EnsureSuccessStatusCode();
             var raw = await resp.Content.ReadAsStringAsync(ct);
-            var dto = JsonSerializer.Deserialize<KeyboxActiveResponseDto>(raw, JsonOpts);
-            if (dto != null && dto.Present && !string.IsNullOrWhiteSpace(dto.Xml))
-            {
-                var actualSha = ProfileAuditGate.ComputeCanonicalSha256(dto.Xml);
-                if (!string.IsNullOrWhiteSpace(dto.Sha256) && !actualSha.Equals(dto.Sha256, StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidDataException("Active keybox SHA-256 mismatch");
-                WriteAtomic(cachePath, raw);
-            }
-            return (dto, true);
+            WriteAtomic(cachePath, raw);
+            return (raw, true);
         }
         catch when (File.Exists(cachePath))
         {
-            var raw = await File.ReadAllTextAsync(cachePath, ct);
-            return (JsonSerializer.Deserialize<KeyboxActiveResponseDto>(raw, JsonOpts), false);
+            return (await File.ReadAllTextAsync(cachePath, ct), false);
         }
+    }
+
+    // Keybox is strictly fetched in-memory from DarkLor.ProfileServer — NEVER cached or persisted to disk on the client.
+    public async Task<(KeyboxActiveResponseDto? Keybox, bool FromServer)> FetchActiveKeyboxAsync(CancellationToken ct = default)
+    {
+        TryDeleteLegacyKeyboxCache();
+        using var req = CreateRequest(HttpMethod.Get, "/v1/keybox/active");
+        using var resp = await _http.SendAsync(req, ct);
+        if (resp.StatusCode == System.Net.HttpStatusCode.NotFound)
+            return (null, true);
+        resp.EnsureSuccessStatusCode();
+        var raw = await resp.Content.ReadAsStringAsync(ct);
+        var dto = JsonSerializer.Deserialize<KeyboxActiveResponseDto>(raw, JsonOpts);
+        if (dto != null && dto.Present && !string.IsNullOrWhiteSpace(dto.Xml))
+        {
+            var actualSha = ProfileAuditGate.ComputeCanonicalSha256(dto.Xml);
+            if (!string.IsNullOrWhiteSpace(dto.Sha256) && !actualSha.Equals(dto.Sha256, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("Active keybox SHA-256 mismatch");
+        }
+        return (dto, true);
+    }
+
+    public async Task<KeyboxStatusDto?> FetchKeyboxStatusAsync(CancellationToken ct = default)
+    {
+        using var req = CreateRequest(HttpMethod.Get, "/v1/keybox/status");
+        using var resp = await _http.SendAsync(req, ct);
+        resp.EnsureSuccessStatusCode();
+        var raw = await resp.Content.ReadAsStringAsync(ct);
+        return JsonSerializer.Deserialize<KeyboxStatusDto>(raw, JsonOpts);
+    }
+
+    public async Task<(bool Ok, int StatusCode, string Body)> UploadKeyboxAsync(
+        string xml,
+        string? adminToken = null,
+        bool? checkOnlineCrl = null,
+        CancellationToken ct = default)
+    {
+        var path = checkOnlineCrl.HasValue
+            ? $"/v1/admin/keybox?check_crl={(checkOnlineCrl.Value ? "1" : "0")}"
+            : "/v1/admin/keybox";
+        using var req = CreateAdminRequest(HttpMethod.Post, path, adminToken);
+        req.Content = new StringContent(xml, Encoding.UTF8, "application/xml");
+        using var resp = await _http.SendAsync(req, ct);
+        var body = await resp.Content.ReadAsStringAsync(ct);
+        return (resp.IsSuccessStatusCode, (int)resp.StatusCode, body);
+    }
+
+    public async Task<(bool Ok, int StatusCode, string Body)> DeleteKeyboxAsync(
+        string? adminToken = null,
+        CancellationToken ct = default)
+    {
+        using var req = CreateAdminRequest(HttpMethod.Delete, "/v1/admin/keybox", adminToken);
+        using var resp = await _http.SendAsync(req, ct);
+        var body = await resp.Content.ReadAsStringAsync(ct);
+        return (resp.IsSuccessStatusCode, (int)resp.StatusCode, body);
+    }
+
+    private void TryDeleteLegacyKeyboxCache()
+    {
+        try
+        {
+            var legacy = Path.Combine(_cacheDir, "keybox-active.json");
+            if (File.Exists(legacy)) File.Delete(legacy);
+        }
+        catch { }
     }
 
     public async Task<(bool Ok, int StatusCode, string Body)> IngestDumpAsync(DeviceCatalogEntry entry, CancellationToken ct = default)
@@ -181,6 +260,15 @@ public sealed class ProfileServerClient : IDisposable
         var req = new HttpRequestMessage(method, _baseUrl + relativePath);
         if (!string.IsNullOrWhiteSpace(_bearerToken))
             req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _bearerToken);
+        return req;
+    }
+
+    private HttpRequestMessage CreateAdminRequest(HttpMethod method, string relativePath, string? adminToken)
+    {
+        var req = new HttpRequestMessage(method, _baseUrl + relativePath);
+        var tok = !string.IsNullOrWhiteSpace(adminToken) ? adminToken.Trim() : _bearerToken;
+        if (!string.IsNullOrWhiteSpace(tok))
+            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", tok);
         return req;
     }
 

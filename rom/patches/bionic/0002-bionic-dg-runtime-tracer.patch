@@ -1,0 +1,148 @@
+diff --git a/linker/dlfcn.cpp b/linker/dlfcn.cpp
+index af050274d..17f9652ac 100644
+--- a/linker/dlfcn.cpp
++++ b/linker/dlfcn.cpp
+@@ -37,6 +37,11 @@
+ #include <stdlib.h>
+ #include <string.h>
+ #include <android/api-level.h>
++#include <async_safe/log.h>
++#include <fcntl.h>
++#include <stdint.h>
++#include <sys/stat.h>
++#include <unistd.h>
+ 
+ #include <bionic/pthread_internal.h>
+ #include "private/bionic_globals.h"
+@@ -45,6 +50,110 @@
+ 
+ #define __LINKER_PUBLIC__ __attribute__((visibility("default")))
+ 
++namespace {
++int g_darklor_lk_trace_state = -1;
++int g_darklor_lk_target_cached = -1;
++int64_t g_darklor_lk_mt = -1;
++off_t g_darklor_lk_sz = -1;
++uint64_t g_darklor_lk_seen[512] = {};
++
++bool darklor_lk_starts_with(const char* s, const char* p) {
++  const size_t n = strlen(p);
++  return strncmp(s, p, n) == 0;
++}
++
++void darklor_lk_refresh_if_root() {
++  if (__predict_true(getuid() != 0)) return;
++  struct stat st{};
++  if (stat("/cache/darklor/profile.kv", &st) != 0) {
++    if (g_darklor_lk_trace_state != 0) g_darklor_lk_trace_state = 0;
++    return;
++  }
++  const int64_t mt =
++      static_cast<int64_t>(st.st_mtim.tv_sec) * 1000000000LL + st.st_mtim.tv_nsec;
++  if (g_darklor_lk_trace_state >= 0 && mt == g_darklor_lk_mt && st.st_size == g_darklor_lk_sz) {
++    return;
++  }
++  g_darklor_lk_mt = mt;
++  g_darklor_lk_sz = st.st_size;
++  int enabled = 0;
++  const int fd = open("/cache/darklor/profile.kv", O_RDONLY | O_CLOEXEC);
++  if (fd >= 0) {
++    char buf[8192];
++    const ssize_t n = read(fd, buf, sizeof(buf) - 1);
++    close(fd);
++    if (n > 0) {
++      buf[n] = '\0';
++      if (strstr(buf, "TRACE_DG=1\n") != nullptr) {
++        enabled = 1;
++      }
++    }
++  }
++  g_darklor_lk_trace_state = enabled;
++}
++
++void darklor_lk_trace_log(const char* op, const char* sym, bool ok) {
++  darklor_lk_refresh_if_root();
++  if (__predict_true(g_darklor_lk_trace_state != 1)) return;
++  const uid_t uid = getuid();
++  const uid_t app_id = uid % 100000U;
++  if (app_id < 10000U || sym == nullptr) return;
++  int cached = __atomic_load_n(&g_darklor_lk_target_cached, __ATOMIC_RELAXED);
++  if (cached == 0) return;
++  char pname[128] = {};
++  const int pfd = open("/proc/self/cmdline", O_RDONLY | O_CLOEXEC);
++  if (pfd < 0) return;
++  const ssize_t pn = read(pfd, pname, sizeof(pname) - 1);
++  close(pfd);
++  if (pn <= 0) return;
++  pname[pn] = '\0';
++  if (cached < 0) {
++    const bool m = (app_id >= 90000U && app_id <= 99999U) ||
++        darklor_lk_starts_with(pname, "com.google.android.gms") ||
++        darklor_lk_starts_with(pname, "com.google.android.apps.subscriptions.red") ||
++        darklor_lk_starts_with(pname, "com.android.vending") ||
++        darklor_lk_starts_with(pname, "com.google.android.gsf");
++    cached = m ? 1 : 0;
++    __atomic_store_n(&g_darklor_lk_target_cached, cached, __ATOMIC_RELAXED);
++    if (cached == 0) return;
++  }
++  uint64_t h = 14695981039346656037ULL ^ static_cast<uint64_t>(op[0]) ^ (ok ? 0x9e3779b9ULL : 0ULL);
++  for (const char* p = sym; *p != '\0'; ++p) {
++    h ^= static_cast<unsigned char>(*p);
++    h *= 1099511628211ULL;
++  }
++  if (h == 0) h = 1;
++  bool is_new = false;
++  const size_t slot = static_cast<size_t>(h % 512U);
++  for (size_t step = 0; step < 8; ++step) {
++    const size_t idx = (slot + step) & 511U;
++    const uint64_t cur = __atomic_load_n(&g_darklor_lk_seen[idx], __ATOMIC_RELAXED);
++    if (cur == h) return;
++    if (cur == 0) {
++      uint64_t exp = 0;
++      if (__atomic_compare_exchange_n(&g_darklor_lk_seen[idx], &exp, h, false,
++                                      __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {
++        is_new = true;
++        break;
++      }
++      if (exp == h) return;
++    }
++  }
++  if (!is_new) return;
++  char proc_b[49];
++  size_t pi = 0;
++  for (; pi < 48 && pname[pi] != '\0'; ++pi) proc_b[pi] = pname[pi];
++  proc_b[pi] = '\0';
++  char sym_b[97];
++  size_t si = 0;
++  for (; si < 96 && sym[si] != '\0'; ++si) sym_b[si] = sym[si];
++  sym_b[si] = '\0';
++  async_safe_format_log(ANDROID_LOG_INFO, "DarkLorTraceLk",
++                        "pid=%d uid=%u proc=%s op=%s sym=%s ok=%d",
++                        getpid(), uid, proc_b, op, sym_b, ok ? 1 : 0);
++}
++}  // namespace
++
+ extern "C" {
+ 
+ android_namespace_t* __loader_android_create_namespace(const char* name,
+@@ -137,6 +246,7 @@ static void* dlopen_ext(const char* filename,
+   ScopedPthreadMutexLocker locker(&g_dl_mutex);
+   g_linker_logger.ResetState();
+   void* result = do_dlopen(filename, flags, extinfo, caller_addr);
++  darklor_lk_trace_log("DLOPEN", filename, result != nullptr);
+   if (result == nullptr) {
+     __bionic_format_dlerror("dlopen failed", linker_get_error_buffer());
+     return nullptr;
+@@ -160,10 +270,12 @@ void* dlsym_impl(void* handle, const char* symbol, const char* version, const vo
+   g_linker_logger.ResetState();
+   void* result;
+   if (!do_dlsym(handle, symbol, version, caller_addr, &result)) {
++    darklor_lk_trace_log("DLSYM", symbol, false);
+     __bionic_format_dlerror(linker_get_error_buffer(), nullptr);
+     return nullptr;
+   }
+ 
++  darklor_lk_trace_log("DLSYM", symbol, true);
+   return result;
+ }
+ 

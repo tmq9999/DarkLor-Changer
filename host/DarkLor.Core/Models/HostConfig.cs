@@ -7,6 +7,7 @@ public sealed record HostConfig
     public string? DarklorAuthSecret { get; init; }
     public string BackupRoot { get; init; } = "backups";
     public ApiConfig Api { get; init; } = new();
+    public ProfileServerConfig ProfileServer { get; init; } = new();
 
     public static HostConfig Load(string path, bool requireSecretForLiveDevice = false)
     {
@@ -42,4 +43,10 @@ public sealed record ApiConfig
 {
     public bool Enabled { get; init; }
     public int Port { get; init; } = 8899;
+}
+
+public sealed record ProfileServerConfig
+{
+    public string Url { get; init; } = string.Empty;
+    public string Token { get; init; } = string.Empty;
 }

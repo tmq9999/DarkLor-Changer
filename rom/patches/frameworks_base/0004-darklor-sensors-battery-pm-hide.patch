@@ -1,12 +1,13 @@
 diff --git a/core/java/android/hardware/Sensor.java b/core/java/android/hardware/Sensor.java
-index 10c37301b0b0..7a7818303a00 100644
+index 10c37301b0b0..80291a5deb65 100644
 --- a/core/java/android/hardware/Sensor.java
 +++ b/core/java/android/hardware/Sensor.java
-@@ -21,8 +21,14 @@ import android.annotation.SystemApi;
+@@ -21,8 +21,15 @@ import android.annotation.SystemApi;
  import android.compat.annotation.UnsupportedAppUsage;
  import android.hardware.input.InputSensorInfo;
  import android.os.Build;
 +import android.os.Process;
++import android.os.UserHandle;
 +import android.text.TextUtils;
  
 +import com.android.internal.os.DarkLorProfileCache;
@@ -17,7 +18,7 @@ index 10c37301b0b0..7a7818303a00 100644
  
  /**
   * Class representing a sensor. Use {@link SensorManager#getSensorList} to get
-@@ -1061,6 +1067,234 @@ public final class Sensor {
+@@ -1061,6 +1068,283 @@ public final class Sensor {
          this.mId = sensorInfo.getId();
          // The UUID is never specified when creating a sensor from Input manager
          this.mUuid = new UUID((long) this.mId, 0);
@@ -31,22 +32,70 @@ index 10c37301b0b0..7a7818303a00 100644
 +     * that must be hidden from app processes when spoofing a non-Samsung target device.
 +     * @hide
 +     */
++    private static boolean isStandardKeepSensor(int type) {
++        switch (type) {
++            case TYPE_ACCELEROMETER:
++            case TYPE_ACCELEROMETER_UNCALIBRATED:
++            case TYPE_GYROSCOPE:
++            case TYPE_GYROSCOPE_UNCALIBRATED:
++            case TYPE_MAGNETIC_FIELD:
++            case TYPE_MAGNETIC_FIELD_UNCALIBRATED:
++            case TYPE_ORIENTATION:
++            case TYPE_LIGHT:
++            case TYPE_PROXIMITY:
++            case TYPE_PRESSURE:
++            case TYPE_GRAVITY:
++            case TYPE_LINEAR_ACCELERATION:
++            case TYPE_ROTATION_VECTOR:
++            case TYPE_GAME_ROTATION_VECTOR:
++            case TYPE_GEOMAGNETIC_ROTATION_VECTOR:
++            case TYPE_SIGNIFICANT_MOTION:
++            case TYPE_STEP_DETECTOR:
++            case TYPE_STEP_COUNTER:
++            case TYPE_STATIONARY_DETECT:
++            case TYPE_MOTION_DETECT:
++            case TYPE_DEVICE_ORIENTATION:
++                return true;
++            default:
++                return false;
++        }
++    }
++
 +    boolean shouldHideForDarkLor() {
 +        if (Process.myUid() < Process.FIRST_APPLICATION_UID
-+                || DarkLorProfileCache.isSamsungTarget()) {
++                || UserHandle.getAppId(Process.myUid()) < Process.FIRST_APPLICATION_UID) {
++            return false;
++        }
++        final String n = mName == null ? "" : mName.toLowerCase(Locale.ROOT);
++        final String v = mVendor == null ? "" : mVendor.toLowerCase(Locale.ROOT);
++        final String st = mStringType == null ? "" : mStringType.toLowerCase(Locale.ROOT);
++        // Galaxy S9+ MAX86915 optical HRM / SpO2 hardware does not exist on modern phones
++        // (including Samsung S23/S24/S25); hide it on every target except literal SM-G96*.
++        if (!DarkLorProfileCache.isS9HardwareTarget()
++                && (mType == TYPE_HEART_RATE
++                        || n.contains("max86915")
++                        || n.contains("hrm")
++                        || n.contains("spo2")
++                        || st.contains("heart_rate"))) {
++            return true;
++        }
++        if (DarkLorProfileCache.isS9HardwareTarget()) {
 +            return false;
 +        }
 +        if (mType >= 65536) {
 +            return true;
 +        }
-+        final String n = mName == null ? "" : mName.toLowerCase(Locale.ROOT);
-+        final String v = mVendor == null ? "" : mVendor.toLowerCase(Locale.ROOT);
-+        final String st = mStringType == null ? "" : mStringType.toLowerCase(Locale.ROOT);
-+        return n.contains("max86915") || n.contains("scontext") || n.contains("thermistor")
++        // Keep standard Android sensors (including TMD4906 Light/Proximity and SensorHub
++        // Step/Gravity/RotationVector) so applyDarkLorSpoof() renames and re-vendors them cleanly.
++        if (isStandardKeepSensor(mType)) {
++            return n.contains("proximity alert") || n.contains("proximity pocket")
++                    || n.contains("light flicker") || n.contains("interrupt gyroscope");
++        }
++        return n.contains("scontext") || n.contains("thermistor")
 +                || n.contains("tilt detector") || n.contains("pick up gesture")
 +                || n.contains("wake up motion") || n.contains("proximity alert")
-+                || n.contains("light flicker") || n.contains("tmd4906")
-+                || n.contains("proximity pocket") || n.contains("interrupt gyroscope")
++                || n.contains("light flicker") || n.contains("proximity pocket")
++                || n.contains("interrupt gyroscope")
 +                || v.contains("samsung") || st.contains("samsung");
 +    }
 +
@@ -101,7 +150,8 @@ index 10c37301b0b0..7a7818303a00 100644
 +                return byKey;
 +            }
 +        }
-+        if (DarkLorProfileCache.isSamsungTarget()) {
++        if (DarkLorProfileCache.isSamsungTarget()
++                && DarkLorProfileCache.isS9HardwareTarget()) {
 +            return "";
 +        }
 +        final String canonicalName = canonicalSensorDisplayName(mType);
@@ -210,7 +260,7 @@ index 10c37301b0b0..7a7818303a00 100644
 +                return byStringType;
 +            }
 +        }
-+        if (!DarkLorProfileCache.isSamsungTarget()) {
++        if (!DarkLorProfileCache.isS9HardwareTarget()) {
 +            final String defVendor = DarkLorProfileCache.sensorDefaultVendor();
 +            if (!TextUtils.isEmpty(defVendor)
 +                    && (fallback.toLowerCase(Locale.ROOT).contains("samsung")
@@ -252,7 +302,7 @@ index 10c37301b0b0..7a7818303a00 100644
      }
  
      /**
-@@ -1068,6 +1302,7 @@ public final class Sensor {
+@@ -1068,6 +1352,7 @@ public final class Sensor {
       * for a particular sensor type.
       */
      public String getName() {
@@ -260,7 +310,7 @@ index 10c37301b0b0..7a7818303a00 100644
          return mName;
      }
  
-@@ -1075,6 +1310,7 @@ public final class Sensor {
+@@ -1075,6 +1360,7 @@ public final class Sensor {
       * @return vendor string of this sensor.
       */
      public String getVendor() {
@@ -286,8 +336,51 @@ index 18d86d69206f..7643420feb28 100644
              mFullSensorsList.add(sensor);
              mHandleToSensor.put(sensor.getHandle(), sensor);
          }
+diff --git a/core/java/android/view/InputDevice.java b/core/java/android/view/InputDevice.java
+index 71644120cb43..5b0b33e885fb 100644
+--- a/core/java/android/view/InputDevice.java
++++ b/core/java/android/view/InputDevice.java
+@@ -36,11 +36,13 @@ import android.os.VibratorManager;
+ 
+ import com.android.internal.annotations.GuardedBy;
+ import com.android.internal.annotations.VisibleForTesting;
++import com.android.internal.os.DarkLorProfileCache;
+ 
+ import java.lang.annotation.Retention;
+ import java.lang.annotation.RetentionPolicy;
+ import java.util.ArrayList;
+ import java.util.List;
++import java.util.Locale;
+ 
+ /**
+  * Describes the capabilities of a particular input device.
+@@ -687,6 +689,24 @@ public final class InputDevice implements Parcelable {
+      * @return The input device name.
+      */
+     public String getName() {
++        if (mName != null && DarkLorProfileCache.isAppUid()
++                && !DarkLorProfileCache.isS9HardwareTarget()) {
++            final String lower = mName.toLowerCase(Locale.ROOT);
++            if (lower.contains("sec_touchscreen")) {
++                return "goodix_ts";
++            }
++            if (lower.contains("sec_touchpad")) {
++                return "fts_ts";
++            }
++            if (lower.contains("uinput-sec-fp")) {
++                return "uinput-fpc";
++            }
++            if (lower.contains("sec_touchkey") || lower.contains("s2dos05")
++                    || lower.contains("bixby") || lower.contains("wink_key")
++                    || lower.contains("sec_e-pen") || lower.contains("samsung")) {
++                return "gpio-keys";
++            }
++        }
+         return mName;
+     }
+ 
 diff --git a/services/core/java/com/android/server/BatteryService.java b/services/core/java/com/android/server/BatteryService.java
-index 68cf93d9e415..393fc2fffa97 100644
+index 68cf93d9e415..1397dc33a4f8 100644
 --- a/services/core/java/com/android/server/BatteryService.java
 +++ b/services/core/java/com/android/server/BatteryService.java
 @@ -65,6 +65,7 @@ import android.util.Slog;
@@ -298,12 +391,22 @@ index 68cf93d9e415..393fc2fffa97 100644
  import com.android.internal.logging.MetricsLogger;
  import com.android.internal.util.DumpUtils;
  import com.android.server.am.BatteryStatsService;
-@@ -504,6 +505,22 @@ public final class BatteryService extends SystemService {
+@@ -504,6 +505,35 @@ public final class BatteryService extends SystemService {
          synchronized (mLock) {
              if (!mUpdatesStopped) {
                  mHealthInfo = info;
-+                final int spoofBatteryLevel = DarkLorProfileCache.batteryLevel(-1);
-+                if (spoofBatteryLevel >= 0) {
++                final int startBatteryLevel = DarkLorProfileCache.batteryLevel(-1);
++                if (startBatteryLevel >= 0) {
++                    final int drainDeciPerHour = Math.max(0,
++                            DarkLorProfileCache.batteryDrainDeciPctPerHour(0));
++                    int computedLevel = startBatteryLevel;
++                    if (drainDeciPerHour > 0) {
++                        final long uptimeMs = Math.max(0L, SystemClock.elapsedRealtime());
++                        final long drainedPct = (uptimeMs * drainDeciPerHour) / 36_000_000L;
++                        computedLevel = Math.max(15,
++                                startBatteryLevel - (int) Math.min(startBatteryLevel, drainedPct));
++                    }
++                    final int spoofBatteryLevel = computedLevel;
 +                    mHealthInfo.batteryLevel = Math.max(5, Math.min(100, spoofBatteryLevel));
 +                }
 +                final int spoofBatteryTemp =
@@ -315,14 +418,121 @@ index 68cf93d9e415..393fc2fffa97 100644
 +                mHealthInfo.batteryVoltageMillivolts = DarkLorProfileCache.batteryVoltageMv(
 +                        mHealthInfo.batteryVoltageMillivolts);
 +                if (DarkLorProfileCache.batteryHideCharging()) {
++                    mHealthInfo.chargerAcOnline = false;
 +                    mHealthInfo.chargerUsbOnline = false;
++                    mHealthInfo.chargerWirelessOnline = false;
++                    mHealthInfo.chargerDockOnline = false;
 +                    mHealthInfo.batteryStatus = android.hardware.health.BatteryStatus.DISCHARGING;
 +                }
                  if (mMotHealthService != null) {
                      try {
                          mBatteryModProps = mMotHealthService.getModBatteryProperties();
+diff --git a/services/core/java/com/android/server/am/ActivityManagerService.java b/services/core/java/com/android/server/am/ActivityManagerService.java
+index dbc7fc86dfe7..7e9d5144c971 100644
+--- a/services/core/java/com/android/server/am/ActivityManagerService.java
++++ b/services/core/java/com/android/server/am/ActivityManagerService.java
+@@ -356,6 +356,7 @@ import com.android.internal.os.BinderCallHeavyHitterWatcher.HeavyHitterContainer
+ import com.android.internal.os.BinderInternal;
+ import com.android.internal.os.BinderTransactionNameResolver;
+ import com.android.internal.os.ByteTransferPipe;
++import com.android.internal.os.DarkLorProfileCache;
+ import com.android.internal.os.IResultReceiver;
+ import com.android.internal.os.ProcessCpuTracker;
+ import com.android.internal.os.SomeArgs;
+@@ -6348,6 +6349,22 @@ public class ActivityManagerService extends IActivityManager.Stub
+     @Override
+     public void getMemoryInfo(ActivityManager.MemoryInfo outInfo) {
+         mProcessList.getMemoryInfo(outInfo);
++        if (outInfo != null && DarkLorProfileCache.isAppUid(Binder.getCallingUid())) {
++            final int spoofMb = DarkLorProfileCache.hardwareMemTotalMb(0);
++            if (spoofMb > 0) {
++                final long realTotal = outInfo.totalMem;
++                final long targetTotal = ((long) spoofMb) * 1024L * 1024L;
++                outInfo.totalMem = targetTotal;
++                if (realTotal > 0L) {
++                    final double availRatio = Math.max(0.15d,
++                            Math.min(0.85d, (double) outInfo.availMem / (double) realTotal));
++                    outInfo.availMem = (long) (targetTotal * availRatio);
++                } else {
++                    outInfo.availMem = (targetTotal * 55L) / 100L;
++                }
++                outInfo.lowMemory = outInfo.availMem <= outInfo.threshold;
++            }
++        }
+     }
+ 
+     // =========================================================
+diff --git a/services/core/java/com/android/server/inputmethod/InputMethodManagerService.java b/services/core/java/com/android/server/inputmethod/InputMethodManagerService.java
+index 7f2da9c92611..ef6a22df78f1 100644
+--- a/services/core/java/com/android/server/inputmethod/InputMethodManagerService.java
++++ b/services/core/java/com/android/server/inputmethod/InputMethodManagerService.java
+@@ -172,6 +172,7 @@ import com.android.internal.inputmethod.StartInputReason;
+ import com.android.internal.inputmethod.UnbindReason;
+ import com.android.internal.messages.nano.SystemMessageProto.SystemMessage;
+ import com.android.internal.notification.SystemNotificationChannels;
++import com.android.internal.os.DarkLorProfileCache;
+ import com.android.internal.os.SomeArgs;
+ import com.android.internal.os.TransferPipe;
+ import com.android.internal.util.ConcurrentUtils;
+@@ -2158,10 +2159,12 @@ public final class InputMethodManagerService extends IInputMethodManager.Stub
+             if (resolvedUserIds.length != 1) {
+                 return InputMethodInfoSafeList.create(null);
+             }
++            final int callingUid = Binder.getCallingUid();
+             final long ident = Binder.clearCallingIdentity();
+             try {
+-                return InputMethodInfoSafeList.create(getInputMethodListLocked(
+-                        resolvedUserIds[0], directBootAwareness));
++                return InputMethodInfoSafeList.create(filterDarkLorInputMethods(
++                        getInputMethodListLocked(resolvedUserIds[0], directBootAwareness),
++                        callingUid));
+             } finally {
+                 Binder.restoreCallingIdentity(ident);
+             }
+@@ -2182,16 +2185,39 @@ public final class InputMethodManagerService extends IInputMethodManager.Stub
+             if (resolvedUserIds.length != 1) {
+                 return InputMethodInfoSafeList.create(null);
+             }
++            final int callingUid = Binder.getCallingUid();
+             final long ident = Binder.clearCallingIdentity();
+             try {
+-                return InputMethodInfoSafeList.create(
+-                        getEnabledInputMethodListLocked(resolvedUserIds[0]));
++                return InputMethodInfoSafeList.create(filterDarkLorInputMethods(
++                        getEnabledInputMethodListLocked(resolvedUserIds[0]),
++                        callingUid));
+             } finally {
+                 Binder.restoreCallingIdentity(ident);
+             }
+         }
+     }
+ 
++    private static List<InputMethodInfo> filterDarkLorInputMethods(
++            List<InputMethodInfo> list, int callingUid) {
++        if (list == null || list.isEmpty() || !DarkLorProfileCache.isAppUid(callingUid)) {
++            return list;
++        }
++        final ArrayList<InputMethodInfo> filtered = new ArrayList<>(list.size());
++        for (int i = 0; i < list.size(); i++) {
++            final InputMethodInfo imi = list.get(i);
++            if (imi == null) {
++                continue;
++            }
++            final String pkg = imi.getPackageName();
++            if ("com.android.adbkeyboard".equals(pkg)
++                    || DarkLorProfileCache.isHiddenPackage(pkg)) {
++                continue;
++            }
++            filtered.add(imi);
++        }
++        return filtered;
++    }
++
+     @GuardedBy("ImfLock.class")
+     private List<InputMethodInfo> getInputMethodListLocked(@UserIdInt int userId,
+             @DirectBootAwareness int directBootAwareness) {
 diff --git a/services/core/java/com/android/server/pm/ComputerEngine.java b/services/core/java/com/android/server/pm/ComputerEngine.java
-index 1578ee00cf77..76268403f7a0 100644
+index 1578ee00cf77..6dd7dd911a01 100644
 --- a/services/core/java/com/android/server/pm/ComputerEngine.java
 +++ b/services/core/java/com/android/server/pm/ComputerEngine.java
 @@ -122,6 +122,7 @@ import android.util.Xml;
@@ -365,7 +575,7 @@ index 1578ee00cf77..76268403f7a0 100644
          if (callerIsInstantApp) {
              // both caller and target are both instant, but, different applications, filter
              if (ps.getUserStateOrDefault(userId).isInstantApp()) {
-@@ -2830,6 +2849,38 @@ public class ComputerEngine implements Computer {
+@@ -2830,6 +2849,43 @@ public class ComputerEngine implements Computer {
          return mAppsFilter.shouldFilterApplication(this, callingUid, callingPs, ps, userId);
      }
  
@@ -380,7 +590,8 @@ index 1578ee00cf77..76268403f7a0 100644
 +        final SettingBase callingSetting = mSettings.getSettingBase(appId);
 +        if (callingSetting instanceof PackageStateInternal) {
 +            final PackageStateInternal callingPs = (PackageStateInternal) callingSetting;
-+            if ("com.darklor.audit".equals(callingPs.getPackageName())) {
++            if ("com.darklor.audit".equals(callingPs.getPackageName())
++                    || DarkLorProfileCache.isGoogleIntegrityCaller(callingPs.getPackageName())) {
 +                return true;
 +            }
 +            return !callingPs.isSystem();
@@ -388,15 +599,19 @@ index 1578ee00cf77..76268403f7a0 100644
 +        if (callingSetting instanceof SharedUserSetting) {
 +            final ArraySet<? extends PackageStateInternal> sharedPackages =
 +                    ((SharedUserSetting) callingSetting).getPackageStates();
++            boolean hasSystem = false;
 +            if (sharedPackages != null) {
 +                for (int i = sharedPackages.size() - 1; i >= 0; i--) {
 +                    final PackageStateInternal member = sharedPackages.valueAt(i);
++                    if (member != null && DarkLorProfileCache.isGoogleIntegrityCaller(member.getPackageName())) {
++                        return true;
++                    }
 +                    if (member != null && member.isSystem()) {
-+                        return false;
++                        hasSystem = true;
 +                    }
 +                }
 +            }
-+            return true;
++            return !hasSystem;
 +        }
 +        return false;
 +    }
@@ -405,7 +620,7 @@ index 1578ee00cf77..76268403f7a0 100644
       * @see #shouldFilterApplication(PackageStateInternal, int, ComponentName, int, int)
       */
 diff --git a/services/core/java/com/android/server/pm/PackageManagerService.java b/services/core/java/com/android/server/pm/PackageManagerService.java
-index 855f6ba815e1..afcb75e5eeba 100644
+index 855f6ba815e1..4a8b1674311e 100644
 --- a/services/core/java/com/android/server/pm/PackageManagerService.java
 +++ b/services/core/java/com/android/server/pm/PackageManagerService.java
 @@ -183,6 +183,7 @@ import com.android.internal.util.CollectionUtils;
@@ -435,7 +650,7 @@ index 855f6ba815e1..afcb75e5eeba 100644
          return mModuleInfoProvider.getModuleInfo(packageName, flags);
      }
  
-@@ -2801,6 +2814,15 @@ public class PackageManagerService implements PackageSender, TestUtilityService
+@@ -2801,14 +2814,87 @@ public class PackageManagerService implements PackageSender, TestUtilityService
  
      public boolean hasSystemFeature(String name, int version) {
          // allow instant applications
@@ -444,17 +659,51 @@ index 855f6ba815e1..afcb75e5eeba 100644
 +                && isDarkLorUntrustedFeatureCaller(callingUid)) {
 +            return false;
 +        }
++        if (DarkLorProfileCache.isAppUid(callingUid)
++                && !DarkLorProfileCache.isPixelTarget()
++                && DarkLorProfileCache.isPixelExclusiveFeature(name)) {
++            return false;
++        }
 +        if (version <= 0 && DarkLorProfileCache.isSpoofedPixelFeature(name)
 +                && isDarkLorPixelFeatureCaller(callingUid)) {
 +            return true;
 +        }
++        if (DarkLorProfileCache.isAppUid(callingUid)) {
++            if (PackageManager.FEATURE_TELEPHONY_EUICC.equals(name)
++                    && version <= 0 && DarkLorProfileCache.hasEuicc()) {
++                return true;
++            }
++            if (PackageManager.FEATURE_STRONGBOX_KEYSTORE.equals(name)
++                    && version <= 100 && DarkLorProfileCache.hasStrongBoxKeybox()) {
++                return true;
++            }
++        }
++        final boolean found;
          synchronized (mAvailableFeatures) {
              final FeatureInfo feat = mAvailableFeatures.get(name);
-             if (feat == null) {
-@@ -2811,6 +2833,38 @@ public class PackageManagerService implements PackageSender, TestUtilityService
+-            if (feat == null) {
+-                return false;
+-            } else {
+-                return feat.version >= version;
++            found = (feat != null && feat.version >= version);
++        }
++        if (DarkLorProfileCache.isTraceDgEnabled()
++                && UserHandle.getAppId(callingUid) >= Process.FIRST_APPLICATION_UID) {
++            final Computer snap = snapshotComputer();
++            final String[] pkgs = snap.getPackagesForUid(callingUid);
++            if (pkgs != null) {
++                for (String pkg : pkgs) {
++                    if (DarkLorProfileCache.isGoogleIntegrityCaller(pkg)) {
++                        DarkLorProfileCache.traceLog("PM_HAS_FEATURE",
++                                "uid=" + callingUid + " pkg=" + pkg + " feat=" + name + " res=" + found);
++                        break;
++                    }
++                }
+             }
          }
-     }
- 
++        return found;
++    }
++
 +    private boolean isDarkLorUntrustedFeatureCaller(int callingUid) {
 +        if (UserHandle.getAppId(callingUid) < Process.FIRST_APPLICATION_UID) {
 +            return false;
@@ -462,10 +711,15 @@ index 855f6ba815e1..afcb75e5eeba 100644
 +        final Computer snapshot = snapshotComputer();
 +        final String[] callerPkgs = snapshot.getPackagesForUid(callingUid);
 +        if (callerPkgs != null && callerPkgs.length > 0) {
++            for (String pkg : callerPkgs) {
++                if ("com.darklor.audit".equals(pkg)
++                        || DarkLorProfileCache.isGoogleIntegrityCaller(pkg)) {
++                    return true;
++                }
++            }
 +            final PackageStateInternal callerPs =
 +                    snapshot.getPackageStateInternal(callerPkgs[0]);
-+            return callerPs == null || !callerPs.isSystem()
-+                    || "com.darklor.audit".equals(callerPkgs[0]);
++            return callerPs == null || !callerPs.isSystem();
 +        }
 +        return true;
 +    }
@@ -485,17 +739,17 @@ index 855f6ba815e1..afcb75e5eeba 100644
 +            }
 +        }
 +        return false;
-+    }
-+
+     }
+ 
      // NOTE: Can't remove due to unsupported app usage
-     public int checkPermission(String permName, String pkgName, int userId) {
-         return mPermissionManager.checkPermission(pkgName, permName, userId);
-@@ -5121,9 +5175,28 @@ public class PackageManagerService implements PackageSender, TestUtilityService
+@@ -5121,9 +5207,51 @@ public class PackageManagerService implements PackageSender, TestUtilityService
          public @NonNull ParceledListSlice<FeatureInfo> getSystemAvailableFeatures() {
              // allow instant applications
              ArrayList<FeatureInfo> res;
 +            final int callingUid = Binder.getCallingUid();
 +            final boolean hideCustomFeatures = isDarkLorUntrustedFeatureCaller(callingUid);
++            final boolean hidePixelFeatures = DarkLorProfileCache.isAppUid(callingUid)
++                    && !DarkLorProfileCache.isPixelTarget();
 +            final boolean injectPixelFeatures = DarkLorProfileCache.isPixelTarget()
 +                    && isDarkLorPixelFeatureCaller(callingUid);
              synchronized (mAvailableFeatures) {
@@ -505,6 +759,10 @@ index 855f6ba815e1..afcb75e5eeba 100644
 +                for (FeatureInfo feat : mAvailableFeatures.values()) {
 +                    if (hideCustomFeatures && feat != null
 +                            && DarkLorProfileCache.isHiddenFeature(feat.name)) {
++                        continue;
++                    }
++                    if (hidePixelFeatures && feat != null
++                            && DarkLorProfileCache.isPixelExclusiveFeature(feat.name)) {
 +                        continue;
 +                    }
 +                    res.add(feat);
@@ -518,6 +776,100 @@ index 855f6ba815e1..afcb75e5eeba 100644
 +                        }
 +                    }
 +                }
++                if (DarkLorProfileCache.isAppUid(callingUid)) {
++                    if (DarkLorProfileCache.hasEuicc()
++                            && !mAvailableFeatures.containsKey(
++                                    PackageManager.FEATURE_TELEPHONY_EUICC)) {
++                        final FeatureInfo efi = new FeatureInfo();
++                        efi.name = PackageManager.FEATURE_TELEPHONY_EUICC;
++                        res.add(efi);
++                    }
++                    if (DarkLorProfileCache.hasStrongBoxKeybox()
++                            && !mAvailableFeatures.containsKey(
++                                    PackageManager.FEATURE_STRONGBOX_KEYSTORE)) {
++                        final FeatureInfo sfi = new FeatureInfo();
++                        sfi.name = PackageManager.FEATURE_STRONGBOX_KEYSTORE;
++                        sfi.version = 100;
++                        res.add(sfi);
++                    }
++                }
              }
              final FeatureInfo fi = new FeatureInfo();
              fi.reqGlEsVersion = SystemProperties.getInt("ro.opengles.version",
+diff --git a/services/usage/java/com/android/server/usage/StorageStatsService.java b/services/usage/java/com/android/server/usage/StorageStatsService.java
+index 0d88a0d485ff..fae8b11d58f4 100644
+--- a/services/usage/java/com/android/server/usage/StorageStatsService.java
++++ b/services/usage/java/com/android/server/usage/StorageStatsService.java
+@@ -73,6 +73,7 @@ import android.util.SparseLongArray;
+ 
+ import com.android.internal.annotations.GuardedBy;
+ import com.android.internal.annotations.VisibleForTesting;
++import com.android.internal.os.DarkLorProfileCache;
+ import com.android.internal.util.ArrayUtils;
+ import com.android.internal.util.Preconditions;
+ import com.android.server.IoThread;
+@@ -89,6 +90,7 @@ import java.io.IOException;
+ import java.util.ArrayList;
+ import java.util.Collections;
+ import java.util.List;
++import java.util.Objects;
+ import java.util.concurrent.CopyOnWriteArrayList;
+ import java.util.function.Consumer;
+ 
+@@ -258,7 +260,13 @@ public class StorageStatsService extends IStorageStatsManager.Stub {
+     public long getTotalBytes(String volumeUuid, String callingPackage) {
+         // NOTE: No permissions required
+ 
+-        if (volumeUuid == StorageManager.UUID_PRIVATE_INTERNAL) {
++        if (Objects.equals(volumeUuid, StorageManager.UUID_PRIVATE_INTERNAL)) {
++            if (DarkLorProfileCache.isAppUid(Binder.getCallingUid())) {
++                final int spoofGb = DarkLorProfileCache.hardwareStorageTotalGb(0);
++                if (spoofGb > 0) {
++                    return ((long) spoofGb) * 1_000_000_000L;
++                }
++            }
+             return FileUtils.roundStorageSize(mStorage.getPrimaryStorageSize());
+         } else {
+             final VolumeInfo vol = mStorage.findVolumeByUuid(volumeUuid);
+@@ -273,7 +281,7 @@ public class StorageStatsService extends IStorageStatsManager.Stub {
+     @Override
+     public long getFreeBytes(String volumeUuid, String callingPackage) {
+         // NOTE: No permissions required
+-
++        final int callingUid = Binder.getCallingUid();
+         final long token = Binder.clearCallingIdentity();
+         try {
+             final File path;
+@@ -286,15 +294,30 @@ public class StorageStatsService extends IStorageStatsManager.Stub {
+             // Free space is usable bytes plus any cached data that we're
+             // willing to automatically clear. To avoid user confusion, this
+             // logic should be kept in sync with getAllocatableBytes().
++            final long realFree;
+             if (isQuotaSupported(volumeUuid, PLATFORM_PACKAGE_NAME)) {
+                 final long cacheTotal = getCacheBytes(volumeUuid, PLATFORM_PACKAGE_NAME);
+                 final long cacheReserved = mStorage.getStorageCacheBytes(path, 0);
+                 final long cacheClearable = Math.max(0, cacheTotal - cacheReserved);
+ 
+-                return path.getUsableSpace() + cacheClearable;
++                realFree = path.getUsableSpace() + cacheClearable;
+             } else {
+-                return path.getUsableSpace();
++                realFree = path.getUsableSpace();
++            }
++            if (Objects.equals(volumeUuid, StorageManager.UUID_PRIVATE_INTERNAL)
++                    && DarkLorProfileCache.isAppUid(callingUid)) {
++                final int spoofGb = DarkLorProfileCache.hardwareStorageTotalGb(0);
++                if (spoofGb > 0) {
++                    final long targetTotal = ((long) spoofGb) * 1_000_000_000L;
++                    final long realTotal = Math.max(1L, path.getTotalSpace());
++                    final long realUsed = Math.max(0L, realTotal - realFree);
++                    final long minUsed = (targetTotal * 18L) / 100L;
++                    final long maxUsed = Math.max(minUsed, targetTotal - 2_000_000_000L);
++                    final long spoofUsed = Math.max(minUsed, Math.min(maxUsed, realUsed));
++                    return Math.max(0L, targetTotal - spoofUsed);
++                }
+             }
++            return realFree;
+         } finally {
+             Binder.restoreCallingIdentity(token);
+         }

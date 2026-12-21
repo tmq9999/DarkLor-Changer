@@ -1,3 +1,4 @@
+using System.Globalization;
 using DarkLor.Core.Catalog;
 using DarkLor.Core.Models;
 
@@ -24,40 +25,65 @@ public sealed class ProfileCoherenceGenerator
 {
     public static readonly IReadOnlyList<string> DefaultUpwardNativeSdkPropPackages =
     [
-        "com.google.android.gms.unstable",
         "com.google.android.apps.subscriptions.red",
         "com.darklor.audit",
     ];
-    // Real TAC prefixes per brand (first 8 digits of IMEI).
-    private static readonly Dictionary<string, string[]> TacTable = new(StringComparer.OrdinalIgnoreCase)
-    {
-        ["samsung"] = new[] { "35362710", "35693810", "35444610", "35925409" },
-        ["google"] = new[] { "35156210", "35392010", "35914710" },
-        ["xiaomi"] = new[] { "35940105", "86770204", "86171105" },
-        ["oneplus"] = new[] { "86464305", "86532605" },
-        ["oppo"] = new[] { "86516605", "86962405" },
-        ["vivo"] = new[] { "86378104", "86698505" },
-        ["huawei"] = new[] { "86178305", "86761705" },
-    };
 
-    // Country → representative city centroid + IANA timezone + locale.
-    private static readonly Dictionary<string, (double Lat, double Lon, string Tz, string Locale)> GeoTable = new(StringComparer.OrdinalIgnoreCase)
+    // Verified inland urban bounding boxes (MinLat, MaxLat, MinLon, MaxLon, Timezone, Locale, MinAltM, MaxAltM)
+    // across 42 countries — strictly over dry urban land (zero harbor / strait / ocean points).
+    private readonly record struct InlandGeoBox(
+        double MinLat, double MaxLat, double MinLon, double MaxLon,
+        string Tz, string Locale, int MinAltM, int MaxAltM);
+
+    private static readonly Dictionary<string, InlandGeoBox> GeoTable = new(StringComparer.OrdinalIgnoreCase)
     {
-        ["us"] = (40.7128, -74.0060, "America/New_York", "en-US"),
-        ["ca"] = (43.6532, -79.3832, "America/Toronto", "en-CA"),
-        ["vn"] = (10.8231, 106.6297, "Asia/Ho_Chi_Minh", "vi-VN"),
-        ["kr"] = (37.5665, 126.9780, "Asia/Seoul", "ko-KR"),
-        ["jp"] = (35.6762, 139.6503, "Asia/Tokyo", "ja-JP"),
-        ["gb"] = (51.5074, -0.1278, "Europe/London", "en-GB"),
-        ["de"] = (52.5200, 13.4050, "Europe/Berlin", "de-DE"),
-        ["fr"] = (48.8566, 2.3522, "Europe/Paris", "fr-FR"),
-        ["sg"] = (1.3521, 103.8198, "Asia/Singapore", "en-SG"),
-        ["au"] = (-33.8688, 151.2093, "Australia/Sydney", "en-AU"),
-        ["br"] = (-23.5505, -46.6333, "America/Sao_Paulo", "pt-BR"),
-        ["in"] = (28.6139, 77.2090, "Asia/Kolkata", "en-IN"),
-        ["ru"] = (55.7558, 37.6173, "Europe/Moscow", "ru-RU"),
-        ["id"] = (-6.2088, 106.8456, "Asia/Jakarta", "id-ID"),
-        ["th"] = (13.7563, 100.5018, "Asia/Bangkok", "th-TH"),
+        ["us"] = new(40.7350, 40.7850, -73.9820, -73.9200, "America/New_York", "en-US", 12, 38),
+        ["ca"] = new(43.6720, 43.7580, -79.4580, -79.3620, "America/Toronto", "en-CA", 112, 172),
+        ["vn"] = new(10.7820, 10.8320, 106.6460, 106.6920, "Asia/Ho_Chi_Minh", "vi-VN", 6, 16),
+        ["kr"] = new(37.4960, 37.5620, 126.9650, 127.0620, "Asia/Seoul", "ko-KR", 18, 48),
+        ["jp"] = new(35.6480, 35.7120, 139.6420, 139.7220, "Asia/Tokyo", "ja-JP", 22, 46),
+        ["gb"] = new(51.5080, 51.5540, -0.1780, -0.0750, "Europe/London", "en-GB", 14, 36),
+        ["de"] = new(52.4880, 52.5440, 13.3150, 13.4380, "Europe/Berlin", "de-DE", 34, 52),
+        ["fr"] = new(48.8380, 48.8840, 2.2920, 2.3820, "Europe/Paris", "fr-FR", 32, 65),
+        ["sg"] = new(1.3380, 1.3780, 103.8280, 103.8720, "Asia/Singapore", "en-SG", 12, 34),
+        ["au"] = new(-33.8820, -33.8120, 151.0020, 151.1120, "Australia/Sydney", "en-AU", 16, 48),
+        ["br"] = new(-23.5820, -23.5280, -46.6780, -46.6180, "America/Sao_Paulo", "pt-BR", 735, 795),
+        ["in"] = new(28.5920, 28.6520, 77.1850, 77.2450, "Asia/Kolkata", "en-IN", 210, 232),
+        ["ru"] = new(55.7280, 55.7820, 37.5750, 37.6620, "Europe/Moscow", "ru-RU", 138, 168),
+        ["id"] = new(-6.2580, -6.1980, 106.7980, 106.8520, "Asia/Jakarta", "id-ID", 10, 28),
+        ["th"] = new(13.7250, 13.7820, 100.5320, 100.5920, "Asia/Bangkok", "th-TH", 4, 12),
+        ["my"] = new(3.1280, 3.1750, 101.6850, 101.7320, "Asia/Kuala_Lumpur", "ms-MY", 38, 68),
+        ["ph"] = new(14.5520, 14.6350, 121.0180, 121.0680, "Asia/Manila", "en-PH", 14, 42),
+        ["tw"] = new(25.0220, 25.0680, 121.5220, 121.5680, "Asia/Taipei", "zh-TW", 8, 26),
+        ["hk"] = new(22.3120, 22.3380, 114.1650, 114.1920, "Asia/Hong_Kong", "zh-HK", 12, 45),
+        ["cn"] = new(39.8950, 39.9580, 116.3650, 116.4680, "Asia/Shanghai", "zh-CN", 38, 56),
+        ["mx"] = new(19.3980, 19.4480, -99.1850, -99.1320, "America/Mexico_City", "es-MX", 2230, 2260),
+        ["it"] = new(45.4520, 45.4920, 9.1650, 9.2180, "Europe/Rome", "it-IT", 115, 132),
+        ["es"] = new(40.4020, 40.4520, -3.7180, -3.6680, "Europe/Madrid", "es-ES", 640, 685),
+        ["nl"] = new(52.0780, 52.1080, 5.0950, 5.1450, "Europe/Amsterdam", "nl-NL", 3, 12),
+        ["be"] = new(50.8280, 50.8650, 4.3380, 4.3950, "Europe/Brussels", "fr-BE", 22, 68),
+        ["ch"] = new(47.3680, 47.3980, 8.5150, 8.5580, "Europe/Zurich", "de-CH", 408, 445),
+        ["at"] = new(48.1880, 48.2280, 16.3380, 16.3920, "Europe/Vienna", "de-AT", 165, 205),
+        ["pl"] = new(52.2080, 52.2520, 20.9780, 21.0380, "Europe/Warsaw", "pl-PL", 98, 118),
+        ["se"] = new(59.3320, 59.3580, 18.0280, 18.0780, "Europe/Stockholm", "sv-SE", 14, 38),
+        ["no"] = new(59.9180, 59.9450, 10.7280, 10.7820, "Europe/Oslo", "nb-NO", 18, 65),
+        ["dk"] = new(55.6680, 55.6950, 12.5120, 12.5580, "Europe/Copenhagen", "da-DK", 8, 24),
+        ["fi"] = new(60.1880, 60.2180, 24.9180, 24.9620, "Europe/Helsinki", "fi-FI", 12, 34),
+        ["pt"] = new(38.7280, 38.7580, -9.1620, -9.1320, "Europe/Lisbon", "pt-PT", 45, 96),
+        ["gr"] = new(38.0180, 38.0580, 23.7750, 23.8220, "Europe/Athens", "el-GR", 145, 215),
+        ["tr"] = new(41.0480, 41.0820, 28.9780, 29.0150, "Europe/Istanbul", "tr-TR", 75, 130),
+        ["ae"] = new(25.1780, 25.2150, 55.2650, 55.3120, "Asia/Dubai", "ar-AE", 8, 22),
+        ["sa"] = new(24.6780, 24.7320, 46.6650, 46.7220, "Asia/Riyadh", "ar-SA", 595, 625),
+        ["za"] = new(-26.1280, -26.0820, 28.0350, 28.0780, "Africa/Johannesburg", "en-ZA", 1620, 1690),
+        ["nz"] = new(-36.8920, -36.8650, 174.7480, 174.7820, "Pacific/Auckland", "en-NZ", 42, 95),
+        ["ar"] = new(-34.6080, -34.5780, -58.4480, -58.4080, "America/Argentina/Buenos_Aires", "es-AR", 18, 32),
+        ["cl"] = new(-33.4480, -33.4120, -70.6380, -70.5920, "America/Santiago", "es-CL", 545, 595),
+        ["co"] = new(4.6280, 4.6780, -74.0720, -74.0420, "America/Bogota", "es-CO", 2580, 2630),
+        ["ua"] = new(50.4180, 50.4580, 30.4950, 30.5480, "Europe/Kyiv", "uk-UA", 155, 192),
+        ["cz"] = new(50.0680, 50.1020, 14.4150, 14.4680, "Europe/Prague", "cs-CZ", 205, 255),
+        ["ro"] = new(44.4180, 44.4580, 26.0750, 26.1280, "Europe/Bucharest", "ro-RO", 72, 92),
+        ["hu"] = new(47.4880, 47.5220, 19.0550, 19.0980, "Europe/Budapest", "hu-HU", 102, 125),
+        ["ie"] = new(53.3280, 53.3580, -6.2880, -6.2450, "Europe/Dublin", "en-IE", 14, 38),
     };
 
     private readonly CatalogRepository _catalog;
@@ -102,27 +128,15 @@ public sealed class ProfileCoherenceGenerator
 
     // Shared deterministic MCC/MNC -> AOSP Carrier ID table matching DarkLorProfileCache.simCarrierId().
     public static int ResolveCarrierId(string? operatorNumeric)
-    {
-        if (string.IsNullOrWhiteSpace(operatorNumeric)) return 0;
-        return operatorNumeric.Trim() switch
-        {
-            "45204" => 1989, // Viettel (VN)
-            "45202" => 1990, // Vinaphone (VN)
-            "45201" => 1991, // Mobifone (VN)
-            "311480" or "311284" => 1839, // Verizon (US)
-            "310260" => 1187, // T-Mobile (US)
-            "310410" => 1,    // AT&T (US)
-            "23415" => 29,    // Vodafone (GB)
-            "26201" => 3,     // Telekom (DE)
-            "44010" => 1506,  // NTT Docomo (JP)
-            "45005" => 1892,  // SK Telecom (KR)
-            _ => 1839,
-        };
-    }
+        => TelecomNumberingTables.ResolveCarrierId(operatorNumeric);
+
+    public static string MakeHardwareSerial(string? brand, string? model, Random rng, int? productionYear = null)
+        => OemSerialAndOuiTables.MakeHardwareSerial(brand, model, rng, productionYear);
 
     public ProfileV1 Generate(ProfileFilter filter, Random? rng = null)
     {
         rng ??= Random.Shared;
+
         // PinA13 MUST select a real Android 13 (SDK 33) record from the catalog — never string-mangle
         // a non-A13 fingerprint (e.g. Replace(":15/", ":13/")).
         DeviceCatalogEntry d;
@@ -141,56 +155,215 @@ public sealed class ProfileCoherenceGenerator
         {
             d = _catalog.PickDevice(filter.Brand, filter.Model, filter.Os, rng, filter.SdkSpoofMode);
         }
+
         var carrier = ResolveCarrier(filter, rng);
         var mode = filter.SdkSpoofMode ?? (d.Sdk < 33 ? SdkSpoofMode.DownwardFull : d.Sdk == 33 ? SdkSpoofMode.StrictMatch : SdkSpoofMode.UpwardSafe);
         var release = d.Release;
         var sdk = d.Sdk;
         var fingerprint = d.Fingerprint;
         var description = d.Description;
-        var tac = TacForBrand(d.Brand, rng);
-        var imei = MakeImei(tac, rng);
-        var imsi = carrier.OperatorNumeric + RandomDigits(rng, 15 - carrier.OperatorNumeric.Length);
-        // ICCID: 89 + country calling code + issuer digits + Luhn check digit (ITU-T E.118).
-        var iccid = MakeIccid(carrier.OperatorNumeric, rng);
+
+        var tac = TelecomNumberingTables.ResolveTac(d.Brand, d.Model, rng);
+        var (imei0, imei1) = TelecomNumberingTables.MakeImeiPair(tac, rng);
+        var imeiSv = TelecomNumberingTables.MakeImeiSv(rng);
+        var cleanOperatorNumeric = TelecomNumberingTables.SanitizeMccMnc(carrier.OperatorNumeric, carrier.CountryIso);
+        var imsi = TelecomNumberingTables.MakeImsi(cleanOperatorNumeric, carrier.CountryIso, rng);
+        var iccid = TelecomNumberingTables.MakeIccid(cleanOperatorNumeric, carrier.CountryIso, rng);
+        var phoneNumber = TelecomNumberingTables.MakeMobilePhoneNumber(carrier.CountryIso, cleanOperatorNumeric, rng);
+        var eid = TelecomNumberingTables.MakeEid(carrier.CountryIso, rng);
+        var networkType = d.Sdk >= 33 ? "LTE" : "LTE";
+        var (cellTac, cellCi, cellPci, cellEarfcn) = TelecomNumberingTables.MakeCellIdentity(
+            carrier.CountryIso, cleanOperatorNumeric, networkType, rng);
+
         var prodYear = ResolveProductionYear(d);
-        var serial = MakeHardwareSerial(d.Brand, string.IsNullOrWhiteSpace(d.MarketName) ? d.Model : d.MarketName, rng, prodYear);
+        var serial = OemSerialAndOuiTables.MakeHardwareSerial(
+            d.Brand,
+            string.IsNullOrWhiteSpace(d.MarketName) ? d.Model : $"{d.Model} {d.MarketName}",
+            rng,
+            prodYear,
+            d.SocManufacturer,
+            d.DateUtc,
+            d.Device);
+
+        var (wifiMac, btMac) = OemSerialAndOuiTables.MakeOemWifiAndBtMacPair(d.Brand, rng);
+        var (wifiSsid, wifiBssid, wifiNeighbors) = OemSerialAndOuiTables.MakeRouterWifiEnvironment(carrier.CountryIso, rng);
+
         var geo = GeoForCountry(carrier.CountryIso);
-        var lat = filter.Lat ?? geo.Lat + (rng.NextDouble() - 0.5) * 0.2;
-        var lon = filter.Lon ?? geo.Lon + (rng.NextDouble() - 0.5) * 0.2;
+        var lat = filter.Lat ?? (geo.MinLat + rng.NextDouble() * (geo.MaxLat - geo.MinLat));
+        var lon = filter.Lon ?? (geo.MinLon + rng.NextDouble() * (geo.MaxLon - geo.MinLon));
+        var alt = geo.MinAltM + rng.Next(Math.Max(1, geo.MaxAltM - geo.MinAltM + 1));
         var tz = filter.Timezone ?? geo.Tz;
         var deviceName = !string.IsNullOrWhiteSpace(d.MarketName) ? d.MarketName : d.Model;
+
+        int memTotalMb = d.MemTotalMb > 0 ? d.MemTotalMb : 8192;
+        int storageTotalGb = d.StorageTotalGb > 0 ? d.StorageTotalGb : DefaultStorageGbForRam(memTotalMb);
+        var (freqLittle, freqBig, freqPrime) = ResolveCpuClusterFrequencies(d);
+        var sensorNameMap = d.SensorNameMap.Count > 0 ? d.SensorNameMap : BuildDefaultSensorNameMap(d);
+        var (buildType, buildTags) = ParseBuildTypeAndTags(fingerprint);
+        var buildUser = !string.IsNullOrWhiteSpace(d.User) ? d.User : DefaultBuildUserForBrand(d.Brand);
+        var clientIdBase = !string.IsNullOrWhiteSpace(d.ClientIdBase) ? d.ClientIdBase : DefaultClientIdBaseForBrand(d.Brand);
+
         IReadOnlyList<string> nativeSdkPropPackages = filter.NativeSdkPropPackages != null
             ? filter.NativeSdkPropPackages
             : (sdk > 33 ? DefaultUpwardNativeSdkPropPackages : []);
         var javaSdkAllowlist = filter.JavaSdkAllowlist ?? [];
-        // On our Android 13 (SDK 33) base ROM, only SDK 33 profiles default to unified mode;
-        // SDK != 33 profiles default to pif_split so gms.unstable/vending never hit SDK_INT=33 vs :16/ mismatches.
         var integrityIdentityMode = !string.IsNullOrWhiteSpace(filter.IntegrityIdentityMode)
             ? filter.IntegrityIdentityMode.Trim().ToLowerInvariant()
             : (sdk == 33 ? "unified" : "pif_split");
+
         return new ProfileV1
         {
-            Meta = new ProfileMeta { SchemaVersion = 1, ProfileId = Guid.NewGuid().ToString(), CreatedUtc = DateTimeOffset.UtcNow.ToString("O"), PresetName = d.MarketName, WidevineSeed = RandomHex(rng, 64), BootId = Guid.NewGuid().ToString(), VerifiedBootHash = RandomHex(rng, 64) },
-            Build = new BuildInfo { Brand = d.Brand, Manufacturer = d.Manufacturer, Model = d.Model, MarketName = d.MarketName, Device = d.Device, Product = d.Product, Board = d.Board, Hardware = d.Hardware, Platform = d.Platform, SocManufacturer = d.SocManufacturer, SocModel = d.SocModel, Bootloader = d.Bootloader, Baseband = d.Baseband, Release = release, Sdk = sdk, SdkSpoofMode = mode, NativeSdkPropPackages = nativeSdkPropPackages, JavaSdkAllowlist = javaSdkAllowlist, FirstApiLevel = d.FirstApiLevel, SecurityPatch = d.SecurityPatch, BuildId = d.BuildId, DisplayId = d.DisplayId, Incremental = d.Incremental, Description = description, Flavor = d.Flavor, Host = d.Host, Date = d.Date, DateUtc = d.DateUtc, Fingerprint = fingerprint },
+            Meta = new ProfileMeta
+            {
+                SchemaVersion = 1,
+                ProfileId = Guid.NewGuid().ToString(),
+                CreatedUtc = DateTimeOffset.UtcNow.ToString("O"),
+                PresetName = deviceName,
+                WidevineSeed = RandomNonZeroHex(rng, 64),
+                BootId = Guid.NewGuid().ToString(),
+                VerifiedBootHash = RandomNonZeroHex(rng, 64),
+                VerifiedBootKey = RandomNonZeroHex(rng, 64),
+            },
+            Build = new BuildInfo
+            {
+                Brand = d.Brand,
+                Manufacturer = d.Manufacturer,
+                Model = d.Model,
+                MarketName = d.MarketName,
+                Device = d.Device,
+                Product = d.Product,
+                Board = d.Board,
+                Hardware = d.Hardware,
+                Platform = d.Platform,
+                SocManufacturer = d.SocManufacturer,
+                SocModel = d.SocModel,
+                Bootloader = d.Bootloader,
+                Baseband = d.Baseband,
+                Release = release,
+                Sdk = sdk,
+                SdkSpoofMode = mode,
+                NativeSdkPropPackages = nativeSdkPropPackages,
+                JavaSdkAllowlist = javaSdkAllowlist,
+                FirstApiLevel = d.FirstApiLevel,
+                SecurityPatch = d.SecurityPatch,
+                BuildId = d.BuildId,
+                DisplayId = d.DisplayId,
+                Incremental = d.Incremental,
+                Description = description,
+                Flavor = d.Flavor,
+                Host = d.Host,
+                User = buildUser,
+                Tags = buildTags,
+                Type = buildType,
+                ClientIdBase = clientIdBase,
+                Date = d.Date,
+                DateUtc = d.DateUtc,
+                Fingerprint = fingerprint,
+            },
             Hardware = new HardwareInfo
             {
-                SerialNo = serial, CpuHardware = d.CpuHardware, CpuModelName = d.CpuModelName,
-                CpuAbiFeatures = d.CpuAbiFeatures, SocId = d.SocId, KernelRelease = d.KernelRelease,
-                KernelVersion = d.KernelVersion, GlVendor = d.GlVendor, GlRenderer = d.GlRenderer,
-                GlVersion = d.GlVersion, VkVendorId = d.VkVendorId, VkDeviceId = d.VkDeviceId,
-                VkDeviceName = d.VkDeviceName, MemTotalMb = d.MemTotalMb > 0 ? d.MemTotalMb : 8192,
-                CpuImplementer = d.CpuImplementer, CpuPartLittle = d.CpuPartLittle,
-                CpuPartBig = d.CpuPartBig, CpuVariant = d.CpuVariant, CpuRevision = d.CpuRevision,
-                CpuFeatures = d.CpuFeatures, SocFamily = d.SocFamily, SocMachine = d.SocMachine,
-                SocRevision = d.SocRevision, HwEgl = d.HwEgl, HwVulkan = d.HwVulkan,
-                HwGralloc = d.HwGralloc, HwKeystore = d.HwKeystore,
-                SensorDefaultVendor = d.SensorDefaultVendor, SensorVendorMap = d.SensorVendorMap
+                SerialNo = serial,
+                CpuHardware = d.CpuHardware,
+                CpuModelName = d.CpuModelName,
+                CpuAbiFeatures = d.CpuAbiFeatures,
+                SocId = d.SocId,
+                KernelRelease = d.KernelRelease,
+                KernelVersion = d.KernelVersion,
+                GlVendor = d.GlVendor,
+                GlRenderer = d.GlRenderer,
+                GlVersion = d.GlVersion,
+                VkVendorId = d.VkVendorId,
+                VkDeviceId = d.VkDeviceId,
+                VkDeviceName = d.VkDeviceName,
+                MemTotalMb = memTotalMb,
+                StorageTotalGb = storageTotalGb,
+                CpuMaxFreqLittleKhz = freqLittle,
+                CpuMaxFreqBigKhz = freqBig,
+                CpuMaxFreqPrimeKhz = freqPrime,
+                CpuImplementer = d.CpuImplementer,
+                CpuPartLittle = d.CpuPartLittle,
+                CpuPartBig = d.CpuPartBig,
+                CpuVariant = d.CpuVariant,
+                CpuRevision = d.CpuRevision,
+                CpuFeatures = d.CpuFeatures,
+                SocFamily = d.SocFamily,
+                SocMachine = d.SocMachine,
+                SocRevision = d.SocRevision,
+                HwEgl = d.HwEgl,
+                HwVulkan = d.HwVulkan,
+                HwGralloc = d.HwGralloc,
+                HwKeystore = d.HwKeystore,
+                SensorDefaultVendor = d.SensorDefaultVendor,
+                SensorVendorMap = d.SensorVendorMap,
+                SensorNameMap = sensorNameMap,
             },
-            Telephony = new TelephonyInfo { Enabled = true, SimCount = 1, Imei0 = imei, Imsi = imsi, Iccid = iccid, PhoneNumber = "+" + carrier.CountryCode + RandomDigits(rng, 10), SimCountryIso = carrier.CountryIso, SimOperatorNumeric = carrier.OperatorNumeric, SimOperatorName = carrier.CarrierName, NetCountryIso = carrier.CountryIso, NetOperatorNumeric = carrier.OperatorNumeric, NetOperatorName = carrier.CarrierName, NetworkType = "LTE", RilImpl = d.RilImpl, CarrierId = ResolveCarrierId(carrier.OperatorNumeric) },
-            Network = new NetworkInfo { WifiMac = RandomMac(rng), WifiSsid = "HomeWifi", WifiBssid = RandomMac(rng), WifiScanSynthetic = [], BtMac = RandomMac(rng), BtName = deviceName },
-            Location = new LocationInfo { Enabled = true, Latitude = lat, Longitude = lon, Altitude = 100, AccuracyM = 5, JitterM = 2, GnssSatellites = 10, Timezone = tz, Locale = geo.Locale },
-            Identifiers = new IdentifierInfo { AndroidIdMode = "per_package_hmac", AndroidIdSeed = RandomHex(rng, 16), DeviceName = deviceName, IntegrityIdentityMode = integrityIdentityMode, HideAdb = true, HideDevOptions = true, HidePackages = [] },
-            Battery = new BatteryInfo { SpoofEnabled = true, HideUsbCharging = true, LevelStart = 65, DrainPctPerHour = 4, TempDecidegc = 300, VoltageMv = 4050 }
+            Telephony = new TelephonyInfo
+            {
+                Enabled = true,
+                SimCount = 2,
+                Imei0 = imei0,
+                Imei1 = imei1,
+                ImeiSv = imeiSv,
+                Imsi = imsi,
+                Iccid = iccid,
+                Eid = eid,
+                PhoneNumber = phoneNumber,
+                SimCountryIso = carrier.CountryIso,
+                SimOperatorNumeric = cleanOperatorNumeric,
+                SimOperatorName = carrier.CarrierName,
+                NetCountryIso = carrier.CountryIso,
+                NetOperatorNumeric = cleanOperatorNumeric,
+                NetOperatorName = carrier.CarrierName,
+                NetworkType = networkType,
+                RilImpl = d.RilImpl,
+                CarrierId = TelecomNumberingTables.ResolveCarrierId(cleanOperatorNumeric, carrier.CountryIso),
+                CellTac = cellTac,
+                CellCi = cellCi,
+                CellPci = cellPci,
+                CellEarfcn = cellEarfcn,
+            },
+            Network = new NetworkInfo
+            {
+                WifiMac = wifiMac,
+                WifiSsid = wifiSsid,
+                WifiBssid = wifiBssid,
+                WifiScanSynthetic = wifiNeighbors,
+                BtMac = btMac,
+                BtName = deviceName,
+            },
+            Location = new LocationInfo
+            {
+                Enabled = true,
+                Latitude = lat,
+                Longitude = lon,
+                Altitude = alt,
+                AccuracyM = 5,
+                JitterM = 2,
+                GnssSatellites = 10,
+                Timezone = tz,
+                Locale = geo.Locale,
+            },
+            Identifiers = new IdentifierInfo
+            {
+                AndroidIdMode = "per_package_hmac",
+                AndroidIdSeed = RandomNonZeroHex(rng, 16),
+                AndroidIdFixed = RandomNonZeroHex(rng, 16),
+                GsfId = MakeGsfIdDecimal(rng),
+                DeviceName = deviceName,
+                IntegrityIdentityMode = integrityIdentityMode,
+                HideAdb = true,
+                HideDevOptions = true,
+                HidePackages = [],
+            },
+            Battery = new BatteryInfo
+            {
+                SpoofEnabled = true,
+                HideUsbCharging = true,
+                LevelStart = 65,
+                DrainPctPerHour = 4,
+                TempDecidegc = 300,
+                VoltageMv = 4050,
+            }
         };
     }
 
@@ -199,69 +372,140 @@ public sealed class ProfileCoherenceGenerator
         if (!string.IsNullOrWhiteSpace(filter.CustomCarrier))
         {
             var parts = filter.CustomCarrier.Split('|');
-            if (parts.Length == 2 && parts[1].Length >= 5)
+            if (parts.Length == 2)
+            {
+                var cleanDigits = TelecomNumberingTables.SanitizeMccMnc(parts[1], filter.CountryIso);
                 return new CarrierCatalogEntry
                 {
-                    CarrierName = parts[0],
-                    OperatorNumeric = parts[1],
-                    Mcc = parts[1][..3],
-                    Mnc = parts[1][3..],
+                    CarrierName = parts[0].Trim(),
+                    OperatorNumeric = cleanDigits,
+                    Mcc = cleanDigits[..3],
+                    Mnc = cleanDigits[3..],
                     CountryIso = filter.CountryIso,
-                    CountryCode = CountryCodeFor(filter.CountryIso),
+                    CountryCode = TelecomNumberingTables.CountryCodeFor(filter.CountryIso),
                     CountryName = filter.CountryIso.ToUpperInvariant(),
                 };
+            }
         }
         if (!string.IsNullOrWhiteSpace(filter.CarrierFilter))
             return _catalog.PickCarrierByName(filter.CarrierFilter, filter.CountryIso);
         return _catalog.PickCarrier(filter.CountryIso, rng);
     }
 
-    private static string CountryCodeFor(string iso) => iso.ToLowerInvariant() switch
-    {
-        "us" or "ca" => "1", "vn" => "84", "kr" => "82", "jp" => "81", "gb" => "44",
-        "de" => "49", "fr" => "33", "sg" => "65", "au" => "61", "br" => "55",
-        "in" => "91", "ru" => "7", "id" => "62", "th" => "66", _ => "1",
-    };
-
-    private static (double Lat, double Lon, string Tz, string Locale) GeoForCountry(string iso)
+    private static InlandGeoBox GeoForCountry(string iso)
         => GeoTable.TryGetValue(iso, out var g) ? g : GeoTable["us"];
 
-    private static string TacForBrand(string brand, Random rng)
-        => TacTable.TryGetValue(brand, out var tacs) ? tacs[rng.Next(tacs.Length)] : "35123456";
+    private static int DefaultStorageGbForRam(int memMb)
+        => memMb >= 16384 ? 512 : memMb >= 8192 ? 256 : 128;
 
-    private static string MakeIccid(string operatorNumeric, Random rng)
+    private static (int LittleKhz, int BigKhz, int PrimeKhz) ResolveCpuClusterFrequencies(DeviceCatalogEntry d)
     {
-        // 89 + issuer identifier (carrier MCCMNC) + account digits to length 19, then Luhn.
-        var body = "89" + operatorNumeric + RandomDigits(rng, 19 - 2 - operatorNumeric.Length - 1);
-        return body + LuhnDigit(body);
+        if (d.CpuMaxFreqLittleKhz > 0 && d.CpuMaxFreqBigKhz > 0)
+            return (d.CpuMaxFreqLittleKhz, d.CpuMaxFreqBigKhz, d.CpuMaxFreqPrimeKhz);
+
+        var soc = (d.SocModel ?? string.Empty).Trim().ToUpperInvariant();
+        return soc switch
+        {
+            "SM8850" => (3532800, 4608000, 4608000),
+            "SM8750" => (3532800, 4320000, 4320000),
+            "SM8650" => (2265600, 3148800, 3302400),
+            "SM8550" => (2016000, 2803200, 3187200),
+            "SM8475" or "SM8450" => (1804800, 2496000, 2995200),
+            "MT6993" or "MT6991" => (2400000, 3300000, 3620000),
+            "MT6899" => (2100000, 3000000, 3250000),
+            "MT6989" => (2000000, 2850000, 3250000),
+            _ when soc.Contains("TENSOR G5", StringComparison.Ordinal) || soc.Contains("TENSOR G6", StringComparison.Ordinal) || soc.Contains("LAGUNA", StringComparison.Ordinal) || soc.Contains("MALIBU", StringComparison.Ordinal)
+                => (1950000, 2850000, 3400000),
+            _ when soc.Contains("TENSOR G4", StringComparison.Ordinal) || soc.Contains("ZUMAPRO", StringComparison.Ordinal)
+                => (1950000, 2600000, 3100000),
+            _ when soc.Contains("TENSOR G3", StringComparison.Ordinal) || soc.Contains("ZUMA", StringComparison.Ordinal)
+                => (1704000, 2367000, 2910000),
+            _ when soc.Contains("GS201", StringComparison.Ordinal) || soc.Contains("GS101", StringComparison.Ordinal)
+                => (1803000, 2348000, 2850000),
+            _ => (2050000, 3200000, 0),
+        };
     }
 
-    private static int LuhnDigit(string body)
+    private static Dictionary<string, string> BuildDefaultSensorNameMap(DeviceCatalogEntry d)
     {
-        int sum = 0; bool dbl = true;
-        for (int i = body.Length - 1; i >= 0; i--) { int n = body[i] - '0'; if (dbl) { n *= 2; if (n > 9) n -= 9; } sum += n; dbl = !dbl; }
-        return (10 - (sum % 10)) % 10;
+        bool isPixel = d.Brand.Equals("google", StringComparison.OrdinalIgnoreCase);
+        if (isPixel)
+        {
+            return new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["accelerometer"] = "LSM6DSV Accelerometer",
+                ["gyroscope"] = "LSM6DSV Gyroscope",
+                ["magnetometer"] = "MMC5633 Magnetometer",
+                ["barometer"] = "ICP20100 Barometer",
+                ["light"] = "TCS3701 Ambient Light",
+                ["proximity"] = "TCS3701 Proximity",
+            };
+        }
+        return new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["accelerometer"] = "BMI323 Accelerometer",
+            ["gyroscope"] = "BMI323 Gyroscope",
+            ["magnetometer"] = "AK09918 Magnetometer",
+            ["barometer"] = "BMP580 Pressure Sensor",
+            ["light"] = "STK33562 Ambient Light Sensor",
+            ["proximity"] = "STK33562 Proximity Sensor",
+        };
     }
 
-    private const string SerialAlnum = "0123456789ABCDEFGHJKLMNPQRSTUVWXYZ";
-    private const string SerialLettersNonHex = "GHJKLMNPQRSTUVWXYZ";
-    private const string SerialMonthCodes = "123456789ABC";
+    internal static (string Type, string Tags) ParseBuildTypeAndTags(string? fingerprint)
+    {
+        if (!string.IsNullOrWhiteSpace(fingerprint))
+        {
+            var lastColon = fingerprint.LastIndexOf(':');
+            if (lastColon > 0 && lastColon + 1 < fingerprint.Length)
+            {
+                var tail = fingerprint[(lastColon + 1)..];
+                var slash = tail.IndexOf('/');
+                if (slash > 0 && slash + 1 < tail.Length)
+                    return (tail[..slash].Trim(), tail[(slash + 1)..].Trim());
+            }
+        }
+        return ("user", "release-keys");
+    }
+
+    internal static string DefaultBuildUserForBrand(string? brand) => (brand ?? "").Trim().ToLowerInvariant() switch
+    {
+        "google" or "motorola" => "android-build",
+        "samsung" => "dpi",
+        "xiaomi" or "redmi" or "poco" => "builder",
+        "oneplus" or "oppo" or "realme" => "root",
+        "vivo" => "compiler",
+        "huawei" or "honor" => "test",
+        _ => "android-build",
+    };
+
+    internal static string DefaultClientIdBaseForBrand(string? brand)
+    {
+        var b = (brand ?? "google").Trim().ToLowerInvariant();
+        var clean = new string(b.Where(c => (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-').ToArray());
+        if (string.IsNullOrEmpty(clean)) clean = "google";
+        return clean switch
+        {
+            "redmi" or "poco" => "android-xiaomi",
+            _ => "android-" + clean,
+        };
+    }
 
     private static int? ResolveProductionYear(DeviceCatalogEntry d)
     {
         var label = $"{d.MarketName} {d.Model}";
-        var inferred = InferReleaseYearFromModel(d.Brand, label);
+        var inferred = OemSerialAndOuiTables.InferReleaseYearFromModel(d.Brand, label);
         if (inferred.HasValue) return inferred.Value;
 
         if (!string.IsNullOrWhiteSpace(d.DateUtc) &&
-            long.TryParse(d.DateUtc.Trim(), out var unixSec) &&
+            long.TryParse(d.DateUtc.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var unixSec) &&
             unixSec > 1_400_000_000L)
         {
             return DateTimeOffset.FromUnixTimeSeconds(unixSec).UtcDateTime.Year;
         }
         if (!string.IsNullOrWhiteSpace(d.SecurityPatch) &&
             d.SecurityPatch.Length >= 4 &&
-            int.TryParse(d.SecurityPatch.AsSpan(0, 4), out var patchYr) &&
+            int.TryParse(d.SecurityPatch.AsSpan(0, 4), NumberStyles.Integer, CultureInfo.InvariantCulture, out var patchYr) &&
             patchYr is >= 2018 and <= 2030)
         {
             return patchYr;
@@ -269,124 +513,19 @@ public sealed class ProfileCoherenceGenerator
         return null;
     }
 
-    private static int? InferReleaseYearFromModel(string? brand, string? modelOrMarket)
+    private static string MakeGsfIdDecimal(Random rng)
     {
-        if (string.IsNullOrWhiteSpace(modelOrMarket)) return null;
-        var m = modelOrMarket.Trim();
-        var b = (brand ?? string.Empty).Trim().ToLowerInvariant();
-        if (b == "google" || m.Contains("Pixel", StringComparison.OrdinalIgnoreCase))
-        {
-            if (m.Contains("Pixel 11", StringComparison.OrdinalIgnoreCase)) return 2026;
-            if (m.Contains("Pixel 10a", StringComparison.OrdinalIgnoreCase)) return 2026;
-            if (m.Contains("Pixel 10", StringComparison.OrdinalIgnoreCase)) return 2025;
-            if (m.Contains("Pixel 9a", StringComparison.OrdinalIgnoreCase)) return 2025;
-            if (m.Contains("Pixel 9", StringComparison.OrdinalIgnoreCase)) return 2024;
-            if (m.Contains("Pixel 8a", StringComparison.OrdinalIgnoreCase)) return 2024;
-            if (m.Contains("Pixel 8", StringComparison.OrdinalIgnoreCase)) return 2023;
-            if (m.Contains("Pixel 7a", StringComparison.OrdinalIgnoreCase)) return 2023;
-            if (m.Contains("Pixel 7", StringComparison.OrdinalIgnoreCase)) return 2022;
-            if (m.Contains("Pixel 6a", StringComparison.OrdinalIgnoreCase)) return 2022;
-            if (m.Contains("Pixel 6", StringComparison.OrdinalIgnoreCase)) return 2021;
-        }
-        else if (b == "samsung")
-        {
-            if (m.Contains("S94", StringComparison.OrdinalIgnoreCase) || m.Contains("S26", StringComparison.OrdinalIgnoreCase) || m.Contains("F97", StringComparison.OrdinalIgnoreCase)) return 2026;
-            if (m.Contains("S93", StringComparison.OrdinalIgnoreCase) || m.Contains("S25", StringComparison.OrdinalIgnoreCase) || m.Contains("F96", StringComparison.OrdinalIgnoreCase) || m.Contains("F76", StringComparison.OrdinalIgnoreCase)) return 2025;
-            if (m.Contains("S92", StringComparison.OrdinalIgnoreCase) || m.Contains("S24", StringComparison.OrdinalIgnoreCase) || m.Contains("F95", StringComparison.OrdinalIgnoreCase) || m.Contains("A55", StringComparison.OrdinalIgnoreCase)) return 2024;
-            if (m.Contains("S91", StringComparison.OrdinalIgnoreCase) || m.Contains("S23", StringComparison.OrdinalIgnoreCase) || m.Contains("F94", StringComparison.OrdinalIgnoreCase) || m.Contains("A54", StringComparison.OrdinalIgnoreCase)) return 2023;
-            if (m.Contains("S90", StringComparison.OrdinalIgnoreCase) || m.Contains("S22", StringComparison.OrdinalIgnoreCase)) return 2022;
-        }
-        return null;
+        // Positive signed 64-bit Gservices android_id decimal string (19 digits, 3.0e18..4.5e18 realistic GSF checkin range).
+        long hi = 3_000_000_000L + rng.Next(1_500_000_000);
+        long lo = rng.Next(1_000_000_000);
+        long id = hi * 1_000_000_000L + lo;
+        return id.ToString(CultureInfo.InvariantCulture);
     }
 
-    private static char SamsungYearCode(int year) => year switch
+    private static string RandomNonZeroHex(Random rng, int count)
     {
-        <= 2019 => 'M',
-        2020 => 'N',
-        2021 => 'R',
-        2022 => 'T',
-        2023 => 'W',
-        2024 => 'X',
-        2025 => 'Y',
-        _ => 'Z', // 2026+
-    };
-
-    public static string MakeHardwareSerial(string? brand, string? model, Random rng, int? productionYear = null)
-    {
-        var b = (brand ?? string.Empty).Trim().ToLowerInvariant();
-        var inferredYear = productionYear ?? InferReleaseYearFromModel(b, model);
-        switch (b)
-        {
-            case "samsung":
-            {
-                // Authentic 11-char Samsung factory serial: (R58|RF8|R3C|R5C) + YearCode + MonthCode + 6 uppercase alnum.
-                string[] prefixes = ["R58", "RF8", "R3C", "R5C"];
-                var pfx = prefixes[rng.Next(prefixes.Length)];
-                char yr;
-                if (inferredYear.HasValue)
-                {
-                    yr = SamsungYearCode(inferredYear.Value);
-                }
-                else
-                {
-                    const string yearCodes = "TWXYZ"; // 2022..2026
-                    yr = yearCodes[rng.Next(yearCodes.Length)];
-                }
-                var mo = SerialMonthCodes[rng.Next(SerialMonthCodes.Length)];
-                return $"{pfx}{yr}{mo}{RandomAlphabet(rng, SerialAlnum, 6)}";
-            }
-            case "google":
-            {
-                // Authentic 14-char Google Pixel Foxconn/Compal factory serial:
-                // Y (last digit of manufacturing year) + M (1..9,A..C) + DD (01..28) + Factory ("1FD"|"1JE"|"1AP") + 2 line letters + 5 digits.
-                int year = Math.Clamp(inferredYear ?? 2025, 2021, 2026);
-                char yr = (char)('0' + (year % 10));
-                // Flagships launching in August (e.g. Pixel 11 in 2026) are manufactured in months 6..C (Jun..Dec) of launch year.
-                string validMonths = (year == 2026 && (model?.Contains("Pixel 11", StringComparison.OrdinalIgnoreCase) ?? false))
-                    ? "6789ABC"
-                    : SerialMonthCodes;
-                var mo = validMonths[rng.Next(validMonths.Length)];
-                var day = (1 + rng.Next(28)).ToString("D2");
-                string[] factories = ["1FD", "1JE", "1AP"];
-                var factory = factories[rng.Next(factories.Length)];
-                const string letters = "ABCDEFGHJKLMNPQRSTUVWXYZ";
-                var lineCode = $"{letters[rng.Next(letters.Length)]}{letters[rng.Next(letters.Length)]}";
-                return $"{yr}{mo}{day}{factory}{lineCode}{RandomDigits(rng, 5)}";
-            }
-            case "motorola":
-            {
-                string[] prefixes = ["ZY22", "ZY32"];
-                return prefixes[rng.Next(prefixes.Length)] + RandomAlphabet(rng, SerialAlnum, 6);
-            }
-            case "sony":
-            {
-                string[] prefixes = ["QV77", "HQ62"];
-                return prefixes[rng.Next(prefixes.Length)] + RandomAlphabet(rng, SerialAlnum, 6);
-            }
-            default:
-            {
-                // Authentic 12-char uppercase OEM alphanumeric serial (Xiaomi/Redmi/POCO/OPPO/Vivo/OnePlus/Realme/etc.),
-                // guaranteed to include mixed digits and non-hex uppercase letters so it never looks like hex digest output.
-                var chars = new char[12];
-                for (int i = 0; i < chars.Length; i++)
-                    chars[i] = SerialAlnum[rng.Next(SerialAlnum.Length)];
-                chars[1] = SerialLettersNonHex[rng.Next(SerialLettersNonHex.Length)];
-                chars[6] = SerialLettersNonHex[rng.Next(SerialLettersNonHex.Length)];
-                chars[3] = (char)('0' + rng.Next(10));
-                chars[9] = (char)('0' + rng.Next(10));
-                return new string(chars);
-            }
-        }
-    }
-
-    private static string RandomAlphabet(Random rng, string alphabet, int count)
-        => string.Concat(Enumerable.Range(0, count).Select(_ => alphabet[rng.Next(alphabet.Length)]));
-    private static string RandomDigits(Random rng, int count) => string.Concat(Enumerable.Range(0, count).Select(_ => rng.Next(10).ToString()));
-    private static string RandomHex(Random rng, int count) => string.Concat(Enumerable.Range(0, count).Select(_ => "0123456789abcdef"[rng.Next(16)]));
-    private static string RandomMac(Random rng) => string.Join(':', Enumerable.Range(0, 6).Select(i => (i == 0 ? (byte)(rng.Next(256) & 0xFE) : (byte)rng.Next(256)).ToString("x2")));
-    private static string MakeImei(string tac, Random rng)
-    {
-        var body = tac + RandomDigits(rng, 14 - tac.Length);
-        return body + LuhnDigit(body);
+        if (count <= 0) return string.Empty;
+        char first = "123456789abcdef"[rng.Next(15)];
+        return first + string.Concat(Enumerable.Range(0, count - 1).Select(_ => "0123456789abcdef"[rng.Next(16)]));
     }
 }

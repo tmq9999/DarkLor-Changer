@@ -24,9 +24,11 @@ from typing import Any
 USER_AGENT = "DarkLor-ProfileBuilder/1.0"
 
 BETA_CHANNELS = (
-    "https://developer.android.com/about/versions/18/download-ota",
+    "https://developer.android.com/about/versions/17/qpr3/download-ota",
+    "https://developer.android.com/about/versions/17/qpr2/download-ota",
     "https://developer.android.com/about/versions/17/qpr1/download-ota",
     "https://developer.android.com/about/versions/17/download-ota",
+    "https://developer.android.com/about/versions/18/download-ota",
     "https://developer.android.com/about/versions/16/download-ota-qpr",
     "https://developer.android.com/about/versions/16/download-ota",
 )

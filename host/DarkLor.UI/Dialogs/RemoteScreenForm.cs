@@ -35,6 +35,7 @@ public class RemoteScreenForm : Form
             ? $"{titleLabel} [{session.Serial}]"
             : $"{session.DeviceName} [{session.Serial}]";
         Text = displayTitle;
+        Icon = DarkLorTheme.AppIcon;
         Width = 420;
         Height = 880;
         MinimumSize = new Size(320, 580);

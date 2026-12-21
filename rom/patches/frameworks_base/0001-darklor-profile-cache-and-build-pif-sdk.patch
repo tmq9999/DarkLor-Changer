@@ -22,7 +22,9 @@ index 10ca8990f2ff..f071a8cecf15 100644
          // Pass data directory path to ART. This is used for caching information and
          // should be set before any application code is loaded.
 diff --git a/core/java/android/os/Build.java b/core/java/android/os/Build.java
-index 0b956f8bf9e0..57486a5e5a0f 100755
+old mode 100755
+new mode 100644
+index 0b956f8bf9e0..16f47eb047aa
 --- a/core/java/android/os/Build.java
 +++ b/core/java/android/os/Build.java
 @@ -35,6 +35,8 @@ import android.util.ArraySet;
@@ -181,7 +183,17 @@ index 0b956f8bf9e0..57486a5e5a0f 100755
  
          /**
           * The media performance class of the device or 0 if none.
-@@ -330,7 +352,8 @@ public class Build {
+@@ -321,7 +343,8 @@ public class Build {
+          * {@link Build.VERSION_CODES#R}.
+          */
+         public static final int MEDIA_PERFORMANCE_CLASS =
+-                DeviceProperties.media_performance_class().orElse(0);
++                DarkLorProfileCache.buildMediaPerformanceClass(
++                        DeviceProperties.media_performance_class().orElse(0));
+ 
+         /**
+          * The user-visible SDK version of the framework in its raw String
+@@ -330,7 +353,8 @@ public class Build {
           * @deprecated Use {@link #SDK_INT} to easily get this as an integer.
           */
          @Deprecated
@@ -191,7 +203,7 @@ index 0b956f8bf9e0..57486a5e5a0f 100755
  
          /**
           * The SDK version of the software currently running on this hardware
-@@ -339,8 +362,8 @@ public class Build {
+@@ -339,8 +363,8 @@ public class Build {
           * <p>
           * Possible values are defined in {@link Build.VERSION_CODES}.
           */
@@ -202,7 +214,7 @@ index 0b956f8bf9e0..57486a5e5a0f 100755
  
          /**
           * The SDK version of the software that <em>initially</em> shipped on
-@@ -1170,13 +1193,16 @@ public class Build {
+@@ -1170,13 +1194,16 @@ public class Build {
      }
  
      /** The type of build, like "user" or "eng". */
@@ -222,7 +234,7 @@ index 0b956f8bf9e0..57486a5e5a0f 100755
  
      /**
       * Some devices split the fingerprint components between multiple
-@@ -1409,9 +1435,12 @@ public class Build {
+@@ -1409,9 +1436,12 @@ public class Build {
      // The following properties only make sense for internal engineering builds.
  
      /** The time at which the build was produced, given in milliseconds since the UNIX epoch. */
@@ -238,7 +250,7 @@ index 0b956f8bf9e0..57486a5e5a0f 100755
  
      /**
       * Returns true if the device is running a debuggable build such as "userdebug" or "eng".
-@@ -1483,7 +1512,8 @@ public class Build {
+@@ -1483,7 +1513,8 @@ public class Build {
       * null (if, for instance, the radio is not currently on).
       */
      public static String getRadioVersion() {
@@ -250,10 +262,10 @@ index 0b956f8bf9e0..57486a5e5a0f 100755
      @UnsupportedAppUsage
 diff --git a/core/java/com/android/internal/os/DarkLorProfileCache.java b/core/java/com/android/internal/os/DarkLorProfileCache.java
 new file mode 100644
-index 000000000000..e15d6aa903e8
+index 000000000000..392138907717
 --- /dev/null
 +++ b/core/java/com/android/internal/os/DarkLorProfileCache.java
-@@ -0,0 +1,1105 @@
+@@ -0,0 +1,1746 @@
 +/*
 + * Copyright (C) 2026 The DarkLor Project
 + *
@@ -262,10 +274,15 @@ index 000000000000..e15d6aa903e8
 +
 +package com.android.internal.os;
 +
++import android.app.ActivityThread;
 +import android.os.Build;
 +import android.os.Process;
++import android.os.SystemClock;
 +import android.os.UserHandle;
 +import android.text.TextUtils;
++import android.util.ArraySet;
++import android.util.Base64;
++import android.util.Slog;
 +
 +import java.io.File;
 +import java.io.FileInputStream;
@@ -273,6 +290,8 @@ index 000000000000..e15d6aa903e8
 +import java.nio.charset.StandardCharsets;
 +import java.util.Collections;
 +import java.util.HashMap;
++import java.util.HashSet;
++import java.util.Set;
 +import java.util.Locale;
 +import java.util.Map;
 +import java.util.Random;
@@ -327,13 +346,26 @@ index 000000000000..e15d6aa903e8
 +    private static final int MAX_SDK_INT = 33;
 +    private static final int VENDING_SPOOF_SDK_INT = 32;
 +    private static final int MAX_FILE_BYTES = 65536;
++    private static final int MAX_KEYBOX_BYTES = 262144;
++    private static final String KEYBOX_META_PATH = "/cache/darklor/keybox.meta";
 +
 +    private static final Object LOCK = new Object();
 +    private static volatile Map<String, String> sProfile;
 +    private static volatile Map<String, String> sPreloadedPif;
 +    private static volatile String sPifModel = "";
 +    private static volatile boolean sZygotePreloaded;
++    private static volatile boolean sTraceDg;
++    private static long sLoadedKvMtimeMs = -1L;
++    private static long sLoadedKvSize = -1L;
++    private static long sLoadedPifMtimeMs = -1L;
++    private static long sLoadedPifSize = -1L;
++    private static long sLoadedKbMtimeMs = -1L;
++    private static long sLoadedKbSize = -1L;
++    private static long sLastSysCheckElapsedMs = -10000L;
 +    private static volatile boolean sHasKeybox;
++    private static volatile boolean sHasStrongBoxKeybox;
++    private static volatile boolean sProcessConfigured;
++    private static volatile boolean sIsSystemApp;
 +    // Tri-state from pif.json: -1 unset, 0 explicit false, 1 explicit true.
 +    private static volatile int sPifSpoofVendingSdk = -1;
 +    private static volatile boolean sPifSpoofVendingFinger;
@@ -361,7 +393,7 @@ index 000000000000..e15d6aa903e8
 +                if (sPreloadedPif == null) sPreloadedPif = Collections.emptyMap();
 +                return;
 +            }
-+            if (sZygotePreloaded) return;
++            if (sZygotePreloaded && !filesChangedLocked()) return;
 +            preloadInZygoteLocked();
 +        }
 +    }
@@ -372,7 +404,10 @@ index 000000000000..e15d6aa903e8
 +        final int fixedSdkToApply;
 +        synchronized (LOCK) {
 +            sProcessName = processName == null ? "" : processName;
++            sIsSystemApp = isSystemApp;
++            sProcessConfigured = true;
 +            ensureProfileLoadedLocked();
++            final boolean isIsolatedProcess = Process.isIsolated(Process.myUid());
 +            final boolean isGmsUnstable = GMS_UNSTABLE.equals(sProcessName);
 +            final boolean isAuditApp = DARKLOR_AUDIT.equals(sProcessName);
 +            final boolean isSettingsProcess = SETTINGS_PROCESS.equals(sProcessName);
@@ -381,6 +416,19 @@ index 000000000000..e15d6aa903e8
 +            final boolean isGmsProcess = sProcessName.startsWith(GMS_PREFIX)
 +                    || sProcessName.startsWith(GSF_PREFIX);
 +            final boolean usePifSplit = shouldUsePifSplitLocked();
++            final boolean skipOsVersion = usePifSplit
++                    && (isGmsUnstable || (isPlayStore && sPifSpoofVendingFinger));
++            if (!skipOsVersion && (isAppUid() || isIsolatedProcess || isSettingsProcess)) {
++                final String krel = sProfile != null ? sProfile.get("KERNEL_RELEASE") : "";
++                if (!TextUtils.isEmpty(krel)) {
++                    try {
++                        unlockJavaOsVersionDefault();
++                        System.setProperty("os.version", krel);
++                        lockJavaOsVersionDefault(krel);
++                    } catch (Throwable ignored) {
++                    }
++                }
++            }
 +            final boolean vendingSdk32 = usePifSplit && isVendingSdk32Active();
 +            final Map<String, String> pifToApply = sPreloadedPif;
 +
@@ -441,6 +489,15 @@ index 000000000000..e15d6aa903e8
 +                buildToApply = sProfile;
 +                allowSdkOverride = vendingSdk32;
 +                fixedSdkToApply = sFixedSdkOverride;
++            } else if (isIsolatedProcess) {
++                // Isolated sandboxed renderers (WebView / Chrome UID 90000..99999) need Build.*
++                // spoofing for JS/UA Client Hints while keeping SDK_INT pinned to 33.
++                sAllowBuildSpoof = true;
++                sAllowSdkOverride = false;
++                sFixedSdkOverride = 0;
++                buildToApply = sProfile;
++                allowSdkOverride = false;
++                fixedSdkToApply = 0;
 +            } else if (!isSystemApp || isAuditApp) {
 +                // 3rd-party untrusted_app and com.darklor.audit get full Build.* + mode-aware SDK.
 +                sAllowBuildSpoof = true;
@@ -472,6 +529,7 @@ index 000000000000..e15d6aa903e8
 +        if (buildToApply != null && !buildToApply.isEmpty()) {
 +            applyMapToBuildFields(buildToApply, allowSdkOverride);
 +        }
++        updateKnownCodenames(buildToApply);
 +        if (fixedSdkToApply > 0 && isAppUid()) {
 +            setStaticIntField(Build.VERSION.class, "SDK_INT", fixedSdkToApply);
 +            setStaticStringField(Build.VERSION.class, "SDK", Integer.toString(fixedSdkToApply));
@@ -485,10 +543,6 @@ index 000000000000..e15d6aa903e8
 +    private static boolean hasValidReleaseFingerprint(Map<String, String> values) {
 +        if (values == null || values.isEmpty()) {
 +            return false;
-+        }
-+        final String krel = values.get("KERNEL_RELEASE");
-+        if (!TextUtils.isEmpty(krel)) {
-+            try { System.setProperty("os.version", krel); } catch (Throwable ignored) {}
 +        }
 +        final String fp = values.get("BUILD_FINGERPRINT");
 +        if (TextUtils.isEmpty(fp)) {
@@ -583,7 +637,29 @@ index 000000000000..e15d6aa903e8
 +        final String profileKey = profileKeyForProperty(property);
 +        String value = profile(profileKey);
 +        if (TextUtils.isEmpty(value)) value = profile(key);
++        if (TextUtils.isEmpty(value) && "ro.build.user".equals(property)) {
++            return "android-build";
++        }
 +        return TextUtils.isEmpty(value) ? fallback : value;
++    }
++
++    public static int buildMediaPerformanceClass(int fallback) {
++        sBuildTouched = true;
++        if (!sAllowBuildSpoof || isPifSplitIsolatedIdentityProcess()) {
++            return fallback;
++        }
++        return resolveMediaPerformanceClass(sProfile, buildSdkInt(MAX_SDK_INT), fallback);
++    }
++
++    private static boolean isPlayStoreWithPifFinger() {
++        final boolean isPlayStore = PLAY_STORE.equals(sProcessName)
++                || sProcessName.startsWith(PLAY_STORE + ":");
++        return isPlayStore && (!sHasKeybox || sPifSpoofVendingFinger);
++    }
++
++    private static boolean isPifSplitIsolatedIdentityProcess() {
++        return (GMS_UNSTABLE.equals(sProcessName) || isPlayStoreWithPifFinger())
++                && shouldUsePifSplitLocked();
 +    }
 +
 +    public static int buildSdkInt(int fallback) {
@@ -669,13 +745,219 @@ index 000000000000..e15d6aa903e8
 +    }
 +
 +    public static boolean isAppUid() {
-+        final int uid = Process.myUid();
++        return isAppUid(Process.myUid());
++    }
++
++    public static boolean isAppUid(int uid) {
 +        return uid >= Process.FIRST_APPLICATION_UID
 +                && UserHandle.getAppId(uid) >= Process.FIRST_APPLICATION_UID;
 +    }
 +
 +    public static boolean isTelephonySpoofAllowed() {
 +        return isAppUid() || SETTINGS_PROCESS.equals(sProcessName);
++    }
++
++    private static void unlockJavaOsVersionDefault() {
++        try {
++            final java.util.Properties sysProps = System.getProperties();
++            if (sysProps == null) {
++                return;
++            }
++            final Field defaultsField = java.util.Properties.class.getDeclaredField("defaults");
++            defaultsField.setAccessible(true);
++            final Object rawDefaults = defaultsField.get(sysProps);
++            if (rawDefaults instanceof java.util.Properties) {
++                ((java.util.Properties) rawDefaults).remove("os.version");
++            }
++        } catch (Throwable ignored) {
++        }
++    }
++
++    private static void lockJavaOsVersionDefault(String kernelRelease) {
++        if (TextUtils.isEmpty(kernelRelease)) {
++            return;
++        }
++        try {
++            final java.util.Properties sysProps = System.getProperties();
++            if (sysProps == null) {
++                return;
++            }
++            final Field defaultsField = java.util.Properties.class.getDeclaredField("defaults");
++            defaultsField.setAccessible(true);
++            final Object rawDefaults = defaultsField.get(sysProps);
++            if (rawDefaults instanceof java.util.Properties) {
++                ((java.util.Properties) rawDefaults).put("os.version", kernelRelease);
++            }
++        } catch (Throwable ignored) {
++        }
++    }
++
++    public static boolean isGsfIdSpoofAllowed() {
++        if (!sProcessConfigured || !isAppUid() || Process.isIsolated(Process.myUid())) {
++            return false;
++        }
++        final String proc = !TextUtils.isEmpty(sProcessName)
++                ? sProcessName
++                : ActivityThread.currentProcessName();
++        final String curPkg = ActivityThread.currentPackageName();
++        if (DARKLOR_AUDIT.equals(proc) || DARKLOR_AUDIT.equals(curPkg)) {
++            return true;
++        }
++        if (sIsSystemApp || TextUtils.isEmpty(proc)) {
++            return false;
++        }
++        if (proc.startsWith("com.google.")
++                || isGoogleOrSystemIdentity(proc)
++                || (!TextUtils.isEmpty(curPkg) && isGoogleOrSystemIdentity(curPkg))) {
++            return false;
++        }
++        return true;
++    }
++
++    public static boolean isGsfIdSpoofAllowedForPackage(String callingPackage) {
++        if (DARKLOR_AUDIT.equals(callingPackage)) {
++            return isAppUid();
++        }
++        if (!isGsfIdSpoofAllowed()) {
++            return false;
++        }
++        if (!TextUtils.isEmpty(callingPackage) && isGoogleOrSystemIdentity(callingPackage)) {
++            return false;
++        }
++        return true;
++    }
++
++    private static boolean isGoogleOrSystemIdentity(String name) {
++        if (TextUtils.isEmpty(name)) {
++            return true;
++        }
++        return name.startsWith("com.google.")
++                || name.startsWith("com.android.vending")
++                || name.startsWith("com.android.chrome")
++                || name.startsWith("android.ext.")
++                || name.startsWith("com.android.providers.")
++                || name.startsWith("org.microg.");
++    }
++
++    public static boolean hasKeybox() {
++        synchronized (LOCK) {
++            ensureProfileLoadedLocked();
++            return sHasKeybox;
++        }
++    }
++
++    public static boolean hasStrongBoxKeybox() {
++        final int uid = Process.myUid();
++        if (uid == Process.SYSTEM_UID || uid == Process.ROOT_UID) {
++            if (!new File(KEYBOX_PATH).isFile()) {
++                return false;
++            }
++            final Boolean meta = parseStrongBoxFromMeta();
++            if (meta != null) {
++                return meta.booleanValue();
++            }
++            if (uid == Process.ROOT_UID) {
++                return detectStrongBoxKeyboxInZygote();
++            }
++        }
++        synchronized (LOCK) {
++            ensureProfileLoadedLocked();
++            return sHasStrongBoxKeybox;
++        }
++    }
++
++    private static Boolean parseStrongBoxFromMeta() {
++        final byte[] raw = readAllWithCap(KEYBOX_META_PATH, 4096);
++        if (raw == null || raw.length == 0) {
++            return null;
++        }
++        final String text = new String(raw, StandardCharsets.UTF_8);
++        for (String line : text.split("\n")) {
++            final String trimmed = line.trim();
++            if ("strongbox=1".equalsIgnoreCase(trimmed)
++                    || "strongbox=true".equalsIgnoreCase(trimmed)) {
++                return Boolean.TRUE;
++            }
++            if ("strongbox=0".equalsIgnoreCase(trimmed)
++                    || "strongbox=false".equalsIgnoreCase(trimmed)) {
++                return Boolean.FALSE;
++            }
++        }
++        return null;
++    }
++
++    public static boolean hasEuicc() {
++        return !TextUtils.isEmpty(telephony("EID", "").trim())
++                || "1".equals(telephony("EUICC_ENABLED", "").trim());
++    }
++
++    public static boolean isS9HardwareTarget() {
++        final String model = profile("BUILD_MODEL").trim().toUpperCase(Locale.ROOT);
++        final String device = profile("BUILD_DEVICE").trim().toLowerCase(Locale.ROOT);
++        return model.startsWith("SM-G96")
++                || model.startsWith("SM-N96")
++                || "SC-02K".equals(model)
++                || "SC-03K".equals(model)
++                || "SCV38".equals(model)
++                || "SCV39".equals(model)
++                || device.startsWith("star2lte")
++                || device.startsWith("starlte")
++                || device.startsWith("crownlte");
++    }
++
++    public static int hardwareMemTotalMb(int fallback) {
++        final int hwMb = parseInt(profile("HARDWARE_MEM_TOTAL_MB").trim(), 0);
++        if (hwMb > 0) {
++            return hwMb;
++        }
++        final int kernMb = parseInt(profile("KERNEL_MEM_TOTAL_MB").trim(), 0);
++        return kernMb > 0 ? kernMb : fallback;
++    }
++
++    public static int hardwareStorageTotalGb(int fallback) {
++        final int explicitGb = parseInt(profile("HARDWARE_STORAGE_TOTAL_GB").trim(), 0);
++        if (explicitGb > 0) {
++            return explicitGb;
++        }
++        if (!TextUtils.isEmpty(profile("BUILD_MODEL")) && !isS9HardwareTarget()) {
++            final int ramMb = hardwareMemTotalMb(0);
++            if (ramMb >= 8192) {
++                return 256;
++            }
++            if (ramMb >= 6144) {
++                return 128;
++            }
++        }
++        return fallback;
++    }
++
++    public static String gsfId(String fallback) {
++        final String explicit = profile("IDENTIFIERS_GSF_ID").trim();
++        if (!TextUtils.isEmpty(explicit)) {
++            return explicit;
++        }
++        final String seed = profile("IDENTIFIERS_ANDROID_ID_SEED").trim();
++        final String material = !TextUtils.isEmpty(seed) ? seed : profile("META_PROFILE_ID").trim();
++        if (TextUtils.isEmpty(material)) {
++            return fallback;
++        }
++        try {
++            final javax.crypto.Mac mac = javax.crypto.Mac.getInstance("HmacSHA256");
++            mac.init(new javax.crypto.spec.SecretKeySpec(
++                    material.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
++            final byte[] digest = mac.doFinal("darklor-gsf-android-id".getBytes(StandardCharsets.UTF_8));
++            long v = 0L;
++            for (int i = 0; i < 8; i++) {
++                v = (v << 8) | (digest[i] & 0xFFL);
++            }
++            v &= 0x7FFFFFFFFFFFFFFFL;
++            if (v < 1_000_000_000_000_000_000L) {
++                v += 3_000_000_000_000_000_000L;
++            }
++            return Long.toString(v);
++        } catch (Throwable ignored) {
++            return fallback;
++        }
 +    }
 +
 +    public static boolean hideSettingValue(String name) {
@@ -763,7 +1045,15 @@ index 000000000000..e15d6aa903e8
 +                "lineageos.platform".equals(packageName) ||
 +                "com.stevesoltys.seedvault".equals(packageName) ||
 +                "com.android.adbkeyboard".equals(packageName) ||
-+                "com.darklor.audit".equals(packageName);
++                packageName.startsWith("com.darklor.");
++    }
++
++    public static boolean isGoogleIntegrityCaller(String packageName) {
++        if (TextUtils.isEmpty(packageName)) return false;
++        return GMS_PREFIX.equals(packageName) ||
++                GSF_PREFIX.equals(packageName) ||
++                PLAY_STORE.equals(packageName) ||
++                GOOGLE_ONE_PKG.equals(packageName);
 +    }
 +
 +    public static boolean isHiddenFeature(String featureName) {
@@ -799,6 +1089,18 @@ index 000000000000..e15d6aa903e8
 +        return false;
 +    }
 +
++    public static boolean isPixelExclusiveFeature(String featureName) {
++        if (TextUtils.isEmpty(featureName)) return false;
++        if ("com.google.android.feature.GOOGLE_EXPERIENCE".equals(featureName)
++                || "com.google.android.apps.dialer.SUPPORTED".equals(featureName)) {
++            return true;
++        }
++        for (String feat : PIXEL_EXPERIENCE_FEATURES) {
++            if (feat.equals(featureName)) return true;
++        }
++        return false;
++    }
++
 +    public static String[] getSpoofedPixelFeatures() {
 +        return isPixelTarget() ? PIXEL_EXPERIENCE_FEATURES : EMPTY_STRINGS;
 +    }
@@ -806,7 +1108,7 @@ index 000000000000..e15d6aa903e8
 +    public static String sensorDefaultVendor() {
 +        final String explicit = profile("HARDWARE_SENSOR_DEFAULT_VENDOR");
 +        if (!TextUtils.isEmpty(explicit)) return explicit;
-+        if (isSamsungTarget()) return "";
++        if (isS9HardwareTarget()) return "";
 +        final String hw = profile("BUILD_HARDWARE");
 +        if ("qcom".equalsIgnoreCase(hw)) return "Qualcomm";
 +        final String socMfr = profile("BUILD_SOC_MANUFACTURER");
@@ -889,6 +1191,10 @@ index 000000000000..e15d6aa903e8
 +        return parseInt(profile("BATTERY_LEVEL_START"), fallback);
 +    }
 +
++    public static int batteryDrainDeciPctPerHour(int fallback) {
++        return parseInt(profile("BATTERY_DRAIN_DECIPCT_HOUR"), fallback);
++    }
++
 +    public static int batteryTemperature(int fallback) {
 +        return parseInt(profile("BATTERY_TEMP_DECIDEGC"), fallback);
 +    }
@@ -919,15 +1225,61 @@ index 000000000000..e15d6aa903e8
 +            case "45204": return 1989;
 +            case "45202": return 1990;
 +            case "45201": return 1991;
++            case "45205": return 2263;
 +            case "311480":
 +            case "311284": return 1839;
-+            case "310260": return 1187;
-+            case "310410": return 1;
++            case "310260":
++            case "310120":
++            case "311490": return 1187;
++            case "310410":
++            case "310150": return 1;
++            case "302220": return 1404;
++            case "302610": return 1403;
++            case "302720": return 1388;
 +            case "23415": return 29;
++            case "23410": return 30;
++            case "23420": return 32;
++            case "23430": return 31;
 +            case "26201": return 3;
++            case "26202": return 19;
++            case "26203": return 35;
++            case "20801": return 1419;
++            case "20810": return 1420;
++            case "20815": return 1421;
++            case "20820": return 1422;
 +            case "44010": return 1506;
++            case "44020": return 1507;
++            case "44050":
++            case "44051": return 1508;
 +            case "45005": return 1892;
-+            default: return 1839;
++            case "45008": return 1890;
++            case "45006": return 1891;
++            case "50501": return 1345;
++            case "50502": return 1346;
++            case "50503": return 1347;
++            case "52501": return 1445;
++            case "52503": return 1446;
++            case "52505": return 1447;
++            case "52003":
++            case "52001": return 1779;
++            case "52005": return 1780;
++            case "52004":
++            case "52000": return 1781;
++            case "51010": return 1802;
++            case "51001": return 1803;
++            case "51011": return 1804;
++            case "51502": return 1814;
++            case "51503": return 1815;
++            case "50212": return 1791;
++            case "50216": return 1792;
++            case "50219": return 1793;
++            case "405840":
++            case "405854": return 2018;
++            case "40445": return 1456;
++            case "72405": return 1546;
++            case "72406":
++            case "72410": return 1545;
++            default: return fallback;
 +        }
 +    }
 +
@@ -945,7 +1297,72 @@ index 000000000000..e15d6aa903e8
 +        return TextUtils.isEmpty(value) ? fallback : value;
 +    }
 +
++    private static boolean filesChangedLocked() {
++        final File kv = new File(PROFILE_PATH);
++        final long kvM = kv.isFile() ? kv.lastModified() : -1L;
++        final long kvS = kv.isFile() ? kv.length() : -1L;
++        final File pif = new File(PIF_PATH);
++        final long pifM = pif.isFile() ? pif.lastModified() : -1L;
++        final long pifS = pif.isFile() ? pif.length() : -1L;
++        final File kb = new File(KEYBOX_PATH);
++        final long kbM = kb.isFile() ? kb.lastModified() : -1L;
++        final long kbS = kb.isFile() ? kb.length() : -1L;
++        return kvM != sLoadedKvMtimeMs || kvS != sLoadedKvSize
++                || pifM != sLoadedPifMtimeMs || pifS != sLoadedPifSize
++                || kbM != sLoadedKbMtimeMs || kbS != sLoadedKbSize;
++    }
++
++    private static void refreshSystemServerIfNeededLocked() {
++        if (Process.myUid() != Process.SYSTEM_UID) {
++            return;
++        }
++        final long now = SystemClock.uptimeMillis();
++        if (now - sLastSysCheckElapsedMs < 1000L) {
++            return;
++        }
++        sLastSysCheckElapsedMs = now;
++        if (!sZygotePreloaded || filesChangedLocked()) {
++            preloadInZygoteLocked();
++        }
++    }
++
++    public static boolean isTraceDgEnabled() {
++        synchronized (LOCK) {
++            ensureProfileLoadedLocked();
++            refreshSystemServerIfNeededLocked();
++            return sTraceDg;
++        }
++    }
++
++    public static void traceLog(String tag, String detail) {
++        if (!isTraceDgEnabled()) {
++            return;
++        }
++        Slog.i("DarkLorTraceFw", tag + " " + detail);
++    }
++
++    private static void updateKnownCodenames(Map<String, String> values) {
++        if (values == null || values.isEmpty()) {
++            return;
++        }
++        final String relStr = values.get("BUILD_RELEASE");
++        final int relNum = parseInt(relStr != null ? relStr.trim() : "", 0);
++        final int cfgSdk = parseInt(
++                values.get("BUILD_SDK") != null ? values.get("BUILD_SDK").trim() : "", 0);
++        final int targetSdk = relNum >= 13 ? Math.max(relNum + 20, cfgSdk) : cfgSdk;
++        if (targetSdk < 34) {
++            return;
++        }
++        final Set<String> merged = new ArraySet<>(Build.VERSION.KNOWN_CODENAMES);
++        merged.add("UpsideDownCake");
++        if (targetSdk >= 35) merged.add("VanillaIceCream");
++        if (targetSdk >= 36) merged.add("Baklava");
++        if (targetSdk >= 37) merged.add("CinnamonBun");
++        setStaticObjectField(Build.VERSION.class, "KNOWN_CODENAMES", Collections.unmodifiableSet(merged));
++    }
++
 +    private static void ensureProfileLoadedLocked() {
++        refreshSystemServerIfNeededLocked();
 +        if (sProfile != null) return;
 +        final int uid = Process.myUid();
 +        if (uid == Process.ROOT_UID || uid == Process.SYSTEM_UID) {
@@ -971,7 +1388,90 @@ index 000000000000..e15d6aa903e8
 +        sPifForceWithKeybox = parseTriStateBool(
 +                jsonStringAnyIgnoreCase(pifJson, "forcePifWithKeybox", "force_pif_with_keybox")) == 1;
 +        sHasKeybox = new File(KEYBOX_PATH).isFile();
++        sHasStrongBoxKeybox = sHasKeybox && detectStrongBoxKeyboxInZygote();
 +        sZygotePreloaded = true;
++    }
++
++    private static boolean detectStrongBoxKeyboxInZygote() {
++        final Boolean meta = parseStrongBoxFromMeta();
++        if (meta != null) {
++            return meta.booleanValue();
++        }
++        final byte[] raw = readAllWithCap(KEYBOX_PATH, MAX_KEYBOX_BYTES);
++        if (raw == null || raw.length == 0) {
++            return false;
++        }
++        final String xml = new String(raw, StandardCharsets.UTF_8);
++        final String begin = "-----BEGIN CERTIFICATE-----";
++        final String end = "-----END CERTIFICATE-----";
++        final byte[] oUtf8 = new byte[] {
++                0x06, 0x03, 0x55, 0x04, 0x0a, 0x0c, 0x09,
++                'S', 't', 'r', 'o', 'n', 'g', 'B', 'o', 'x'
++        };
++        final byte[] oPrint = new byte[] {
++                0x06, 0x03, 0x55, 0x04, 0x0a, 0x13, 0x09,
++                'S', 't', 'r', 'o', 'n', 'g', 'B', 'o', 'x'
++        };
++        final byte[] tUtf8 = new byte[] {
++                0x06, 0x03, 0x55, 0x04, 0x0c, 0x0c, 0x09,
++                'S', 't', 'r', 'o', 'n', 'g', 'B', 'o', 'x'
++        };
++        final byte[] tPrint = new byte[] {
++                0x06, 0x03, 0x55, 0x04, 0x0c, 0x13, 0x09,
++                'S', 't', 'r', 'o', 'n', 'g', 'B', 'o', 'x'
++        };
++        final byte[] rkpOid = new byte[] {
++                0x06, 0x0a, 0x2b, 0x06, 0x01, 0x04, 0x01, (byte) 0xd6, 0x79, 0x02, 0x01, 0x1e
++        };
++        final byte[] sbCbor = new byte[] {
++                0x6a, 'S', 'T', 'R', 'O', 'N', 'G', '_', 'B', 'O', 'X'
++        };
++        int cursor = 0;
++        while (cursor < xml.length()) {
++            final int s = xml.indexOf(begin, cursor);
++            if (s < 0) {
++                break;
++            }
++            final int bodyStart = s + begin.length();
++            final int e = xml.indexOf(end, bodyStart);
++            if (e < 0) {
++                break;
++            }
++            try {
++                final byte[] der = Base64.decode(xml.substring(bodyStart, e), Base64.DEFAULT);
++                if (containsSubarray(der, oUtf8, 0) >= 0
++                        || containsSubarray(der, oPrint, 0) >= 0
++                        || containsSubarray(der, tUtf8, 0) >= 0
++                        || containsSubarray(der, tPrint, 0) >= 0) {
++                    return true;
++                }
++                final int rkpPos = containsSubarray(der, rkpOid, 0);
++                if (rkpPos >= 0 && containsSubarray(der, sbCbor, rkpPos + rkpOid.length) >= 0) {
++                    return true;
++                }
++            } catch (Throwable ignored) {
++            }
++            cursor = e + end.length();
++        }
++        return false;
++    }
++
++    private static int containsSubarray(byte[] haystack, byte[] needle, int fromIdx) {
++        if (haystack == null || needle == null || needle.length == 0
++                || fromIdx < 0 || haystack.length - fromIdx < needle.length) {
++            return -1;
++        }
++        final int limit = haystack.length - needle.length;
++        outer:
++        for (int i = fromIdx; i <= limit; i++) {
++            for (int j = 0; j < needle.length; j++) {
++                if (haystack[i + j] != needle[j]) {
++                    continue outer;
++                }
++            }
++            return i;
++        }
++        return -1;
 +    }
 +
 +    private static Map<String, String> buildCertifiedFallbackPifMap() {
@@ -1112,6 +1612,10 @@ index 000000000000..e15d6aa903e8
 +        putJsonAny(pif, json, "PROP_RO_BUILD_USER", "user", "USER");
 +        putJsonAny(pif, json, "PROP_RO_PRODUCT_FIRST_API_LEVEL",
 +                "first_api_level", "FIRST_API_LEVEL", "DEVICE_INITIAL_SDK_INT");
++        putJsonAny(pif, json, "PROP_RO_BOARD_FIRST_API_LEVEL",
++                "ro.board.first_api_level", "BOARD_FIRST_API_LEVEL", "board_first_api_level");
++        putJsonAny(pif, json, "PROP_RO_BOARD_API_LEVEL",
++                "ro.board.api_level", "ro.board.first_api_level");
 +        return pif;
 +    }
 +
@@ -1132,7 +1636,9 @@ index 000000000000..e15d6aa903e8
 +        setStaticStringField(Build.class, "TAGS", values.get("PROP_RO_BUILD_TAGS"));
 +        setStaticStringField(Build.class, "TYPE", values.get("PROP_RO_BUILD_TYPE"));
 +        setStaticStringField(Build.class, "HOST", values.get("BUILD_HOST"));
-+        setStaticStringField(Build.class, "USER", values.get("PROP_RO_BUILD_USER"));
++        final String buildUser = values.get("PROP_RO_BUILD_USER");
++        setStaticStringField(Build.class, "USER",
++                !TextUtils.isEmpty(buildUser) ? buildUser : "android-build");
 +        setStaticStringField(Build.class, "RADIO", values.get("BUILD_BASEBAND"));
 +        setStaticStringField(Build.class, "SOC_MANUFACTURER", values.get("BUILD_SOC_MANUFACTURER"));
 +        setStaticStringField(Build.class, "SOC_MODEL", values.get("BUILD_SOC_MODEL"));
@@ -1155,9 +1661,11 @@ index 000000000000..e15d6aa903e8
 +        setStaticStringField(Build.VERSION.class, "INCREMENTAL", values.get("BUILD_INCREMENTAL"));
 +        setStaticStringField(Build.VERSION.class, "SECURITY_PATCH", values.get("BUILD_SECURITY_PATCH"));
 +
++        int effectiveSdk = MAX_SDK_INT;
 +        if (allowSdkOverride && isAppUid()) {
 +            if (sFixedSdkOverride > 0) {
 +                final int pinned = Math.min(33, sFixedSdkOverride);
++                effectiveSdk = pinned;
 +                setStaticIntField(Build.VERSION.class, "SDK_INT", pinned);
 +                setStaticStringField(Build.VERSION.class, "SDK", Integer.toString(pinned));
 +            } else {
@@ -1166,6 +1674,7 @@ index 000000000000..e15d6aa903e8
 +                if (!TextUtils.isEmpty(sdkStr) || !TextUtils.isEmpty(mode)) {
 +                    final int resolved = resolveSdkInt(values, MAX_SDK_INT);
 +                    if (resolved > 0) {
++                        effectiveSdk = resolved;
 +                        setStaticIntField(Build.VERSION.class, "SDK_INT", resolved);
 +                        setStaticStringField(Build.VERSION.class, "SDK", Integer.toString(resolved));
 +                    }
@@ -1176,11 +1685,151 @@ index 000000000000..e15d6aa903e8
 +        if (TextUtils.isEmpty(firstApi)) {
 +            firstApi = values.get("BUILD_FIRST_API_LEVEL");
 +        }
-+        if (!TextUtils.isEmpty(firstApi)) {
-+            final int firstInt = parseInt(firstApi, 0);
-+            if (firstInt > 0) {
-+                setStaticIntField(Build.VERSION.class, "DEVICE_INITIAL_SDK_INT", firstInt);
++        final int firstInt = !TextUtils.isEmpty(firstApi) ? parseInt(firstApi, 0) : 0;
++        if (firstInt > 0) {
++            final boolean clampFirstApi =
++                    !GMS_UNSTABLE.equals(sProcessName) && !isPlayStoreWithPifFinger();
++            final int appliedFirst = (clampFirstApi && effectiveSdk > 0)
++                    ? Math.min(firstInt, effectiveSdk)
++                    : firstInt;
++            setStaticIntField(Build.VERSION.class, "DEVICE_INITIAL_SDK_INT", appliedFirst);
++        }
++        if (!isPifSplitIsolatedIdentityProcess()) {
++            final int mpc = resolveMediaPerformanceClass(values, effectiveSdk, -1);
++            if (mpc >= 0) {
++                setStaticIntFieldAllowZero(Build.VERSION.class, "MEDIA_PERFORMANCE_CLASS", mpc);
 +            }
++            applyAbiFields(values, firstInt);
++        }
++        updateHttpAgentProperty(values);
++    }
++
++    private static void updateHttpAgentProperty(Map<String, String> values) {
++        if (values == null || values.isEmpty() || !sAllowBuildSpoof) {
++            return;
++        }
++        final String rawRel = values.get("BUILD_RELEASE");
++        final String release = !TextUtils.isEmpty(rawRel) ? rawRel : Build.VERSION.RELEASE_OR_CODENAME;
++        final String rawModel = values.get("BUILD_MODEL");
++        final String model = !TextUtils.isEmpty(rawModel) ? rawModel : Build.MODEL;
++        final String rawId = values.get("BUILD_ID");
++        final String buildId = !TextUtils.isEmpty(rawId) ? rawId : Build.ID;
++        if (TextUtils.isEmpty(release) || TextUtils.isEmpty(model) || TextUtils.isEmpty(buildId)) {
++            return;
++        }
++        String vmVer = System.getProperty("java.vm.version");
++        if (TextUtils.isEmpty(vmVer)) {
++            vmVer = "2.1.0";
++        }
++        System.setProperty("http.agent", "Dalvik/" + vmVer
++                + " (Linux; U; Android " + release
++                + "; " + model + " Build/" + buildId + ")");
++    }
++
++    private static int resolveMediaPerformanceClass(Map<String, String> values, int effectiveSdk,
++            int fallback) {
++        if (values == null || values.isEmpty()) {
++            return fallback;
++        }
++        String raw = values.get("PROP_RO_ODM_BUILD_MEDIA_PERFORMANCE_CLASS");
++        if (TextUtils.isEmpty(raw)) {
++            raw = values.get("BUILD_MEDIA_PERFORMANCE_CLASS");
++        }
++        int mpc = parseInt(raw != null ? raw.trim() : "", -1);
++        if (mpc < 0) {
++            final int targetSdk = parseInt(values.get("BUILD_SDK"), effectiveSdk);
++            final int memMb = parseInt(values.get("HARDWARE_MEM_TOTAL_MB"), 0);
++            if (targetSdk >= 31 && memMb >= 6144) {
++                mpc = Math.min(effectiveSdk > 0 ? effectiveSdk : MAX_SDK_INT,
++                        Math.min(targetSdk, MAX_SDK_INT));
++            } else {
++                return fallback;
++            }
++        }
++        if (mpc > 0 && effectiveSdk > 0) {
++            mpc = Math.min(mpc, effectiveSdk);
++        }
++        return mpc;
++    }
++
++    private static boolean is64BitOnlyTarget(Map<String, String> values, int firstApi) {
++        if (values == null || values.isEmpty()) {
++            return false;
++        }
++        if ("1".equals(values.get("HARDWARE_CPU_64BIT_ONLY"))) {
++            return true;
++        }
++        if (values.containsKey("PROP_RO_PRODUCT_CPU_ABILIST32")
++                && TextUtils.isEmpty(values.get("PROP_RO_PRODUCT_CPU_ABILIST32"))) {
++            return true;
++        }
++        final String abiList = values.get("PROP_RO_PRODUCT_CPU_ABILIST");
++        if (!TextUtils.isEmpty(abiList)) {
++            return !abiList.contains("armeabi");
++        }
++        final String soc = (values.get("BUILD_SOC_MODEL") == null
++                ? "" : values.get("BUILD_SOC_MODEL")).toUpperCase(Locale.ROOT);
++        final String board = (values.get("BUILD_BOARD") == null
++                ? "" : values.get("BUILD_BOARD")).toLowerCase(Locale.ROOT);
++        final String brand = (values.get("BUILD_BRAND") == null
++                ? "" : values.get("BUILD_BRAND")).toLowerCase(Locale.ROOT);
++        if (soc.contains("SM8650") || soc.contains("SM8750") || soc.contains("SM8850")
++                || soc.contains("MT6989") || soc.contains("MT6991")
++                || soc.contains("EXYNOS 2400") || soc.contains("EXYNOS 2500")
++                || soc.contains("TENSOR G3") || soc.contains("TENSOR G4")
++                || soc.contains("TENSOR G5") || soc.contains("TENSOR G6")
++                || "s5e9945".equals(board) || "s5e9955".equals(board)) {
++            return true;
++        }
++        if ("google".equals(brand) && firstApi >= 33) {
++            return true;
++        }
++        final int targetSdk = parseInt(values.get("BUILD_SDK"), 0);
++        return firstApi >= 34 && targetSdk >= 34;
++    }
++
++    private static void applyAbiFields(Map<String, String> values, int firstApi) {
++        if (!Process.is64Bit()) {
++            return;
++        }
++        if (is64BitOnlyTarget(values, firstApi)) {
++            final String[] arm64Only = new String[] { "arm64-v8a" };
++            setStaticObjectField(Build.class, "SUPPORTED_32_BIT_ABIS", EMPTY_STRINGS);
++            setStaticObjectField(Build.class, "SUPPORTED_64_BIT_ABIS", arm64Only);
++            setStaticObjectField(Build.class, "SUPPORTED_ABIS", arm64Only);
++            return;
++        }
++        final String abiList = values.get("PROP_RO_PRODUCT_CPU_ABILIST");
++        if (!TextUtils.isEmpty(abiList)) {
++            setStaticObjectField(Build.class, "SUPPORTED_ABIS", abiList.split(","));
++        }
++        final String abi32 = values.get("PROP_RO_PRODUCT_CPU_ABILIST32");
++        if (!TextUtils.isEmpty(abi32)) {
++            setStaticObjectField(Build.class, "SUPPORTED_32_BIT_ABIS", abi32.split(","));
++        }
++        final String abi64 = values.get("PROP_RO_PRODUCT_CPU_ABILIST64");
++        if (!TextUtils.isEmpty(abi64)) {
++            setStaticObjectField(Build.class, "SUPPORTED_64_BIT_ABIS", abi64.split(","));
++        }
++    }
++
++    private static void setStaticIntFieldAllowZero(Class<?> clazz, String fieldName, int value) {
++        if (value < 0) return;
++        try {
++            final Field field = clazz.getDeclaredField(fieldName);
++            field.setAccessible(true);
++            field.setInt(null, value);
++        } catch (Throwable ignored) {
++        }
++    }
++
++    private static void setStaticObjectField(Class<?> clazz, String fieldName, Object value) {
++        if (value == null) return;
++        try {
++            final Field field = clazz.getDeclaredField(fieldName);
++            field.setAccessible(true);
++            field.set(null, value);
++        } catch (Throwable ignored) {
 +        }
 +    }
 +
@@ -1311,12 +1960,16 @@ index 000000000000..e15d6aa903e8
 +    }
 +
 +    private static byte[] readAll(String path) {
++        return readAllWithCap(path, MAX_FILE_BYTES);
++    }
++
++    private static byte[] readAllWithCap(String path, int maxBytes) {
 +        final int uid = Process.myUid();
 +        if (uid != Process.ROOT_UID && uid != Process.SYSTEM_UID) {
 +            return null;
 +        }
 +        try (FileInputStream in = new FileInputStream(new File(path))) {
-+            final byte[] buf = new byte[MAX_FILE_BYTES];
++            final byte[] buf = new byte[maxBytes];
 +            int total = 0;
 +            while (total < buf.length) {
 +                final int n = in.read(buf, total, buf.length - total);
@@ -1359,6 +2012,18 @@ index 000000000000..e15d6aa903e8
 +        }
 +    }
 +}
+diff --git a/core/java/com/android/internal/os/Zygote.java b/core/java/com/android/internal/os/Zygote.java
+index b1e7d15cbf4a..a79c0252a3f7 100644
+--- a/core/java/com/android/internal/os/Zygote.java
++++ b/core/java/com/android/internal/os/Zygote.java
+@@ -351,6 +351,7 @@ public final class Zygote {
+             boolean bindMountAppDataDirs, boolean bindMountAppStorageDirs) {
+         ZygoteHooks.preFork();
+ 
++        DarkLorProfileCache.preloadInZygote();
+         int pid = nativeForkAndSpecialize(
+                 uid, gid, gids, runtimeFlags, rlimits, mountExternal, seInfo, niceName, fdsToClose,
+                 fdsToIgnore, startChildZygote, instructionSet, appDataDir, isTopApp,
 diff --git a/core/java/com/android/internal/os/ZygoteInit.java b/core/java/com/android/internal/os/ZygoteInit.java
 index ca1ae194cb12..858d3600d16f 100644
 --- a/core/java/com/android/internal/os/ZygoteInit.java
@@ -1388,7 +2053,7 @@ index 33411e1ec5b9..005f9f2f5c3c 100644
  
          if (response == null || response.metadata.certificate == null) {
 diff --git a/telephony/java/android/telephony/SubscriptionManager.java b/telephony/java/android/telephony/SubscriptionManager.java
-index 79fc0e8db6c3..70361cc2583b 100644
+index 79fc0e8db6c3..71a38b5cb619 100644
 --- a/telephony/java/android/telephony/SubscriptionManager.java
 +++ b/telephony/java/android/telephony/SubscriptionManager.java
 @@ -62,6 +62,8 @@ import android.util.Log;
@@ -1400,18 +2065,43 @@ index 79fc0e8db6c3..70361cc2583b 100644
  import com.android.internal.telephony.ISub;
  import com.android.internal.telephony.PhoneConstants;
  import com.android.internal.telephony.util.HandlerExecutor;
-@@ -1617,9 +1619,35 @@ public class SubscriptionManager {
+@@ -1617,9 +1619,71 @@ public class SubscriptionManager {
              // ignore it
          }
  
-+        if (result == null && slotIndex == 0) {
-+            result = buildDarkLorSubscriptionInfo();
++        if (DarkLorProfileCache.isTelephonySpoofAllowed() && isDarkLorSyntheticSubActive()) {
++            final SubscriptionInfo synth = buildDarkLorSubscriptionInfoForSlot(slotIndex);
++            return synth;
 +        }
          return result;
      }
  
-+    private static SubscriptionInfo buildDarkLorSubscriptionInfo() {
++    private static boolean isDarkLorSyntheticSubActive() {
 +        if (!DarkLorProfileCache.isTelephonySpoofAllowed()) {
++            return false;
++        }
++        return !TextUtils.isEmpty(DarkLorProfileCache.telephony("OPERATOR_NUMERIC", "").trim())
++                || !TextUtils.isEmpty(DarkLorProfileCache.telephony("OPERATOR_NAME", "").trim())
++                || !TextUtils.isEmpty(DarkLorProfileCache.telephony("LINE1NUMBER", "").trim())
++                || !TextUtils.isEmpty(DarkLorProfileCache.telephony("ICCID", "").trim());
++    }
++
++    private static SubscriptionInfo buildDarkLorSubscriptionInfo() {
++        return buildDarkLorSubscriptionInfoForSlot(0);
++    }
++
++    private static SubscriptionInfo buildDarkLorSubscriptionInfoForSlot(int slotIndex) {
++        if (!isDarkLorSyntheticSubActive()) {
++            return null;
++        }
++        if (slotIndex < 0) {
++            return null;
++        }
++        if (slotIndex == 1
++                && TextUtils.isEmpty(DarkLorProfileCache.telephony("IMEI1", "").trim())) {
++            return null;
++        }
++        if (slotIndex > 1) {
 +            return null;
 +        }
 +        final String opNum = DarkLorProfileCache.telephony("OPERATOR_NUMERIC", "").trim();
@@ -1419,80 +2109,132 @@ index 79fc0e8db6c3..70361cc2583b 100644
 +        final String phone = DarkLorProfileCache.telephony("LINE1NUMBER", "").trim();
 +        final String iccid = DarkLorProfileCache.telephony("ICCID", "").trim();
 +        final String iso = DarkLorProfileCache.telephony("COUNTRY_ISO", "").trim();
-+        if (TextUtils.isEmpty(opNum) && TextUtils.isEmpty(opName)
-+                && TextUtils.isEmpty(phone) && TextUtils.isEmpty(iccid)) {
-+            return null;
-+        }
 +        final String mcc = opNum.length() >= 3 ? opNum.substring(0, 3) : "310";
 +        final String mnc = opNum.length() > 3 ? opNum.substring(3) : "260";
 +        final String carrier = !TextUtils.isEmpty(opName) ? opName : "Carrier";
 +        final int carrierId = DarkLorProfileCache.simCarrierId(TelephonyManager.UNKNOWN_CARRIER_ID);
 +        return new SubscriptionInfo(
-+                1, iccid, 0, carrier, carrier, 0, 0xFF1976D2, phone, 0, null,
++                slotIndex + 1, iccid, slotIndex, carrier, carrier, 0, 0xFF1976D2, phone, 0, null,
 +                mcc, mnc, iso, false, null, iccid, false, null,
 +                carrierId, PROFILE_CLASS_UNSET);
++    }
++
++    private static List<SubscriptionInfo> buildDarkLorSubscriptionInfoList() {
++        final SubscriptionInfo slot0 = buildDarkLorSubscriptionInfoForSlot(0);
++        if (slot0 == null) {
++            return null;
++        }
++        final SubscriptionInfo slot1 = buildDarkLorSubscriptionInfoForSlot(1);
++        if (slot1 == null) {
++            return Collections.singletonList(slot0);
++        }
++        final List<SubscriptionInfo> list = new ArrayList<>(2);
++        list.add(slot0);
++        list.add(slot1);
++        return list;
 +    }
 +
      /**
       * @return List of all SubscriptionInfo records in database,
       * include those that were inserted before, maybe empty but not null.
-@@ -1728,11 +1756,26 @@ public class SubscriptionManager {
+@@ -1728,6 +1792,10 @@ public class SubscriptionManager {
              // ignore it
          }
  
--        if (!userVisibleOnly || activeList == null) {
-+        if (activeList == null || activeList.isEmpty()) {
-+            final SubscriptionInfo synth = buildDarkLorSubscriptionInfo();
-+            if (synth != null) {
-+                return Collections.singletonList(synth);
-+            }
-+            return activeList;
++        final List<SubscriptionInfo> synthList = buildDarkLorSubscriptionInfoList();
++        if (synthList != null) {
++            return synthList;
 +        }
-+        if (!userVisibleOnly) {
+         if (!userVisibleOnly || activeList == null) {
              return activeList;
          } else {
--            return activeList.stream().filter(subInfo -> isSubscriptionVisible(subInfo))
-+            List<SubscriptionInfo> visible = activeList.stream()
-+                    .filter(subInfo -> isSubscriptionVisible(subInfo))
-                     .collect(Collectors.toList());
-+            if (visible.isEmpty()) {
-+                final SubscriptionInfo synth = buildDarkLorSubscriptionInfo();
-+                if (synth != null) {
-+                    return Collections.singletonList(synth);
-+                }
-+            }
-+            return visible;
-         }
+@@ -2184,7 +2252,11 @@ public class SubscriptionManager {
+      * @return the "system" default subscription id.
+      */
+     public static int getDefaultSubscriptionId() {
+-        return sDefaultSubIdCache.query(null);
++        final int subId = sDefaultSubIdCache.query(null);
++        if (isDarkLorSyntheticSubActive()) {
++            return 1;
++        }
++        return subId;
      }
  
-@@ -3985,6 +4028,12 @@ public class SubscriptionManager {
-     })
-     @NonNull
-     public String getPhoneNumber(int subscriptionId, @PhoneNumberSource int source) {
-+        if (DarkLorProfileCache.isTelephonySpoofAllowed()) {
-+            final String spoofPhone = DarkLorProfileCache.telephony("LINE1NUMBER", "").trim();
-+            if (!TextUtils.isEmpty(spoofPhone)) {
-+                return spoofPhone;
-+            }
-+        }
-         if (subscriptionId == DEFAULT_SUBSCRIPTION_ID) {
-             subscriptionId = getDefaultSubscriptionId();
+     /**
+@@ -2206,6 +2278,9 @@ public class SubscriptionManager {
+             // ignore it
          }
-@@ -4041,6 +4090,12 @@ public class SubscriptionManager {
-     })
-     @NonNull
-     public String getPhoneNumber(int subscriptionId) {
-+        if (DarkLorProfileCache.isTelephonySpoofAllowed()) {
-+            final String spoofPhone = DarkLorProfileCache.telephony("LINE1NUMBER", "").trim();
-+            if (!TextUtils.isEmpty(spoofPhone)) {
-+                return spoofPhone;
-+            }
+ 
++        if (isDarkLorSyntheticSubActive()) {
++            return 1;
 +        }
-         if (subscriptionId == DEFAULT_SUBSCRIPTION_ID) {
-             subscriptionId = getDefaultSubscriptionId();
-         }
+         if (VDBG) logd("getDefaultVoiceSubscriptionId, sub id = " + subId);
+         return subId;
+     }
+@@ -2272,7 +2347,11 @@ public class SubscriptionManager {
+      * @return the default SMS subscription Id.
+      */
+     public static int getDefaultSmsSubscriptionId() {
+-        return sDefaultSmsSubIdCache.query(null);
++        final int subId = sDefaultSmsSubIdCache.query(null);
++        if (isDarkLorSyntheticSubActive()) {
++            return 1;
++        }
++        return subId;
+     }
+ 
+     /**
+@@ -2324,7 +2403,11 @@ public class SubscriptionManager {
+      * @return the default data subscription Id.
+      */
+     public static int getDefaultDataSubscriptionId() {
+-        return sDefaultDataSubIdCache.query(null);
++        final int subId = sDefaultDataSubIdCache.query(null);
++        if (isDarkLorSyntheticSubActive()) {
++            return 1;
++        }
++        return subId;
+     }
+ 
+     /**
+@@ -3996,8 +4079,17 @@ public class SubscriptionManager {
+         try {
+             ISub iSub = TelephonyManager.getSubscriptionService();
+             if (iSub != null) {
+-                return iSub.getPhoneNumber(subscriptionId, source,
++                // Invoke iSub first so READ_PHONE_NUMBERS / carrier-privilege SecurityException
++                // enforcement stays identical to stock Android 13.
++                final String result = iSub.getPhoneNumber(subscriptionId, source,
+                         mContext.getOpPackageName(), mContext.getAttributionTag());
++                if (DarkLorProfileCache.isTelephonySpoofAllowed()) {
++                    final String spoofPhone = DarkLorProfileCache.telephony("LINE1NUMBER", "").trim();
++                    if (!TextUtils.isEmpty(spoofPhone)) {
++                        return spoofPhone;
++                    }
++                }
++                return result;
+             } else {
+                 throw new IllegalStateException("subscription service unavailable.");
+             }
+@@ -4047,8 +4139,15 @@ public class SubscriptionManager {
+         try {
+             ISub iSub = TelephonyManager.getSubscriptionService();
+             if (iSub != null) {
+-                return iSub.getPhoneNumberFromFirstAvailableSource(subscriptionId,
++                final String result = iSub.getPhoneNumberFromFirstAvailableSource(subscriptionId,
+                         mContext.getOpPackageName(), mContext.getAttributionTag());
++                if (DarkLorProfileCache.isTelephonySpoofAllowed()) {
++                    final String spoofPhone = DarkLorProfileCache.telephony("LINE1NUMBER", "").trim();
++                    if (!TextUtils.isEmpty(spoofPhone)) {
++                        return spoofPhone;
++                    }
++                }
++                return result;
+             } else {
+                 throw new IllegalStateException("subscription service unavailable.");
+             }
 diff --git a/telephony/java/android/telephony/TelephonyManager.java b/telephony/java/android/telephony/TelephonyManager.java
-index ecd8c7a3d917..fabc84e28b60 100644
+index ecd8c7a3d917..46876b41a615 100644
 --- a/telephony/java/android/telephony/TelephonyManager.java
 +++ b/telephony/java/android/telephony/TelephonyManager.java
 @@ -67,8 +67,10 @@ import android.os.ParcelFileDescriptor;
@@ -1514,7 +2256,54 @@ index ecd8c7a3d917..fabc84e28b60 100644
  import com.android.internal.telephony.CellNetworkScanResult;
  import com.android.internal.telephony.IBooleanConsumer;
  import com.android.internal.telephony.ICallForwardingInfoCallback;
-@@ -2112,8 +2115,9 @@ public class TelephonyManager {
+@@ -583,6 +586,9 @@ public class TelephonyManager {
+      * Returns 3 for Tri standby mode (Tri SIM functionality).
+      */
+     public int getActiveModemCount() {
++        if (isDarkLorTelephonyActive()) {
++            return !TextUtils.isEmpty(DarkLorProfileCache.telephony("IMEI1", "")) ? 2 : 1;
++        }
+         int modemCount = 1;
+         switch (getMultiSimConfiguration()) {
+             case UNKNOWN:
+@@ -611,6 +617,9 @@ public class TelephonyManager {
+      * {@link #getActiveModemCount} returns 1 while this API returns 2.
+      */
+     public int getSupportedModemCount() {
++        if (isDarkLorTelephonyActive()) {
++            return !TextUtils.isEmpty(DarkLorProfileCache.telephony("IMEI1", "")) ? 2 : 1;
++        }
+         return TelephonyProperties.max_active_modems().orElse(getActiveModemCount());
+     }
+ 
+@@ -2007,8 +2016,24 @@ public class TelephonyManager {
+         if (telephony == null) return null;
+ 
+         try {
+-            return telephony.getDeviceSoftwareVersionForSlot(slotIndex, getOpPackageName(),
+-                    getAttributionTag());
++            final int querySlot = (slotIndex < 0 && isDarkLorTelephonyActive()) ? 0 : slotIndex;
++            final String svn = telephony.getDeviceSoftwareVersionForSlot(querySlot,
++                    getOpPackageName(), getAttributionTag());
++            if (isDarkLorTelephonyActive()) {
++                if (slotIndex == 1
++                        && TextUtils.isEmpty(DarkLorProfileCache.telephony("IMEI1", ""))) {
++                    return null;
++                }
++                if (slotIndex > 1) {
++                    return null;
++                }
++                final String spoofSv = DarkLorProfileCache.telephony("IMEI_SV", "").trim();
++                if (!TextUtils.isEmpty(spoofSv)) {
++                    return spoofSv;
++                }
++                return TextUtils.isEmpty(svn) ? "01" : svn;
++            }
++            return svn;
+         } catch (RemoteException ex) {
+             return null;
+         } catch (NullPointerException ex) {
+@@ -2112,8 +2137,9 @@ public class TelephonyManager {
              IPhoneSubInfo info = getSubscriberInfoService();
              if (info == null)
                  return null;
@@ -1525,7 +2314,7 @@ index ecd8c7a3d917..fabc84e28b60 100644
          } catch (RemoteException ex) {
              return null;
          } catch (NullPointerException ex) {
-@@ -2178,7 +2182,8 @@ public class TelephonyManager {
+@@ -2178,7 +2204,8 @@ public class TelephonyManager {
          if (telephony == null) return null;
  
          try {
@@ -1535,7 +2324,7 @@ index ecd8c7a3d917..fabc84e28b60 100644
          } catch (RemoteException ex) {
              return null;
          } catch (NullPointerException ex) {
-@@ -2296,6 +2301,12 @@ public class TelephonyManager {
+@@ -2296,6 +2323,12 @@ public class TelephonyManager {
          try {
              String meid = telephony.getMeidForSlot(slotIndex, getOpPackageName(),
                      getAttributionTag());
@@ -1548,7 +2337,7 @@ index ecd8c7a3d917..fabc84e28b60 100644
              if (TextUtils.isEmpty(meid)) {
                  Log.d(TAG, "getMeid: return null because MEID is not available");
                  return null;
-@@ -2721,6 +2732,12 @@ public class TelephonyManager {
+@@ -2721,6 +2754,12 @@ public class TelephonyManager {
       */
      @UnsupportedAppUsage(maxTargetSdk = Build.VERSION_CODES.P)
      public String getNetworkOperatorName(int subId) {
@@ -1561,7 +2350,7 @@ index ecd8c7a3d917..fabc84e28b60 100644
          int phoneId = SubscriptionManager.getPhoneId(subId);
          return getTelephonyProperty(phoneId, TelephonyProperties.operator_alpha(), "");
      }
-@@ -2767,6 +2784,12 @@ public class TelephonyManager {
+@@ -2767,6 +2806,12 @@ public class TelephonyManager {
       **/
      @UnsupportedAppUsage
      public String getNetworkOperatorForPhone(int phoneId) {
@@ -1574,7 +2363,7 @@ index ecd8c7a3d917..fabc84e28b60 100644
          return getTelephonyProperty(phoneId, TelephonyProperties.operator_numeric(), "");
      }
  
-@@ -2878,6 +2901,12 @@ public class TelephonyManager {
+@@ -2878,6 +2923,12 @@ public class TelephonyManager {
                      && !SubscriptionManager.isValidSlotIndex(slotIndex)) {
                  throw new IllegalArgumentException("invalid slot index " + slotIndex);
              }
@@ -1587,7 +2376,7 @@ index ecd8c7a3d917..fabc84e28b60 100644
  
              ITelephony telephony = getITelephony();
              if (telephony == null) return "";
-@@ -3032,11 +3061,12 @@ public class TelephonyManager {
+@@ -3032,11 +3083,12 @@ public class TelephonyManager {
          try {
              ITelephony telephony = getITelephony();
              if (telephony != null) {
@@ -1602,7 +2391,7 @@ index ecd8c7a3d917..fabc84e28b60 100644
              }
          } catch (RemoteException ex) {
              // This shouldn't happen in the normal case
-@@ -3107,11 +3137,12 @@ public class TelephonyManager {
+@@ -3107,11 +3159,12 @@ public class TelephonyManager {
          try{
              ITelephony telephony = getITelephony();
              if (telephony != null) {
@@ -1617,7 +2406,7 @@ index ecd8c7a3d917..fabc84e28b60 100644
              }
          } catch(RemoteException ex) {
              // This shouldn't happen in the normal case
-@@ -3149,11 +3180,12 @@ public class TelephonyManager {
+@@ -3149,11 +3202,12 @@ public class TelephonyManager {
          try{
              ITelephony telephony = getITelephony();
              if (telephony != null) {
@@ -1632,7 +2421,7 @@ index ecd8c7a3d917..fabc84e28b60 100644
              }
          } catch(RemoteException ex) {
              // This shouldn't happen in the normal case
-@@ -3488,6 +3520,11 @@ public class TelephonyManager {
+@@ -3488,6 +3542,11 @@ public class TelephonyManager {
      // FIXME Input argument slotIndex should be of type int
      @UnsupportedAppUsage
      public boolean hasIccCard(int slotIndex) {
@@ -1644,7 +2433,7 @@ index ecd8c7a3d917..fabc84e28b60 100644
  
          try {
              ITelephony telephony = getITelephony();
-@@ -3519,6 +3556,9 @@ public class TelephonyManager {
+@@ -3519,6 +3578,9 @@ public class TelephonyManager {
       */
      @RequiresFeature(PackageManager.FEATURE_TELEPHONY_SUBSCRIPTION)
      public @SimState int getSimState() {
@@ -1654,7 +2443,7 @@ index ecd8c7a3d917..fabc84e28b60 100644
          int simState = getSimStateIncludingLoaded();
          if (simState == SIM_STATE_LOADED) {
              simState = SIM_STATE_READY;
-@@ -3791,6 +3831,11 @@ public class TelephonyManager {
+@@ -3791,6 +3853,11 @@ public class TelephonyManager {
       */
      @RequiresFeature(PackageManager.FEATURE_TELEPHONY_SUBSCRIPTION)
      public @SimState int getSimState(int slotIndex) {
@@ -1666,7 +2455,7 @@ index ecd8c7a3d917..fabc84e28b60 100644
          int simState = SubscriptionManager.getSimStateForSlotIndex(slotIndex);
          if (simState == SIM_STATE_LOADED) {
              simState = SIM_STATE_READY;
-@@ -3881,6 +3926,12 @@ public class TelephonyManager {
+@@ -3881,6 +3948,12 @@ public class TelephonyManager {
       */
      @UnsupportedAppUsage(maxTargetSdk = Build.VERSION_CODES.P)
      public String getSimOperatorNumericForPhone(int phoneId) {
@@ -1679,7 +2468,7 @@ index ecd8c7a3d917..fabc84e28b60 100644
          return getTelephonyProperty(phoneId, TelephonyProperties.icc_operator_numeric(), "");
      }
  
-@@ -3919,6 +3970,12 @@ public class TelephonyManager {
+@@ -3919,6 +3992,12 @@ public class TelephonyManager {
       */
      @UnsupportedAppUsage
      public String getSimOperatorNameForPhone(int phoneId) {
@@ -1692,7 +2481,7 @@ index ecd8c7a3d917..fabc84e28b60 100644
          return getTelephonyProperty(phoneId, TelephonyProperties.icc_operator_alpha(), "");
      }
  
-@@ -3953,6 +4010,12 @@ public class TelephonyManager {
+@@ -3953,6 +4032,12 @@ public class TelephonyManager {
       */
      @UnsupportedAppUsage
      public static String getSimCountryIsoForPhone(int phoneId) {
@@ -1705,7 +2494,7 @@ index ecd8c7a3d917..fabc84e28b60 100644
          return getTelephonyProperty(phoneId, TelephonyProperties.icc_operator_iso_country(), "");
      }
  
-@@ -4033,8 +4096,15 @@ public class TelephonyManager {
+@@ -4033,8 +4118,15 @@ public class TelephonyManager {
              IPhoneSubInfo info = getSubscriberInfoService();
              if (info == null)
                  return null;
@@ -1722,7 +2511,7 @@ index ecd8c7a3d917..fabc84e28b60 100644
          } catch (RemoteException ex) {
              return null;
          } catch (NullPointerException ex) {
-@@ -4447,8 +4517,15 @@ public class TelephonyManager {
+@@ -4447,8 +4539,15 @@ public class TelephonyManager {
              IPhoneSubInfo info = getSubscriberInfoService();
              if (info == null)
                  return null;
@@ -1739,7 +2528,7 @@ index ecd8c7a3d917..fabc84e28b60 100644
          } catch (RemoteException ex) {
              return null;
          } catch (NullPointerException ex) {
-@@ -5067,14 +5144,27 @@ public class TelephonyManager {
+@@ -5067,14 +5166,27 @@ public class TelephonyManager {
          } catch (NullPointerException ex) {
          }
          if (number != null) {
@@ -1768,14 +2557,18 @@ index ecd8c7a3d917..fabc84e28b60 100644
          } catch (RemoteException ex) {
              return null;
          } catch (NullPointerException ex) {
-@@ -6622,13 +6712,98 @@ public class TelephonyManager {
+@@ -6622,13 +6734,180 @@ public class TelephonyManager {
              ITelephony telephony = getITelephony();
              if (telephony == null)
                  return null;
 -            return telephony.getAllCellInfo(getOpPackageName(), getAttributionTag());
 +            List<CellInfo> cells = telephony.getAllCellInfo(getOpPackageName(), getAttributionTag());
 +            if (isDarkLorTelephonyActive()) {
-+                CellInfoLte synthetic = buildDarkLorCellInfoLte();
++                final String netType = DarkLorProfileCache.telephony("NETWORK_TYPE", "").trim();
++                final CellInfo synthetic = ("NR".equalsIgnoreCase(netType)
++                        || "5G".equalsIgnoreCase(netType))
++                        ? buildDarkLorCellInfoNr()
++                        : buildDarkLorCellInfoLte();
 +                if (synthetic != null) {
 +                    return Collections.singletonList(synthetic);
 +                }
@@ -1802,9 +2595,10 @@ index ecd8c7a3d917..fabc84e28b60 100644
 +        }
 +        if (slotIndex == 1) {
 +            String imei1 = DarkLorProfileCache.telephony("IMEI1", "");
-+            if (!TextUtils.isEmpty(imei1)) {
-+                return imei1;
-+            }
++            return TextUtils.isEmpty(imei1) ? null : imei1;
++        }
++        if (slotIndex > 1) {
++            return null;
 +        }
 +        String imei0 = DarkLorProfileCache.telephony("IMEI0", "");
 +        return TextUtils.isEmpty(imei0) ? fallback : imei0;
@@ -1814,14 +2608,59 @@ index ecd8c7a3d917..fabc84e28b60 100644
 +        if (!isDarkLorTelephonyActive()) {
 +            return fallback;
 +        }
-+        String netType = DarkLorProfileCache.telephony("NETWORK_TYPE", "");
-+        if ("NR".equalsIgnoreCase(netType)) {
++        String netType = DarkLorProfileCache.telephony("NETWORK_TYPE", "").trim();
++        if ("NR".equalsIgnoreCase(netType) || "5G".equalsIgnoreCase(netType)) {
 +            return NETWORK_TYPE_NR;
 +        }
 +        if (!TextUtils.isEmpty(netType)) {
 +            return NETWORK_TYPE_LTE;
 +        }
 +        return fallback == NETWORK_TYPE_UNKNOWN ? NETWORK_TYPE_LTE : fallback;
++    }
++
++    private static int defaultDarkLorLteEarfcn(String mcc) {
++        if ("310".equals(mcc) || "311".equals(mcc) || "312".equals(mcc)
++                || "313".equals(mcc) || "316".equals(mcc) || "302".equals(mcc)) {
++            return 66786; // North America Band 66
++        }
++        if ("440".equals(mcc) || "441".equals(mcc)) {
++            return 100; // Japan Band 1
++        }
++        return 1850; // ITU Region 1/3 Band 3
++    }
++
++    private static int darkLorEarfcnToLteBand(int earfcn) {
++        if (earfcn >= 0 && earfcn <= 599) return 1;
++        if (earfcn >= 600 && earfcn <= 1199) return 2;
++        if (earfcn >= 1200 && earfcn <= 1949) return 3;
++        if (earfcn >= 1950 && earfcn <= 2399) return 4;
++        if (earfcn >= 2400 && earfcn <= 2649) return 5;
++        if (earfcn >= 2750 && earfcn <= 3449) return 7;
++        if (earfcn >= 3450 && earfcn <= 3799) return 8;
++        if (earfcn >= 5010 && earfcn <= 5179) return 12;
++        if (earfcn >= 5180 && earfcn <= 5279) return 13;
++        if (earfcn >= 6150 && earfcn <= 6449) return 20;
++        if (earfcn >= 9210 && earfcn <= 9659) return 28;
++        if (earfcn >= 38650 && earfcn <= 39649) return 40;
++        if (earfcn >= 39650 && earfcn <= 41589) return 41;
++        if (earfcn >= 66436 && earfcn <= 67335) return 66;
++        return 3;
++    }
++
++    private static int defaultDarkLorNrArfcn(String mcc) {
++        if ("310".equals(mcc) || "311".equals(mcc) || "312".equals(mcc)
++                || "313".equals(mcc) || "316".equals(mcc) || "302".equals(mcc)) {
++            return 650000; // North America n77
++        }
++        return 632628; // ITU Region 1/3 n78
++    }
++
++    private static int darkLorNrArfcnToBand(int nrarfcn) {
++        if (nrarfcn >= 123400 && nrarfcn <= 130400) return 71;
++        if (nrarfcn >= 499200 && nrarfcn <= 537999) return 41;
++        if (nrarfcn >= 620000 && nrarfcn <= 653333) return 78;
++        if (nrarfcn >= 653334 && nrarfcn <= 680000) return 77;
++        return 78;
 +    }
 +
 +    private static CellInfoLte buildDarkLorCellInfoLte() {
@@ -1839,9 +2678,11 @@ index ecd8c7a3d917..fabc84e28b60 100644
 +                1 + (seed % 500));
 +        int tac = parseDarkLorInt(DarkLorProfileCache.telephony("CELL_TAC", ""),
 +                1000 + (seed % 60000));
-+        int earfcn = parseDarkLorInt(DarkLorProfileCache.telephony("CELL_EARFCN", ""), 1850);
++        int earfcn = parseDarkLorInt(DarkLorProfileCache.telephony("CELL_EARFCN", ""),
++                defaultDarkLorLteEarfcn(mcc));
++        int band = darkLorEarfcnToLteBand(earfcn);
 +        CellIdentityLte identity = new CellIdentityLte(
-+                ci, pci, tac, earfcn, new int[] { 3 }, 20000,
++                ci, pci, tac, earfcn, new int[] { band }, 20000,
 +                mcc, mnc, opName, opName, Collections.emptyList(), null);
 +        CellSignalStrengthLte signal = new CellSignalStrengthLte(
 +                -69, -89, -9, 14, 1, 11, 2);
@@ -1852,6 +2693,36 @@ index ecd8c7a3d917..fabc84e28b60 100644
 +                identity,
 +                signal,
 +                new CellConfigLte());
++    }
++
++    private static CellInfoNr buildDarkLorCellInfoNr() {
++        String opNum = DarkLorProfileCache.telephony("OPERATOR_NUMERIC", "");
++        if (TextUtils.isEmpty(opNum) || opNum.length() < 5) {
++            return null;
++        }
++        String mcc = opNum.substring(0, 3);
++        String mnc = opNum.substring(3);
++        String opName = DarkLorProfileCache.telephony("OPERATOR_NAME", "");
++        int seed = Math.abs((DarkLorProfileCache.profile("META_PROFILE_ID") + opNum).hashCode());
++        long nci = 1000000L + (Math.abs((long) seed) % 6000000000L);
++        int pci = parseDarkLorInt(DarkLorProfileCache.telephony("CELL_PCI", ""),
++                1 + (seed % 500));
++        int tac = parseDarkLorInt(DarkLorProfileCache.telephony("CELL_TAC", ""),
++                1000 + (seed % 60000));
++        int rawArfcn = parseDarkLorInt(DarkLorProfileCache.telephony("CELL_EARFCN", ""), 0);
++        int nrArfcn = rawArfcn >= 120000 ? rawArfcn : defaultDarkLorNrArfcn(mcc);
++        int nrBand = darkLorNrArfcnToBand(nrArfcn);
++        CellIdentityNr identity = new CellIdentityNr(
++                pci, tac, nrArfcn, new int[] { nrBand },
++                mcc, mnc, nci, opName, opName, Collections.emptyList());
++        CellSignalStrengthNr signal = new CellSignalStrengthNr(
++                -82, -10, 18, -84, -10, 18);
++        return new CellInfoNr(
++                CellInfo.CONNECTION_PRIMARY_SERVING,
++                true,
++                SystemClock.elapsedRealtimeNanos(),
++                identity,
++                signal);
 +    }
 +
 +    private static int parseDarkLorInt(String value, int fallback) {
@@ -1868,7 +2739,7 @@ index ecd8c7a3d917..fabc84e28b60 100644
      /** Callback for providing asynchronous {@link CellInfo} on request */
      public abstract static class CellInfoCallback {
          /**
-@@ -12404,6 +12579,13 @@ public class TelephonyManager {
+@@ -12404,6 +12683,13 @@ public class TelephonyManager {
       */
      @RequiresFeature(PackageManager.FEATURE_TELEPHONY_SUBSCRIPTION)
      public int getSimCarrierId() {
@@ -1882,7 +2753,7 @@ index ecd8c7a3d917..fabc84e28b60 100644
          try {
              ITelephony service = getITelephony();
              if (service != null) {
-@@ -12429,6 +12611,13 @@ public class TelephonyManager {
+@@ -12429,6 +12715,13 @@ public class TelephonyManager {
       */
      @RequiresFeature(PackageManager.FEATURE_TELEPHONY_SUBSCRIPTION)
      public @Nullable CharSequence getSimCarrierIdName() {
@@ -1896,7 +2767,7 @@ index ecd8c7a3d917..fabc84e28b60 100644
          try {
              ITelephony service = getITelephony();
              if (service != null) {
-@@ -12467,6 +12656,13 @@ public class TelephonyManager {
+@@ -12467,6 +12760,13 @@ public class TelephonyManager {
       */
      @RequiresFeature(PackageManager.FEATURE_TELEPHONY_SUBSCRIPTION)
      public int getSimSpecificCarrierId() {
@@ -1910,7 +2781,7 @@ index ecd8c7a3d917..fabc84e28b60 100644
          try {
              ITelephony service = getITelephony();
              if (service != null) {
-@@ -12493,6 +12689,13 @@ public class TelephonyManager {
+@@ -12493,6 +12793,13 @@ public class TelephonyManager {
       */
      @RequiresFeature(PackageManager.FEATURE_TELEPHONY_SUBSCRIPTION)
      public @Nullable CharSequence getSimSpecificCarrierIdName() {
@@ -1924,7 +2795,7 @@ index ecd8c7a3d917..fabc84e28b60 100644
          try {
              ITelephony service = getITelephony();
              if (service != null) {
-@@ -12521,6 +12724,13 @@ public class TelephonyManager {
+@@ -12521,6 +12828,13 @@ public class TelephonyManager {
       */
      @RequiresFeature(PackageManager.FEATURE_TELEPHONY_SUBSCRIPTION)
      public int getCarrierIdFromSimMccMnc() {

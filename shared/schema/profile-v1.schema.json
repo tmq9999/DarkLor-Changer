@@ -7,8 +7,10 @@
   "required": ["meta", "build", "hardware", "telephony", "network", "location", "identifiers", "battery"],
   "definitions": {
     "hex16": { "type": "string", "pattern": "^[0-9a-fA-F]{16}$" },
+    "optHex16": { "type": "string", "pattern": "^([0-9a-fA-F]{16})?$" },
     "hex32": { "type": "string", "pattern": "^[0-9a-fA-F]{32}$" },
     "hex64": { "type": "string", "pattern": "^[0-9a-fA-F]{64}$" },
+    "optHex64": { "type": "string", "pattern": "^([0-9a-fA-F]{64})?$" },
     "uuid": { "type": "string", "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-5][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$" },
     "mac": { "type": "string", "pattern": "^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$" },
     "iso3166": { "type": "string", "pattern": "^[a-z]{2}$" },
@@ -28,7 +30,8 @@
         "preset_name": { "$ref": "#/definitions/nonEmpty" },
         "widevine_seed": { "$ref": "#/definitions/hex64" },
         "boot_id": { "$ref": "#/definitions/uuid" },
-        "verified_boot_hash": { "$ref": "#/definitions/hex64" }
+        "verified_boot_hash": { "$ref": "#/definitions/hex64" },
+        "verified_boot_key": { "$ref": "#/definitions/optHex64" }
       }
     },
     "build": {
@@ -58,6 +61,7 @@
         "sdk": { "type": "integer", "minimum": 21, "maximum": 40 },
         "sdk_spoof_mode": { "enum": ["strict_match", "downward_full", "upward_safe", "pin_a13"] },
         "native_sdk_prop_packages": { "type": "array", "items": { "$ref": "#/definitions/nonEmpty" }, "uniqueItems": true },
+        "java_sdk_allowlist": { "type": "array", "items": { "$ref": "#/definitions/nonEmpty" }, "uniqueItems": true },
         "first_api_level": { "type": "integer", "minimum": 21, "maximum": 40 },
         "security_patch": { "$ref": "#/definitions/date" },
         "build_id": { "$ref": "#/definitions/nonEmpty" },
@@ -65,10 +69,14 @@
         "incremental": { "$ref": "#/definitions/nonEmpty" },
         "description": { "$ref": "#/definitions/nonEmpty" },
         "flavor": { "$ref": "#/definitions/nonEmpty" },
+        "user": { "type": "string" },
+        "type": { "type": "string" },
+        "tags": { "type": "string" },
+        "client_id_base": { "type": "string" },
         "host": { "$ref": "#/definitions/nonEmpty" },
         "date": { "$ref": "#/definitions/nonEmpty" },
         "date_utc": { "type": "string", "pattern": "^[0-9]+$" },
-        "fingerprint": { "type": "string", "pattern": "^[^\\n\\r]+:[^\\n\\r]+:[^\\n\\r]+/[A-Za-z0-9._-]+:[^\\n\\r]+/[^\\n\\r]+$" }
+        "fingerprint": { "type": "string", "pattern": "^[^/\\n\\r]+/[^/\\n\\r]+/[^:\\n\\r]+:[^/\\n\\r]+/[^/\\n\\r]+/[^:\\n\\r]+:[^/\\n\\r]+/[^\\n\\r]+$" }
       }
     },
     "hardware": {
@@ -84,8 +92,22 @@
         "cpu_hardware": { "$ref": "#/definitions/nonEmpty" },
         "cpu_model_name": { "$ref": "#/definitions/nonEmpty" },
         "cpu_abi_features": { "$ref": "#/definitions/nonEmpty" },
+        "cpu_implementer": { "type": "string" },
+        "cpu_part_little": { "type": "string" },
+        "cpu_part_big": { "type": "string" },
+        "cpu_part_prime": { "type": "string" },
+        "cpu_variant": { "type": "string" },
+        "cpu_revision": { "type": "string" },
+        "cpu_features": { "type": "string" },
+        "cpu_max_freq_little_khz": { "type": "integer", "minimum": 0, "maximum": 10000000 },
+        "cpu_max_freq_big_khz": { "type": "integer", "minimum": 0, "maximum": 10000000 },
+        "cpu_max_freq_prime_khz": { "type": "integer", "minimum": 0, "maximum": 10000000 },
+        "soc_family": { "type": "string" },
+        "soc_machine": { "type": "string" },
+        "soc_revision": { "type": "string" },
         "soc_id": { "$ref": "#/definitions/nonEmpty" },
-        "mem_total_mb": { "type": "integer", "minimum": 512, "maximum": 1048576 },
+        "mem_total_mb": { "type": "integer", "minimum": 0, "maximum": 1048576 },
+        "storage_total_gb": { "type": "integer", "minimum": 0, "maximum": 16384 },
         "kernel_release": { "$ref": "#/definitions/nonEmpty" },
         "kernel_version": { "$ref": "#/definitions/nonEmpty" },
         "gl_vendor": { "$ref": "#/definitions/nonEmpty" },
@@ -94,7 +116,13 @@
         "vk_vendor_id": { "type": "string", "pattern": "^0x[0-9a-fA-F]{4,8}$" },
         "vk_device_id": { "type": "string", "pattern": "^0x[0-9a-fA-F]{4,8}$" },
         "vk_device_name": { "$ref": "#/definitions/nonEmpty" },
-        "sensor_vendor_map": { "type": "object", "minProperties": 1, "additionalProperties": { "$ref": "#/definitions/nonEmpty" } }
+        "hw_egl": { "type": "string" },
+        "hw_vulkan": { "type": "string" },
+        "hw_gralloc": { "type": "string" },
+        "hw_keystore": { "type": "string" },
+        "sensor_default_vendor": { "type": "string" },
+        "sensor_vendor_map": { "type": "object", "additionalProperties": { "$ref": "#/definitions/nonEmpty" } },
+        "sensor_name_map": { "type": "object", "additionalProperties": { "$ref": "#/definitions/nonEmpty" } }
       }
     },
     "telephony": {
@@ -108,12 +136,14 @@
         "enabled": { "type": "boolean" },
         "sim_count": { "type": "integer", "enum": [1, 2] },
         "imei0": { "type": "string", "pattern": "^[0-9]{14,16}$" },
-        "imei1": { "type": "string", "pattern": "^[0-9]{14,16}$" },
-        "meid": { "type": "string", "pattern": "^[0-9A-Fa-f]{14}$" },
+        "imei1": { "type": "string", "pattern": "^([0-9]{14,16})?$" },
+        "imei_sv": { "type": "string", "pattern": "^([0-9]{2})?$" },
+        "meid": { "type": "string", "pattern": "^([0-9A-Fa-f]{14})?$" },
         "imsi": { "type": "string", "pattern": "^[0-9]{14,15}$" },
         "iccid": { "type": "string", "pattern": "^[0-9]{18,22}$" },
-        "eid": { "type": "string", "pattern": "^[0-9]{32}$" },
-        "phone_number": { "type": "string", "pattern": "^\\+[0-9]{7,15}$" },
+        "eid": { "type": "string", "pattern": "^([0-9]{32})?$" },
+        "gid1": { "type": "string", "pattern": "^([0-9A-Fa-f]{1,16})?$" },
+        "phone_number": { "type": "string", "pattern": "^(\\+[0-9]{7,15})?$" },
         "sim_country_iso": { "$ref": "#/definitions/iso3166" },
         "sim_operator_numeric": { "$ref": "#/definitions/mccmnc" },
         "sim_operator_name": { "$ref": "#/definitions/nonEmpty" },
@@ -121,10 +151,12 @@
         "net_operator_numeric": { "$ref": "#/definitions/mccmnc" },
         "net_operator_name": { "$ref": "#/definitions/nonEmpty" },
         "network_type": { "enum": ["LTE", "NR"] },
-        "cell_tac": { "type": "integer", "minimum": 1, "maximum": 65535 },
-        "cell_ci": { "type": "integer", "minimum": 1, "maximum": 268435455 },
-        "cell_pci": { "type": "integer", "minimum": 0, "maximum": 503 },
-        "cell_earfcn": { "type": "integer", "minimum": 0, "maximum": 262143 }
+        "ril_impl": { "type": "string" },
+        "carrier_id": { "type": "integer", "minimum": -1, "maximum": 1000000 },
+        "cell_tac": { "type": "integer", "minimum": 0, "maximum": 16777215 },
+        "cell_ci": { "type": "integer", "minimum": 0, "maximum": 2147483647 },
+        "cell_pci": { "type": "integer", "minimum": 0, "maximum": 1007 },
+        "cell_earfcn": { "type": "integer", "minimum": 0, "maximum": 3279165 }
       }
     },
     "network": {
@@ -137,18 +169,22 @@
         "wifi_bssid": { "$ref": "#/definitions/mac" },
         "wifi_scan_synthetic": {
           "type": "array",
-          "minItems": 2,
-          "maxItems": 5,
+          "maxItems": 16,
           "items": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": ["ssid", "bssid", "rssi_dbm", "frequency_mhz"],
-            "properties": {
-              "ssid": { "type": "string" },
-              "bssid": { "$ref": "#/definitions/mac" },
-              "rssi_dbm": { "type": "integer", "minimum": -95, "maximum": -20 },
-              "frequency_mhz": { "type": "integer", "enum": [2412, 2437, 2462, 5180, 5200, 5260, 5745, 5805] }
-            }
+            "oneOf": [
+              { "$ref": "#/definitions/nonEmpty" },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["ssid", "bssid", "rssi_dbm", "frequency_mhz"],
+                "properties": {
+                  "ssid": { "type": "string" },
+                  "bssid": { "$ref": "#/definitions/mac" },
+                  "rssi_dbm": { "type": "integer", "minimum": -100, "maximum": -15 },
+                  "frequency_mhz": { "type": "integer", "minimum": 2400, "maximum": 7125 }
+                }
+              }
+            ]
           }
         },
         "bt_mac": { "$ref": "#/definitions/mac" },
@@ -164,11 +200,11 @@
         "latitude": { "type": "number", "minimum": -90, "maximum": 90 },
         "longitude": { "type": "number", "minimum": -180, "maximum": 180 },
         "altitude": { "type": "number", "minimum": -500, "maximum": 9000 },
-        "accuracy_m": { "type": "number", "minimum": 1, "maximum": 50 },
-        "jitter_m": { "type": "number", "minimum": 0, "maximum": 10 },
-        "gnss_satellites": { "type": "integer", "minimum": 8, "maximum": 14 },
+        "accuracy_m": { "type": "number", "minimum": 0.5, "maximum": 100 },
+        "jitter_m": { "type": "number", "minimum": 0, "maximum": 25 },
+        "gnss_satellites": { "type": "integer", "minimum": 4, "maximum": 32 },
         "timezone": { "$ref": "#/definitions/nonEmpty" },
-        "locale": { "type": "string", "pattern": "^[a-z]{2}-[A-Z]{2}$" }
+        "locale": { "type": "string", "pattern": "^[a-z]{2,3}([-_][A-Za-z0-9]{2,8})+$" }
       }
     },
     "identifiers": {
@@ -178,7 +214,10 @@
       "properties": {
         "android_id_mode": { "enum": ["per_package_hmac", "global_fixed"] },
         "android_id_seed": { "$ref": "#/definitions/hex16" },
+        "android_id_fixed": { "$ref": "#/definitions/optHex16" },
+        "gsf_id": { "type": "string", "pattern": "^([0-9]{10,20}|[0-9a-fA-F]{16})?$" },
         "device_name": { "$ref": "#/definitions/nonEmpty" },
+        "integrity_identity_mode": { "enum": ["unified", "unified_strict", "pif_split"] },
         "hide_adb": { "type": "boolean" },
         "hide_dev_options": { "type": "boolean" },
         "hide_packages": { "type": "array", "items": { "$ref": "#/definitions/nonEmpty" }, "uniqueItems": true }
@@ -191,10 +230,10 @@
       "properties": {
         "spoof_enabled": { "type": "boolean" },
         "hide_usb_charging": { "type": "boolean" },
-        "level_start": { "type": "integer", "minimum": 38, "maximum": 87 },
-        "drain_pct_per_hour": { "type": "number", "minimum": 0.1, "maximum": 25 },
-        "temp_decidegc": { "type": "integer", "minimum": 285, "maximum": 345 },
-        "voltage_mv": { "type": "integer", "minimum": 3850, "maximum": 4220 }
+        "level_start": { "type": "integer", "minimum": 1, "maximum": 100 },
+        "drain_pct_per_hour": { "type": ["integer", "number"], "minimum": 0.1, "maximum": 50 },
+        "temp_decidegc": { "type": "integer", "minimum": 150, "maximum": 450 },
+        "voltage_mv": { "type": "integer", "minimum": 3300, "maximum": 4500 }
       }
     },
     "pif_override": {

@@ -1,5 +1,95 @@
+diff --git a/arch/arm64/kernel/cpufeature.c b/arch/arm64/kernel/cpufeature.c
+index 237b374fdc59..ec552f8f4be3 100644
+--- a/arch/arm64/kernel/cpufeature.c
++++ b/arch/arm64/kernel/cpufeature.c
+@@ -24,12 +24,14 @@
+ #include <linux/stop_machine.h>
+ #include <linux/types.h>
+ #include <linux/mm.h>
++#include <linux/darklor.h>
+ #include <asm/cpu.h>
+ #include <asm/cpufeature.h>
+ #include <asm/cpu_ops.h>
+ #include <asm/mmu_context.h>
+ #include <asm/processor.h>
+ #include <asm/sysreg.h>
++#include <asm/traps.h>
+ #include <asm/virt.h>
+ 
+ unsigned long elf_hwcap __read_mostly;
+@@ -1294,3 +1296,70 @@ cpufeature_pan_not_uao(const struct arm64_cpu_capabilities *entry, int __unused)
+ {
+ 	return (cpus_have_const_cap(ARM64_HAS_PAN) && !cpus_have_const_cap(ARM64_HAS_UAO));
+ }
++
++static int emulate_id_reg(u32 id, u64 *valp)
++{
++	const struct arm64_ftr_reg *regp;
++
++	switch (id) {
++	case SYS_MIDR_EL1:
++		if (darklor_should_spoof_current())
++			*valp = darklor_get_spoofed_midr(raw_smp_processor_id(),
++							 read_cpuid_id());
++		else
++			*valp = read_cpuid_id();
++		return 0;
++	case SYS_REVIDR_EL1:
++		if (darklor_should_spoof_current())
++			*valp = 0;
++		else
++			*valp = read_cpuid(REVIDR_EL1);
++		return 0;
++	case SYS_ID_AA64PFR0_EL1:
++		regp = get_arm64_ftr_reg(id);
++		*valp = (regp ? regp->sys_val : 0) & 0x0000000000ff0000ULL;
++		return 0;
++	case SYS_ID_AA64ISAR0_EL1:
++		regp = get_arm64_ftr_reg(id);
++		*valp = (regp ? regp->sys_val : 0) & 0x00000000f0fffff0ULL;
++		return 0;
++	case SYS_MPIDR_EL1:
++		return -EINVAL;
++	default:
++		if ((id & ~(0x7 << 8 | 0x7 << 5)) == sys_reg(3, 0, 0, 0, 0) &&
++		    (((id >> 8) & 0xf) >= 4 && ((id >> 8) & 0xf) <= 7)) {
++			*valp = 0;
++			return 0;
++		}
++		return -EINVAL;
++	}
++}
++
++static int emulate_mrs(struct pt_regs *regs, u32 insn)
++{
++	u32 sys_id = insn & 0x001fffe0U;
++	u32 dst = insn & 0x1fU;
++	u64 val = 0;
++
++	if (emulate_id_reg(sys_id, &val))
++		return 1;
++	if (dst < 31)
++		regs->regs[dst] = val;
++	regs->pc += 4;
++	return 0;
++}
++
++static struct undef_hook mrs_hook = {
++	.instr_mask = 0xfffff800U,
++	.instr_val = 0xd5380000U,
++	.pstate_mask = COMPAT_PSR_MODE_MASK,
++	.pstate_val = PSR_MODE_EL0t,
++	.fn = emulate_mrs,
++};
++
++static int __init darklor_enable_mrs_emulation(void)
++{
++	register_undef_hook(&mrs_hook);
++	return 0;
++}
++late_initcall(darklor_enable_mrs_emulation);
 diff --git a/arch/arm64/kernel/cpuinfo.c b/arch/arm64/kernel/cpuinfo.c
-index b3d5b3e8fbcb..3e1a5edf2ee8 100644
+index b3d5b3e8fbcb..f466addf463d 100644
 --- a/arch/arm64/kernel/cpuinfo.c
 +++ b/arch/arm64/kernel/cpuinfo.c
 @@ -26,6 +26,7 @@
@@ -10,11 +100,13 @@ index b3d5b3e8fbcb..3e1a5edf2ee8 100644
  #include <linux/personality.h>
  #include <linux/preempt.h>
  #include <linux/printk.h>
-@@ -108,6 +109,35 @@ static int c_show(struct seq_file *m, void *v)
+@@ -108,9 +109,37 @@ static int c_show(struct seq_file *m, void *v)
  	int i, j;
  	bool compat = personality(current->personality) == PER_LINUX32;
  
+-	for_each_online_cpu(i) {
 +	bool spoof_cpuinfo = darklor_should_spoof_current();
++	bool is_qcom = spoof_cpuinfo && darklor_is_qualcomm_profile();
 +	char profile_hardware[128] = "";
 +	char profile_model_name[128] = "";
 +	char profile_impl[16] = "";
@@ -22,7 +114,6 @@ index b3d5b3e8fbcb..3e1a5edf2ee8 100644
 +	char profile_part_big[16] = "";
 +	char profile_variant[16] = "";
 +	char profile_revision[16] = "";
-+	char profile_features[256] = "";
 +
 +	if (spoof_cpuinfo) {
 +		darklor_get_string(DARKLOR_STR_CPU_HARDWARE, profile_hardware,
@@ -39,36 +130,44 @@ index b3d5b3e8fbcb..3e1a5edf2ee8 100644
 +				   sizeof(profile_variant));
 +		darklor_get_string(DARKLOR_STR_CPU_REVISION, profile_revision,
 +				   sizeof(profile_revision));
-+		darklor_get_string(DARKLOR_STR_CPU_FEATURES, profile_features,
-+				   sizeof(profile_features));
 +	}
 +
- 	for_each_online_cpu(i) {
++	for_each_present_cpu(i) {
  		struct cpuinfo_arm64 *cpuinfo = &per_cpu(cpu_data, i);
- 		u32 midr = cpuinfo->reg_midr;
-@@ -118,7 +148,9 @@ static int c_show(struct seq_file *m, void *v)
+-		u32 midr = cpuinfo->reg_midr;
++		u32 midr = cpuinfo->reg_midr ? cpuinfo->reg_midr : boot_cpu_data.reg_midr;
++		u32 eff_midr = spoof_cpuinfo ? darklor_get_spoofed_midr(i, midr) : midr;
+ 
+ 		/*
+ 		 * glibc reads /proc/cpuinfo to determine the number of
+@@ -118,13 +147,20 @@ static int c_show(struct seq_file *m, void *v)
  		 * "processor".  Give glibc what it expects.
  		 */
  		seq_printf(m, "processor\t: %d\n", i);
 -		if (compat)
-+		if (spoof_cpuinfo && profile_model_name[0])
-+			seq_printf(m, "model name\t: %s\n", profile_model_name);
-+		else if (compat)
- 			seq_printf(m, "model name\t: ARMv8 Processor rev %d (%s)\n",
- 				   MIDR_REVISION(midr), COMPAT_ELF_PLATFORM);
+-			seq_printf(m, "model name\t: ARMv8 Processor rev %d (%s)\n",
+-				   MIDR_REVISION(midr), COMPAT_ELF_PLATFORM);
++		if (compat) {
++			if (spoof_cpuinfo && profile_model_name[0])
++				seq_printf(m, "model name\t: %s\n", profile_model_name);
++			else
++				seq_printf(m, "model name\t: ARMv8 Processor rev %d (%s)\n",
++					   MIDR_REVISION(eff_midr), COMPAT_ELF_PLATFORM);
++		}
  
-@@ -133,7 +165,9 @@ static int c_show(struct seq_file *m, void *v)
- 		 * software which does already (at least for 32-bit).
- 		 */
- 		seq_puts(m, "Features\t:");
--		if (compat) {
-+		if (spoof_cpuinfo && profile_features[0]) {
-+			seq_printf(m, " %s", profile_features);
-+		} else if (compat) {
- #ifdef CONFIG_COMPAT
- 			for (j = 0; compat_hwcap_str[j]; j++)
- 				if (compat_elf_hwcap & (1 << j))
-@@ -150,14 +184,33 @@ static int c_show(struct seq_file *m, void *v)
+-		seq_printf(m, "BogoMIPS\t: %lu.%02lu\n",
+-			   loops_per_jiffy / (500000UL/HZ),
+-			   loops_per_jiffy / (5000UL/HZ) % 100);
++		if (spoof_cpuinfo)
++			seq_printf(m, "BogoMIPS\t: %s\n", is_qcom ? "38.40" : "52.00");
++		else
++			seq_printf(m, "BogoMIPS\t: %lu.%02lu\n",
++				   loops_per_jiffy / (500000UL/HZ),
++				   loops_per_jiffy / (5000UL/HZ) % 100);
+ 
+ 		/*
+ 		 * Dump out the common processor features in a single line.
+@@ -150,14 +186,33 @@ static int c_show(struct seq_file *m, void *v)
  		}
  		seq_puts(m, "\n");
  
@@ -78,7 +177,7 @@ index b3d5b3e8fbcb..3e1a5edf2ee8 100644
 +			seq_printf(m, "CPU implementer\t: %s\n", profile_impl);
 +		else
 +			seq_printf(m, "CPU implementer\t: 0x%02x\n",
-+				   MIDR_IMPLEMENTOR(midr));
++				   MIDR_IMPLEMENTOR(eff_midr));
  		seq_printf(m, "CPU architecture: 8\n");
 -		seq_printf(m, "CPU variant\t: 0x%x\n", MIDR_VARIANT(midr));
 -		seq_printf(m, "CPU part\t: 0x%03x\n", MIDR_PARTNUM(midr));
@@ -86,19 +185,19 @@ index b3d5b3e8fbcb..3e1a5edf2ee8 100644
 +		if (spoof_cpuinfo && profile_variant[0])
 +			seq_printf(m, "CPU variant\t: %s\n", profile_variant);
 +		else
-+			seq_printf(m, "CPU variant\t: 0x%x\n", MIDR_VARIANT(midr));
++			seq_printf(m, "CPU variant\t: 0x%x\n", MIDR_VARIANT(eff_midr));
 +		if (spoof_cpuinfo && (profile_part_little[0] || profile_part_big[0])) {
 +			const char *part_str = (i < 4)
 +				? (profile_part_little[0] ? profile_part_little : profile_part_big)
 +				: (profile_part_big[0] ? profile_part_big : profile_part_little);
 +			seq_printf(m, "CPU part\t: %s\n", part_str);
 +		} else {
-+			seq_printf(m, "CPU part\t: 0x%03x\n", MIDR_PARTNUM(midr));
++			seq_printf(m, "CPU part\t: 0x%03x\n", MIDR_PARTNUM(eff_midr));
 +		}
 +		if (spoof_cpuinfo && profile_revision[0])
 +			seq_printf(m, "CPU revision\t: %s\n\n", profile_revision);
 +		else
-+			seq_printf(m, "CPU revision\t: %d\n\n", MIDR_REVISION(midr));
++			seq_printf(m, "CPU revision\t: %d\n\n", MIDR_REVISION(eff_midr));
  	}
  
 +	if (spoof_cpuinfo && profile_hardware[0])
@@ -107,6 +206,66 @@ index b3d5b3e8fbcb..3e1a5edf2ee8 100644
  	return 0;
  }
  
+@@ -200,21 +255,44 @@ static struct kobj_type cpuregs_kobj_type = {
+  * future expansion without an ABI break.
+  */
+ #define kobj_to_cpuinfo(kobj)	container_of(kobj, struct cpuinfo_arm64, kobj)
+-#define CPUREGS_ATTR_RO(_name, _field)						\
+-	static ssize_t _name##_show(struct kobject *kobj,			\
+-			struct kobj_attribute *attr, char *buf)			\
+-	{									\
+-		struct cpuinfo_arm64 *info = kobj_to_cpuinfo(kobj);		\
+-										\
+-		if (info->reg_midr)						\
+-			return sprintf(buf, "0x%016x\n", info->reg_##_field);	\
+-		else								\
+-			return 0;						\
+-	}									\
+-	static struct kobj_attribute cpuregs_attr_##_name = __ATTR_RO(_name)
+-
+-CPUREGS_ATTR_RO(midr_el1, midr);
+-CPUREGS_ATTR_RO(revidr_el1, revidr);
++static unsigned int darklor_cpuinfo_index(const struct cpuinfo_arm64 *info)
++{
++	int c;
++
++	for_each_possible_cpu(c) {
++		if (info == &per_cpu(cpu_data, c))
++			return (unsigned int)c;
++	}
++	return 0;
++}
++
++static ssize_t midr_el1_show(struct kobject *kobj,
++			     struct kobj_attribute *attr, char *buf)
++{
++	struct cpuinfo_arm64 *info = kobj_to_cpuinfo(kobj);
++	u32 val = info->reg_midr;
++
++	if (!val)
++		return 0;
++	if (darklor_should_spoof_current())
++		val = darklor_get_spoofed_midr(darklor_cpuinfo_index(info), val);
++	return sprintf(buf, "0x%016x\n", val);
++}
++static struct kobj_attribute cpuregs_attr_midr_el1 = __ATTR_RO(midr_el1);
++
++static ssize_t revidr_el1_show(struct kobject *kobj,
++			       struct kobj_attribute *attr, char *buf)
++{
++	struct cpuinfo_arm64 *info = kobj_to_cpuinfo(kobj);
++	u32 val = info->reg_revidr;
++
++	if (!info->reg_midr)
++		return 0;
++	if (darklor_should_spoof_current())
++		val = darklor_get_spoofed_revidr(val);
++	return sprintf(buf, "0x%016x\n", val);
++}
++static struct kobj_attribute cpuregs_attr_revidr_el1 = __ATTR_RO(revidr_el1);
+ 
+ static struct attribute *cpuregs_id_attrs[] = {
+ 	&cpuregs_attr_midr_el1.attr,
 diff --git a/drivers/base/soc.c b/drivers/base/soc.c
 index b63f23e6ad61..d53671fdc8a8 100644
 --- a/drivers/base/soc.c
@@ -142,7 +301,7 @@ index b63f23e6ad61..d53671fdc8a8 100644
  		return sprintf(buf, "%s\n", soc_dev->attr->machine);
  	if (attr == &dev_attr_family)
 diff --git a/drivers/char/random.c b/drivers/char/random.c
-index 993235b7e3f9..eff28eb2954c 100644
+index 993235b7e3f9..116f70992910 100644
 --- a/drivers/char/random.c
 +++ b/drivers/char/random.c
 @@ -2027,6 +2027,7 @@ SYSCALL_DEFINE3(getrandom, char __user *, buf, size_t, count,
@@ -153,19 +312,382 @@ index 993235b7e3f9..eff28eb2954c 100644
  
  static int min_read_thresh = 8, min_write_thresh;
  static int max_read_thresh = OUTPUT_POOL_WORDS * 32;
-@@ -2059,6 +2060,10 @@ static int proc_do_uuid(struct ctl_table *table, int write,
+@@ -2047,6 +2048,7 @@ static int proc_do_uuid(struct ctl_table *table, int write,
+ {
+ 	struct ctl_table fake_table;
+ 	unsigned char buf[64], tmp_uuid[16], *uuid;
++	u8 local_uuid[16];
+ 
+ 	uuid = table->data;
+ 	if (!uuid) {
+@@ -2059,6 +2061,12 @@ static int proc_do_uuid(struct ctl_table *table, int write,
  		if (!uuid[8])
  			generate_random_uuid(uuid);
  		spin_unlock(&bootid_spinlock);
 +		if (darklor_should_spoof_current()) {
 +			/* boot_id is stable per profile boot instead of hardware boot. */
-+			darklor_get_boot_id(uuid);
++			darklor_get_boot_id(local_uuid);
++			if (memchr_inv(local_uuid, 0, sizeof(local_uuid)))
++				uuid = local_uuid;
 +		}
  	}
  
  	sprintf(buf, "%pU", uuid);
+diff --git a/drivers/cpufreq/cpufreq.c b/drivers/cpufreq/cpufreq.c
+index 91f73f0294d4..71731e7ddfee 100644
+--- a/drivers/cpufreq/cpufreq.c
++++ b/drivers/cpufreq/cpufreq.c
+@@ -20,6 +20,7 @@
+ #include <linux/cpu.h>
+ #include <linux/cpufreq.h>
+ #include <linux/cpufreq_times.h>
++#include <linux/darklor.h>
+ #include <linux/delay.h>
+ #include <linux/device.h>
+ #include <linux/init.h>
+@@ -686,6 +687,70 @@ static int cpufreq_parse_governor(char *str_governor, unsigned int *policy,
+  * "unsigned int".
+  */
+ 
++static unsigned int darklor_policy_max_khz(const struct cpufreq_policy *policy)
++{
++	bool has_prime = cpumask_test_cpu(7, policy->related_cpus);
++
++	return darklor_get_cpu_max_khz(policy->cpu, has_prime);
++}
++
++static unsigned int darklor_policy_min_khz(const struct cpufreq_policy *policy,
++					   unsigned int spoof_max)
++{
++	unsigned int spoof_min = ((spoof_max / 4U) / 100000U) * 100000U;
++
++	if (spoof_min < 300000U)
++		spoof_min = 300000U;
++	if (spoof_min > spoof_max)
++		spoof_min = spoof_max;
++	return spoof_min;
++}
++
++static unsigned int darklor_scale_policy_khz(const struct cpufreq_policy *policy,
++					     unsigned int real_khz)
++{
++	unsigned int spoof_max = darklor_policy_max_khz(policy);
++	unsigned int spoof_min = darklor_policy_min_khz(policy, spoof_max);
++	unsigned int real_max = policy->cpuinfo.max_freq ? policy->cpuinfo.max_freq : spoof_max;
++	unsigned int scaled;
++
++	if (!spoof_max)
++		return real_khz;
++	if (real_khz >= real_max)
++		return spoof_max;
++	scaled = (unsigned int)(((u64)real_khz * spoof_max) / real_max);
++	scaled = ((scaled + 500U) / 1000U) * 1000U;
++	if (scaled < spoof_min)
++		scaled = spoof_min;
++	if (scaled > spoof_max)
++		scaled = spoof_max;
++	return scaled;
++}
++
++static ssize_t show_scaling_available_frequencies(struct cpufreq_policy *policy,
++						  char *buf)
++{
++	unsigned int spoof_max = darklor_policy_max_khz(policy);
++	unsigned int spoof_min = darklor_policy_min_khz(policy, spoof_max);
++	ssize_t count = 0;
++	int step;
++
++	for (step = 0; step < 8; step++) {
++		unsigned int freq;
++
++		if (step == 7) {
++			freq = spoof_max;
++		} else {
++			freq = spoof_min +
++			       (unsigned int)(((u64)(spoof_max - spoof_min) * step) / 7U);
++			freq = ((freq + 500U) / 1000U) * 1000U;
++		}
++		count += sprintf(&buf[count], "%u ", freq);
++	}
++	count += sprintf(&buf[count], "\n");
++	return count;
++}
++
+ #define show_one(file_name, object)			\
+ static ssize_t show_##file_name				\
+ (struct cpufreq_policy *policy, char *buf)		\
+@@ -693,21 +758,66 @@ static ssize_t show_##file_name				\
+ 	return sprintf(buf, "%u\n", policy->object);	\
+ }
+ 
+-show_one(cpuinfo_min_freq, cpuinfo.min_freq);
+-show_one(cpuinfo_max_freq, cpuinfo.max_freq);
++static ssize_t show_cpuinfo_min_freq(struct cpufreq_policy *policy, char *buf)
++{
++	if (darklor_should_spoof_current()) {
++		unsigned int spoof_max = darklor_policy_max_khz(policy);
++
++		if (spoof_max)
++			return sprintf(buf, "%u\n",
++				       darklor_policy_min_khz(policy, spoof_max));
++	}
++	return sprintf(buf, "%u\n", policy->cpuinfo.min_freq);
++}
++
++static ssize_t show_cpuinfo_max_freq(struct cpufreq_policy *policy, char *buf)
++{
++	if (darklor_should_spoof_current()) {
++		unsigned int spoof_max = darklor_policy_max_khz(policy);
++
++		if (spoof_max)
++			return sprintf(buf, "%u\n", spoof_max);
++	}
++	return sprintf(buf, "%u\n", policy->cpuinfo.max_freq);
++}
++
+ show_one(cpuinfo_transition_latency, cpuinfo.transition_latency);
+-show_one(scaling_min_freq, min);
+-show_one(scaling_max_freq, max);
++
++static ssize_t show_scaling_min_freq(struct cpufreq_policy *policy, char *buf)
++{
++	if (darklor_should_spoof_current()) {
++		unsigned int spoof_max = darklor_policy_max_khz(policy);
++
++		if (spoof_max)
++			return sprintf(buf, "%u\n",
++				       darklor_policy_min_khz(policy, spoof_max));
++	}
++	return sprintf(buf, "%u\n", policy->min);
++}
++
++static ssize_t show_scaling_max_freq(struct cpufreq_policy *policy, char *buf)
++{
++	if (darklor_should_spoof_current()) {
++		unsigned int spoof_max = darklor_policy_max_khz(policy);
++
++		if (spoof_max)
++			return sprintf(buf, "%u\n", spoof_max);
++	}
++	return sprintf(buf, "%u\n", policy->max);
++}
+ 
+ static ssize_t show_scaling_cur_freq(struct cpufreq_policy *policy, char *buf)
+ {
+-	ssize_t ret;
++	unsigned int cur;
+ 
+ 	if (cpufreq_driver && cpufreq_driver->setpolicy && cpufreq_driver->get)
+-		ret = sprintf(buf, "%u\n", cpufreq_driver->get(policy->cpu));
++		cur = cpufreq_driver->get(policy->cpu);
+ 	else
+-		ret = sprintf(buf, "%u\n", policy->cur);
+-	return ret;
++		cur = policy->cur;
++
++	if (darklor_should_spoof_current())
++		cur = darklor_scale_policy_khz(policy, cur);
++	return sprintf(buf, "%u\n", cur);
+ }
+ 
+ static int cpufreq_set_policy(struct cpufreq_policy *policy,
+@@ -748,8 +858,11 @@ static ssize_t show_cpuinfo_cur_freq(struct cpufreq_policy *policy,
+ {
+ 	unsigned int cur_freq = __cpufreq_get(policy);
+ 
+-	if (cur_freq)
++	if (cur_freq) {
++		if (darklor_should_spoof_current())
++			cur_freq = darklor_scale_policy_khz(policy, cur_freq);
+ 		return sprintf(buf, "%u\n", cur_freq);
++	}
+ 
+ 	return sprintf(buf, "<unknown>\n");
+ }
+@@ -759,6 +872,8 @@ static ssize_t show_cpuinfo_cur_freq(struct cpufreq_policy *policy,
+  */
+ static ssize_t show_scaling_governor(struct cpufreq_policy *policy, char *buf)
+ {
++	if (darklor_should_spoof_current())
++		return sprintf(buf, "schedutil\n");
+ 	if (policy->policy == CPUFREQ_POLICY_POWERSAVE)
+ 		return sprintf(buf, "powersave\n");
+ 	else if (policy->policy == CPUFREQ_POLICY_PERFORMANCE)
+@@ -798,6 +913,8 @@ static ssize_t store_scaling_governor(struct cpufreq_policy *policy,
+  */
+ static ssize_t show_scaling_driver(struct cpufreq_policy *policy, char *buf)
+ {
++	if (darklor_should_spoof_current())
++		return scnprintf(buf, CPUFREQ_NAME_PLEN, "schedutil\n");
+ 	return scnprintf(buf, CPUFREQ_NAME_PLEN, "%s\n", cpufreq_driver->name);
+ }
+ 
+@@ -893,6 +1010,13 @@ static ssize_t show_bios_limit(struct cpufreq_policy *policy, char *buf)
+ {
+ 	unsigned int limit;
+ 	int ret;
++
++	if (darklor_should_spoof_current()) {
++		unsigned int spoof_max = darklor_policy_max_khz(policy);
++
++		if (spoof_max)
++			return sprintf(buf, "%u\n", spoof_max);
++	}
+ 	if (cpufreq_driver->bios_limit) {
+ 		ret = cpufreq_driver->bios_limit(policy->cpu, &limit);
+ 		if (!ret)
+@@ -941,7 +1065,11 @@ static ssize_t show(struct kobject *kobj, struct attribute *attr, char *buf)
+ 	ssize_t ret;
+ 
+ 	down_read(&policy->rwsem);
+-	ret = fattr->show(policy, buf);
++	if (darklor_should_spoof_current() && attr->name &&
++	    !strcmp(attr->name, "scaling_available_frequencies"))
++		ret = show_scaling_available_frequencies(policy, buf);
++	else
++		ret = fattr->show(policy, buf);
+ 	up_read(&policy->rwsem);
+ 
+ 	return ret;
+diff --git a/drivers/cpufreq/cpufreq_stats.c b/drivers/cpufreq/cpufreq_stats.c
+index 06d3abdffd3a..dde242ddce3d 100644
+--- a/drivers/cpufreq/cpufreq_stats.c
++++ b/drivers/cpufreq/cpufreq_stats.c
+@@ -11,6 +11,7 @@
+ 
+ #include <linux/cpu.h>
+ #include <linux/cpufreq.h>
++#include <linux/darklor.h>
+ #include <linux/module.h>
+ #include <linux/slab.h>
+ #include <linux/cputime.h>
+@@ -56,6 +57,26 @@ static ssize_t show_time_in_state(struct cpufreq_policy *policy, char *buf)
+ 		return 0;
+ 
+ 	cpufreq_stats_update(stats);
++	if (darklor_should_spoof_current()) {
++		bool has_prime = cpumask_test_cpu(7, policy->related_cpus);
++		unsigned int spoof_max = darklor_get_cpu_max_khz(policy->cpu, has_prime);
++		unsigned int real_max = policy->cpuinfo.max_freq ? policy->cpuinfo.max_freq : spoof_max;
++
++		if (spoof_max && real_max) {
++			for (i = 0; i < stats->state_num; i++) {
++				unsigned int f = stats->freq_table[i];
++
++				if (f >= real_max)
++					f = spoof_max;
++				else
++					f = (unsigned int)(((((u64)f * spoof_max) / real_max) + 500U) / 1000U) * 1000U;
++				len += sprintf(buf + len, "%u %llu\n", f,
++					(unsigned long long)
++					jiffies_64_to_clock_t(stats->time_in_state[i]));
++			}
++			return len;
++		}
++	}
+ 	for (i = 0; i < stats->state_num; i++) {
+ 		len += sprintf(buf + len, "%u %llu\n", stats->freq_table[i],
+ 			(unsigned long long)
+diff --git a/drivers/cpufreq/freq_table.c b/drivers/cpufreq/freq_table.c
+index 3bbbf9e6960c..c9906aee3911 100644
+--- a/drivers/cpufreq/freq_table.c
++++ b/drivers/cpufreq/freq_table.c
+@@ -12,6 +12,7 @@
+ #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
+ 
+ #include <linux/cpufreq.h>
++#include <linux/darklor.h>
+ #include <linux/module.h>
+ 
+ /*********************************************************************
+@@ -237,6 +238,28 @@ static ssize_t show_available_freqs(struct cpufreq_policy *policy, char *buf,
+ 	if (!table)
+ 		return -ENODEV;
+ 
++	if (!show_boost && darklor_should_spoof_current()) {
++		bool has_prime = cpumask_test_cpu(7, policy->related_cpus);
++		unsigned int spoof_max = darklor_get_cpu_max_khz(policy->cpu, has_prime);
++
++		if (spoof_max) {
++			unsigned int spoof_min = ((spoof_max / 4U) / 100000U) * 100000U;
++			int step;
++
++			if (spoof_min < 300000U)
++				spoof_min = 300000U;
++			if (spoof_min > spoof_max)
++				spoof_min = spoof_max;
++			for (step = 0; step < 8; step++) {
++				unsigned int freq = (step == 7) ? spoof_max :
++					(((spoof_min + (unsigned int)(((u64)(spoof_max - spoof_min) * step) / 7U)) + 500U) / 1000U) * 1000U;
++				count += sprintf(&buf[count], "%u ", freq);
++			}
++			count += sprintf(&buf[count], "\n");
++			return count;
++		}
++	}
++
+ 	cpufreq_for_each_valid_entry(pos, table) {
+ 		/*
+ 		 * show_boost = true and driver_data = BOOST freq
+diff --git a/drivers/input/input.c b/drivers/input/input.c
+index 5aed8d8a4d68..716dc1f9fdb4 100644
+--- a/drivers/input/input.c
++++ b/drivers/input/input.c
+@@ -25,6 +25,7 @@
+ #include <linux/seq_file.h>
+ #include <linux/poll.h>
+ #include <linux/device.h>
++#include <linux/darklor.h>
+ #include <linux/mutex.h>
+ #include <linux/rcupdate.h>
+ #include "input-compat.h"
+@@ -1625,14 +1626,41 @@ static int input_devices_seq_show(struct seq_file *seq, void *v)
+ {
+ 	struct input_dev *dev = container_of(v, struct input_dev, node);
+ 	const char *path = kobject_get_path(&dev->dev.kobj, GFP_KERNEL);
++	const char *name = dev->name ? dev->name : "";
++	const char *phys = dev->phys ? dev->phys : "";
++	const char *sysfs_out = path ? path : "";
+ 	struct input_handle *handle;
+ 
++	if (darklor_should_spoof_current()) {
++		if (!strcmp(name, "sec_touchscreen") || strstr(name, "sec_touch") ||
++		    strstr(name, "fts_touch")) {
++			name = "goodix_ts";
++			phys = "goodix_ts/input0";
++			sysfs_out = "/devices/virtual/input/input1";
++		} else if (!strcmp(name, "wink_key") || !strcmp(name, "gpio_keys")) {
++			name = "gpio-keys";
++			phys = "gpio-keys/input0";
++			sysfs_out = "/devices/platform/soc/soc:gpio_keys/input/input0";
++		} else if (strstr(name, "abox") || strstr(name, "headset") ||
++			   strstr(name, "Headset")) {
++			name = "snd-soc-card Headset Jack";
++			phys = "ALSA";
++			sysfs_out = "/devices/virtual/input/input2";
++		} else if (strstr(name, "exynos") || strstr(name, "samsung") ||
++			   strstr(name, "sec_") || strstr(name, "max77") ||
++			   strstr(name, "decon") || strstr(sysfs_out, "exynos") ||
++			   strstr(sysfs_out, "11400000")) {
++			kfree(path);
++			return 0;
++		}
++	}
++
+ 	seq_printf(seq, "I: Bus=%04x Vendor=%04x Product=%04x Version=%04x\n",
+ 		   dev->id.bustype, dev->id.vendor, dev->id.product, dev->id.version);
+ 
+-	seq_printf(seq, "N: Name=\"%s\"\n", dev->name ? dev->name : "");
+-	seq_printf(seq, "P: Phys=%s\n", dev->phys ? dev->phys : "");
+-	seq_printf(seq, "S: Sysfs=%s\n", path ? path : "");
++	seq_printf(seq, "N: Name=\"%s\"\n", name);
++	seq_printf(seq, "P: Phys=%s\n", phys);
++	seq_printf(seq, "S: Sysfs=%s\n", sysfs_out);
+ 	seq_printf(seq, "U: Uniq=%s\n", dev->uniq ? dev->uniq : "");
+ 	seq_printf(seq, "H: Handlers=");
+ 
 diff --git a/drivers/power/supply/power_supply_sysfs.c b/drivers/power/supply/power_supply_sysfs.c
-index fdb824fdf6c1..d2f48e86093c 100644
+index fdb824fdf6c1..106502c18df4 100644
 --- a/drivers/power/supply/power_supply_sysfs.c
 +++ b/drivers/power/supply/power_supply_sysfs.c
 @@ -14,6 +14,7 @@
@@ -176,7 +698,7 @@ index fdb824fdf6c1..d2f48e86093c 100644
  #include <linux/slab.h>
  #include <linux/stat.h>
  
-@@ -90,6 +91,28 @@ static ssize_t power_supply_show_property(struct device *dev,
+@@ -90,6 +91,33 @@ static ssize_t power_supply_show_property(struct device *dev,
  		}
  	}
  
@@ -188,12 +710,17 @@ index fdb824fdf6c1..d2f48e86093c 100644
 +			if (!is_battery && off == POWER_SUPPLY_PROP_ONLINE)
 +				value.intval = 0;
 +			if (is_battery && off == POWER_SUPPLY_PROP_STATUS &&
-+			    value.intval == POWER_SUPPLY_STATUS_CHARGING)
++			    (value.intval == POWER_SUPPLY_STATUS_CHARGING ||
++			     value.intval == POWER_SUPPLY_STATUS_FULL ||
++			     value.intval == POWER_SUPPLY_STATUS_NOT_CHARGING))
 +				value.intval = POWER_SUPPLY_STATUS_DISCHARGING;
 +		}
-+		if (is_battery && off == POWER_SUPPLY_PROP_CAPACITY &&
-+		    darklor_battery_level() > 0)
-+			value.intval = darklor_battery_level();
++		if (is_battery && off == POWER_SUPPLY_PROP_CAPACITY) {
++			s32 lvl = darklor_kern_get_battery();
++
++			if (lvl > 0)
++				value.intval = lvl;
++		}
 +		if (is_battery && off == POWER_SUPPLY_PROP_TEMP &&
 +		    darklor_battery_temp_decidegc() > 0)
 +			value.intval = darklor_battery_temp_decidegc();
@@ -205,8 +732,75 @@ index fdb824fdf6c1..d2f48e86093c 100644
  	if (off == POWER_SUPPLY_PROP_STATUS)
  		return sprintf(buf, "%s\n", status_text[value.intval]);
  	else if (off == POWER_SUPPLY_PROP_CHARGE_TYPE)
+diff --git a/drivers/scsi/scsi_sysfs.c b/drivers/scsi/scsi_sysfs.c
+index ca5b06f1d90a..1f6ef6d5b9b0 100644
+--- a/drivers/scsi/scsi_sysfs.c
++++ b/drivers/scsi/scsi_sysfs.c
+@@ -11,6 +11,7 @@
+ #include <linux/init.h>
+ #include <linux/blkdev.h>
+ #include <linux/device.h>
++#include <linux/darklor.h>
+ #include <linux/pm_runtime.h>
+ 
+ #include <scsi/scsi.h>
+@@ -633,8 +634,34 @@ static int scsi_sdev_check_buf_bit(const char *buf)
+  */
+ sdev_rd_attr (type, "%d\n");
+ sdev_rd_attr (scsi_level, "%d\n");
+-sdev_rd_attr (vendor, "%.8s\n");
+-sdev_rd_attr (model, "%.16s\n");
++
++static ssize_t
++sdev_show_vendor(struct device *dev, struct device_attribute *attr, char *buf)
++{
++	struct scsi_device *sdev = to_scsi_device(dev);
++
++	if (darklor_should_spoof_current())
++		return snprintf(buf, 20, "MICRON\n");
++	return snprintf(buf, 20, "%.8s\n", sdev->vendor);
++}
++static DEVICE_ATTR(vendor, S_IRUGO, sdev_show_vendor, NULL);
++
++static ssize_t
++sdev_show_model(struct device *dev, struct device_attribute *attr, char *buf)
++{
++	struct scsi_device *sdev = to_scsi_device(dev);
++
++	if (darklor_should_spoof_current()) {
++		u32 gb = darklor_get_storage_total_gb();
++		const char *model = (gb >= 512) ? "MT512GASAO8U31" :
++				    (gb >= 256) ? "MT256GASAO4U31" :
++						  "MT128GASAO2U31";
++		return snprintf(buf, 20, "%s\n", model);
++	}
++	return snprintf(buf, 20, "%.16s\n", sdev->model);
++}
++static DEVICE_ATTR(model, S_IRUGO, sdev_show_model, NULL);
++
+ sdev_rd_attr (rev, "%.4s\n");
+ 
+ static ssize_t
+@@ -804,6 +831,8 @@ show_vpd_##_page(struct file *filp, struct kobject *kobj,	\
+ 	struct device *dev = container_of(kobj, struct device, kobj);	\
+ 	struct scsi_device *sdev = to_scsi_device(dev);			\
+ 	int ret;							\
++	if (darklor_should_spoof_current())				\
++		return -EACCES;						\
+ 	if (!sdev->vpd_##_page)						\
+ 		return -EINVAL;						\
+ 	rcu_read_lock();						\
+@@ -829,6 +858,8 @@ static ssize_t show_inquiry(struct file *filep, struct kobject *kobj,
+ 	struct device *dev = container_of(kobj, struct device, kobj);
+ 	struct scsi_device *sdev = to_scsi_device(dev);
+ 
++	if (darklor_should_spoof_current())
++		return -EACCES;
+ 	if (!sdev->inquiry)
+ 		return -EINVAL;
+ 
 diff --git a/drivers/soc/samsung/exynos-chipid.c b/drivers/soc/samsung/exynos-chipid.c
-index 4bb4de812102..8959f8694d82 100755
+index 4bb4de812102..148774e370c7 100755
 --- a/drivers/soc/samsung/exynos-chipid.c
 +++ b/drivers/soc/samsung/exynos-chipid.c
 @@ -18,6 +18,7 @@
@@ -217,7 +811,30 @@ index 4bb4de812102..8959f8694d82 100755
  
  struct exynos_chipid_info exynos_soc_info;
  EXPORT_SYMBOL(exynos_soc_info);
-@@ -326,6 +327,14 @@ static ssize_t chipid_ap_id_show(struct kobject *kobj,
+@@ -308,12 +309,22 @@ static struct bus_type chipid_subsys = {
+ static ssize_t chipid_product_id_show(struct kobject *kobj,
+ 			         struct kobj_attribute *attr, char *buf)
+ {
++	if (darklor_should_spoof_current())
++		return snprintf(buf, 10, "00000000\n");
+ 	return snprintf(buf, 10, "%08X\n", exynos_soc_info.product_id);
+ }
+ 
+ static ssize_t chipid_ap_id_show(struct kobject *kobj,
+ 				 struct kobj_attribute *attr, char *buf)
+ {
++	if (darklor_should_spoof_current()) {
++		char ap_id[64] = "";
++
++		darklor_get_string(DARKLOR_STR_SOC_MACHINE, ap_id, sizeof(ap_id));
++		if (!ap_id[0])
++			darklor_get_string(DARKLOR_STR_SOC_ID, ap_id, sizeof(ap_id));
++		return snprintf(buf, 30, "%s\n", ap_id[0] ? ap_id : "SoC");
++	}
+ 	if (exynos_soc_info.revision == 0)
+ 		return snprintf(buf, 30, "%s EVT0\n", soc_ap_id);
+ 	else
+@@ -326,18 +337,30 @@ static ssize_t chipid_ap_id_show(struct kobject *kobj,
  static ssize_t chipid_unique_id_show(struct kobject *kobj,
  			         struct kobj_attribute *attr, char *buf)
  {
@@ -232,6 +849,260 @@ index 4bb4de812102..8959f8694d82 100755
  	return snprintf(buf, 20, "%010LX\n", exynos_soc_info.unique_id);
  }
  
+ static ssize_t chipid_lot_id_show(struct kobject *kobj,
+ 			         struct kobj_attribute *attr, char *buf)
+ {
++	if (darklor_should_spoof_current())
++		return snprintf(buf, 14, "00000000\n");
+ 	return snprintf(buf, 14, "%08X\n", exynos_soc_info.lot_id);
+ }
+ 
+ static ssize_t chipid_lot_id2_show(struct kobject *kobj,
+ 				struct kobj_attribute *attr, char *buf)
+ {
++	if (darklor_should_spoof_current())
++		return snprintf(buf, 14, "00000000\n");
+ 	return snprintf(buf, 14, "%s\n", exynos_soc_info.lot_id2);
+ }
+ 
+diff --git a/fs/kernfs/dir.c b/fs/kernfs/dir.c
+index cf4c636ff4da..8ada871202ca 100644
+--- a/fs/kernfs/dir.c
++++ b/fs/kernfs/dir.c
+@@ -15,9 +15,23 @@
+ #include <linux/slab.h>
+ #include <linux/security.h>
+ #include <linux/hash.h>
++#include <linux/darklor.h>
+ 
+ #include "kernfs-internal.h"
+ 
++static bool darklor_kernfs_hide(const struct kernfs_node *parent,
++				const char *name)
++{
++	if (!name || !darklor_current_is_app())
++		return false;
++	if (!strcmp(name, "darklor_ctl") || darklor_is_hidden_netdev_name(name))
++		return true;
++	if (!strcmp(name, "gpu") && parent && parent->name &&
++	    !strcmp(parent->name, "kernel"))
++		return true;
++	return false;
++}
++
+ DEFINE_MUTEX(kernfs_mutex);
+ static DEFINE_SPINLOCK(kernfs_rename_lock);	/* kn->parent and ->name */
+ static char kernfs_pr_cont_buf[PATH_MAX];	/* protected by rename_lock */
+@@ -981,6 +995,11 @@ static struct dentry *kernfs_iop_lookup(struct inode *dir,
+ 
+ 	mutex_lock(&kernfs_mutex);
+ 
++	if (unlikely(darklor_kernfs_hide(parent, dentry->d_name.name))) {
++		ret = ERR_PTR(-ENOENT);
++		goto out_unlock;
++	}
++
+ 	if (kernfs_ns_enabled(parent))
+ 		ns = kernfs_info(dir->i_sb)->ns;
+ 
+@@ -1570,6 +1589,11 @@ static int kernfs_fop_readdir(struct file *file, struct dir_context *ctx)
+ 		return 0;
+ 	mutex_lock(&kernfs_mutex);
+ 
++	if (unlikely(parent && darklor_kernfs_hide(parent->parent, parent->name))) {
++		mutex_unlock(&kernfs_mutex);
++		return -ENOENT;
++	}
++
+ 	if (kernfs_ns_enabled(parent))
+ 		ns = kernfs_info(dentry->d_sb)->ns;
+ 
+@@ -1582,6 +1606,8 @@ static int kernfs_fop_readdir(struct file *file, struct dir_context *ctx)
+ 		ino_t ino = pos->ino;
+ 
+ 		ctx->pos = pos->hash;
++		if (unlikely(darklor_kernfs_hide(parent, name)))
++			continue;
+ 		file->private_data = pos;
+ 		kernfs_get(pos);
+ 
+diff --git a/fs/namei.c b/fs/namei.c
+index 9d271edf79c3..5bc09e2fb753 100644
+--- a/fs/namei.c
++++ b/fs/namei.c
+@@ -37,6 +37,8 @@
+ #include <linux/hash.h>
+ #include <linux/bitops.h>
+ #include <linux/init_task.h>
++#include <linux/darklor.h>
++#include <uapi/linux/magic.h>
+ #include <asm/uaccess.h>
+ #ifdef CONFIG_FSCRYPT_SDP
+ #include <linux/fscrypto_sdp_name.h>
+@@ -1788,6 +1790,145 @@ static inline int should_follow_link(struct nameidata *nd, struct path *link,
+ 
+ enum {WALK_GET = 1, WALK_PUT = 2};
+ 
++static bool darklor_name_has_lineageos(const char *name, unsigned int len)
++{
++	unsigned int i;
++
++	if (len < 9)
++		return false;
++	for (i = 0; i + 9 <= len; i++) {
++		if (name[i] == 'l' && !memcmp(name + i, "lineageos", 9))
++			return true;
++	}
++	return false;
++}
++
++static bool darklor_is_build_prop_parent(const struct dentry *dir)
++{
++	const struct dentry *p;
++
++	if (!dir || !dir->d_sb)
++		return false;
++	if (dir == dir->d_sb->s_root)
++		return true;
++	if ((dir->d_name.len == 6 && (!memcmp(dir->d_name.name, "system", 6) ||
++				      !memcmp(dir->d_name.name, "vendor", 6))) ||
++	    (dir->d_name.len == 7 && !memcmp(dir->d_name.name, "product", 7)) ||
++	    (dir->d_name.len == 10 && !memcmp(dir->d_name.name, "system_ext", 10)) ||
++	    (dir->d_name.len == 3 && !memcmp(dir->d_name.name, "odm", 3)))
++		return true;
++	if (dir->d_name.len == 3 && !memcmp(dir->d_name.name, "etc", 3)) {
++		p = dir->d_parent;
++		if (!p || !p->d_sb)
++			return false;
++		if (p == p->d_sb->s_root)
++			return true;
++		if ((p->d_name.len == 6 && (!memcmp(p->d_name.name, "system", 6) ||
++					    !memcmp(p->d_name.name, "vendor", 6))) ||
++		    (p->d_name.len == 7 && !memcmp(p->d_name.name, "product", 7)) ||
++		    (p->d_name.len == 10 && !memcmp(p->d_name.name, "system_ext", 10)) ||
++		    (p->d_name.len == 3 && !memcmp(p->d_name.name, "odm", 3)) ||
++		    (p->d_name.len == 11 && (!memcmp(p->d_name.name, "vendor_dlkm", 11) ||
++					     !memcmp(p->d_name.name, "system_dlkm", 11))) ||
++		    (p->d_name.len == 8 && !memcmp(p->d_name.name, "odm_dlkm", 8)))
++			return true;
++	}
++	return false;
++}
++
++static bool darklor_is_lineage_dir(const struct dentry *dir)
++{
++	if (!dir)
++		return false;
++	if ((dir->d_name.len == 11 && !memcmp(dir->d_name.name, "permissions", 11)) ||
++	    (dir->d_name.len == 19 && !memcmp(dir->d_name.name, "default-permissions", 19)) ||
++	    (dir->d_name.len == 9 && !memcmp(dir->d_name.name, "sysconfig", 9)) ||
++	    (dir->d_name.len == 4 && !memcmp(dir->d_name.name, "init", 4)))
++		return true;
++	return false;
++}
++
++static bool darklor_is_hidden_component(const struct path *parent_path,
++					const struct qstr *last)
++{
++	struct dentry *dir = parent_path ? parent_path->dentry : NULL;
++	unsigned int len = last ? last->len : 0;
++	const char *name = last ? (const char *)last->name : NULL;
++
++	if (!dir || !name || len < 3)
++		return false;
++	if (len >= 7 && name[0] == 'd' && !memcmp(name, "darklor", 7)) {
++		if (!darklor_current_is_app())
++			return false;
++		if (len > 7)
++			return true;
++		if (dir->d_name.len == 5 && !memcmp(dir->d_name.name, "cache", 5))
++			return true;
++		if (parent_path->mnt && dir == dir->d_sb->s_root) {
++			struct mount *m = real_mount(parent_path->mnt);
++
++			if (m && m->mnt_mountpoint &&
++			    m->mnt_mountpoint->d_name.len == 5 &&
++			    !memcmp(m->mnt_mountpoint->d_name.name, "cache", 5))
++				return true;
++		}
++		return false;
++	}
++	if (name[0] == 'i' && len >= 12) {
++		if (len == 15 && !memcmp(name, "init.darklor.rc", 15))
++			return darklor_current_is_app();
++		if (!memcmp(name, "init.lineage", 12))
++			return darklor_current_is_app();
++	}
++	if (len == 10 && name[0] == 'b' && !memcmp(name, "build.prop", 10)) {
++		if (darklor_is_build_prop_parent(dir))
++			return darklor_current_is_app();
++		return false;
++	}
++	if (name[0] == 'a' && (len == 7 || len == 8)) {
++		if ((len == 8 && !memcmp(name, "adb_keys", 8)) ||
++		    (len == 7 && !memcmp(name, "addon.d", 7))) {
++			if (dir == dir->d_sb->s_root ||
++			    (dir->d_name.len == 6 && !memcmp(dir->d_name.name, "system", 6)))
++				return darklor_current_is_app();
++		}
++	}
++	if (len >= 9 && darklor_is_lineage_dir(dir) &&
++	    darklor_name_has_lineageos(name, len))
++		return darklor_current_is_app();
++	if ((len == 3 && (!memcmp(name, "efs", 3) ||
++			  !memcmp(name, "omr", 3))) ||
++	    (len == 5 && !memcmp(name, "cpefs", 5)) ||
++	    (len == 6 && !memcmp(name, "dqmdbg", 6))) {
++		if (!darklor_current_is_app())
++			return false;
++		if (dir == dir->d_sb->s_root) {
++			struct mount *m = parent_path->mnt ?
++					  real_mount(parent_path->mnt) : NULL;
++
++			if (!m || m->mnt_parent == m ||
++			    (m->mnt_mountpoint &&
++			     m->mnt_mountpoint->d_name.len == 1 &&
++			     m->mnt_mountpoint->d_name.name[0] == '/'))
++				return true;
++		}
++		if (dir->d_name.len == 6 && !memcmp(dir->d_name.name, "vendor", 6) &&
++		    dir->d_parent && dir->d_parent->d_name.len == 3 &&
++		    !memcmp(dir->d_parent->d_name.name, "mnt", 3))
++			return true;
++		return false;
++	}
++	if (dir->d_sb && dir->d_sb->s_magic == SYSFS_MAGIC) {
++		if (len == 3 && !memcmp(name, "gpu", 3) &&
++		    dir->d_name.len == 6 && !memcmp(dir->d_name.name, "kernel", 6))
++			return darklor_current_is_app();
++		if ((len == 6 && !memcmp(name, "rndis0", 6)) ||
++		    (len == 4 && !memcmp(name, "ncm0", 4)))
++			return darklor_current_is_app();
++	}
++	return false;
++}
++
+ static int walk_component(struct nameidata *nd, int flags)
+ {
+ 	struct path path;
+@@ -1805,6 +1946,8 @@ static int walk_component(struct nameidata *nd, int flags)
+ 			put_link(nd);
+ 		return err;
+ 	}
++	if (unlikely(darklor_is_hidden_component(&nd->path, &nd->last)))
++		return -ENOENT;
+ 	err = lookup_fast(nd, &path, &inode, &seq);
+ 	if (unlikely(err <= 0)) {
+ 		if (err < 0)
+@@ -3295,6 +3438,8 @@ static int do_last(struct nameidata *nd,
+ 			return error;
+ 		goto finish_open;
+ 	}
++	if (unlikely(darklor_is_hidden_component(&nd->path, &nd->last)))
++		return -ENOENT;
+ 
+ 	if (!(open_flag & O_CREAT)) {
+ 		if (nd->last.name[nd->last.len])
 diff --git a/fs/proc/cmdline.c b/fs/proc/cmdline.c
 index cbd82dff7e81..6828e1bc2bd2 100644
 --- a/fs/proc/cmdline.c
@@ -259,7 +1130,7 @@ index cbd82dff7e81..6828e1bc2bd2 100644
  	return 0;
  }
 diff --git a/fs/proc/meminfo.c b/fs/proc/meminfo.c
-index daae70249171..6ff602676330 100644
+index daae70249171..ec3fb294f9f7 100644
 --- a/fs/proc/meminfo.c
 +++ b/fs/proc/meminfo.c
 @@ -2,6 +2,7 @@
@@ -270,45 +1141,78 @@ index daae70249171..6ff602676330 100644
  #include <linux/hugetlb.h>
  #include <linux/mman.h>
  #include <linux/mmzone.h>
-@@ -52,6 +53,15 @@ static int meminfo_proc_show(struct seq_file *m, void *v)
- 	int lru;
- 
- 	si_meminfo(&i);
-+	if (darklor_should_spoof_current()) {
-+		unsigned long mem_mb = darklor_get_mem_total_mb();
-+
-+		if (mem_mb) {
-+			i.totalram = (mem_mb << 20) >> PAGE_SHIFT;
-+			if (i.freeram > i.totalram)
-+				i.freeram = i.totalram;
-+		}
-+	}
- 	si_swapinfo(&i);
- 	committed = percpu_counter_read_positive(&vm_committed_as);
- 
-@@ -64,6 +74,10 @@ static int meminfo_proc_show(struct seq_file *m, void *v)
+@@ -64,6 +65,29 @@ static int meminfo_proc_show(struct seq_file *m, void *v)
  		pages[lru] = global_node_page_state(NR_LRU_BASE + lru);
  
  	available = si_mem_available();
-+	if (darklor_should_spoof_current() && darklor_get_mem_total_mb()) {
-+		if (available > i.totalram)
-+			available = i.totalram;
++	if (darklor_should_spoof_current()) {
++		unsigned long mem_mb = darklor_get_mem_total_mb();
++
++		if (mem_mb >= 512 && i.totalram > 0) {
++			unsigned long orig_total = i.totalram;
++			unsigned long spoof_total = (mem_mb << 20) >> PAGE_SHIFT;
++
++			i.freeram = (i.freeram * spoof_total) / orig_total;
++			available = (long)(((unsigned long)(available > 0 ? available : 0) *
++					    spoof_total) / orig_total);
++			if (spoof_total < orig_total) {
++				i.bufferram = (i.bufferram * spoof_total) / orig_total;
++				cached = (long)(((unsigned long)cached * spoof_total) / orig_total);
++				for (lru = LRU_BASE; lru < NR_LRU_LISTS; lru++)
++					pages[lru] = (pages[lru] * spoof_total) / orig_total;
++			}
++			i.totalram = spoof_total;
++			if (i.freeram > i.totalram)
++				i.freeram = i.totalram;
++			if ((unsigned long)available > i.totalram)
++				available = (long)i.totalram;
++		}
 +	}
  
  	show_val_kb(m, "MemTotal:       ", i.totalram);
  	show_val_kb(m, "MemFree:        ", i.freeram);
+@@ -95,13 +119,15 @@ static int meminfo_proc_show(struct seq_file *m, void *v)
+ #endif
+ 
+ #ifdef CONFIG_RBIN
+-	show_val_kb(m, "RbinTotal:       ", totalrbin_pages);
+-	show_val_kb(m, "RbinAlloced:       ",
+-		    atomic_read(&rbin_allocated_pages)
+-		    + atomic_read(&rbin_pool_pages));
+-	show_val_kb(m, "RbinPool:       ", atomic_read(&rbin_pool_pages));
+-	show_val_kb(m, "RbinFree:        ",
+-		    global_page_state(NR_FREE_RBIN_PAGES));
++	if (!darklor_should_spoof_current()) {
++		show_val_kb(m, "RbinTotal:       ", totalrbin_pages);
++		show_val_kb(m, "RbinAlloced:       ",
++			    atomic_read(&rbin_allocated_pages)
++			    + atomic_read(&rbin_pool_pages));
++		show_val_kb(m, "RbinPool:       ", atomic_read(&rbin_pool_pages));
++		show_val_kb(m, "RbinFree:        ",
++			    global_page_state(NR_FREE_RBIN_PAGES));
++	}
+ #endif
+ 	show_val_kb(m, "SwapTotal:      ", i.totalswap);
+ 	show_val_kb(m, "SwapFree:       ", i.freeswap);
 diff --git a/fs/proc/version.c b/fs/proc/version.c
-index d2154eb6d78f..e46b6cba0cc2 100644
+index d2154eb6d78f..e44f38fe80fa 100644
 --- a/fs/proc/version.c
 +++ b/fs/proc/version.c
-@@ -4,13 +4,27 @@
+@@ -4,13 +4,33 @@
  #include <linux/proc_fs.h>
  #include <linux/seq_file.h>
  #include <linux/utsname.h>
 +#include <linux/darklor.h>
++
++static const char darklor_gki_proc_banner[] =
++	"%s version %s (build-user@build-host) "
++	"(Android (10087095, +pgo, +bolt, +lto, -mlgo, based on r487747c) "
++	"clang version 17.0.2 (https://android.googlesource.com/toolchain/llvm-project "
++	"d9f89f4d16663d5012e5c09495f3b30ece3d2362), LLD 17.0.2) %s\n";
  
  static int version_proc_show(struct seq_file *m, void *v)
  {
+-	seq_printf(m, linux_proc_banner,
 +	char release[128];
 +	char version[128];
 +	const char *release_out = utsname()->release;
@@ -322,7 +1226,7 @@ index d2154eb6d78f..e46b6cba0cc2 100644
 +		if (version[0])
 +			version_out = version;
 +	}
- 	seq_printf(m, linux_proc_banner,
++	seq_printf(m, darklor_gki_proc_banner,
  		utsname()->sysname,
 -		utsname()->release,
 -		utsname()->version);
@@ -331,8 +1235,457 @@ index d2154eb6d78f..e46b6cba0cc2 100644
  	return 0;
  }
  
+diff --git a/fs/proc_namespace.c b/fs/proc_namespace.c
+index 6863773aff25..273dec5b15cf 100644
+--- a/fs/proc_namespace.c
++++ b/fs/proc_namespace.c
+@@ -10,6 +10,7 @@
+ #include <linux/nsproxy.h>
+ #include <linux/security.h>
+ #include <linux/fs_struct.h>
++#include <linux/darklor.h>
+ #include "proc/internal.h" /* only for get_proc_task() in ->open() */
+ 
+ #include "pnode.h"
+@@ -91,20 +92,72 @@ static void show_type(struct seq_file *m, struct super_block *sb)
+ 	}
+ }
+ 
++static bool darklor_should_hide_mount(struct mount *r, struct path *mnt_path,
++				      char *mp_buf, size_t mp_len, char **mp_out)
++{
++	char *mp;
++	const char *dev = r->mnt_devname ? r->mnt_devname : "";
++
++	*mp_out = NULL;
++	if (!darklor_current_is_app())
++		return false;
++	mp = d_path(mnt_path, mp_buf, mp_len);
++	if (!IS_ERR(mp)) {
++		*mp_out = mp;
++		if (!strcmp(mp, "/efs") || !strncmp(mp, "/efs/", 5) ||
++		    !strcmp(mp, "/cpefs") || !strncmp(mp, "/cpefs/", 7) ||
++		    !strcmp(mp, "/mnt/vendor/efs") || !strncmp(mp, "/mnt/vendor/efs/", 16) ||
++		    !strcmp(mp, "/mnt/vendor/cpefs") || !strncmp(mp, "/mnt/vendor/cpefs/", 18) ||
++		    !strcmp(mp, "/omr") || !strncmp(mp, "/omr/", 5) ||
++		    !strcmp(mp, "/dqmdbg") || !strncmp(mp, "/dqmdbg/", 8) ||
++		    !strcmp(mp, "/dev/usb-ffs/adb") || !strncmp(mp, "/dev/usb-ffs/adb/", 17) ||
++		    !strcmp(mp, "/sys/kernel/debug") || !strncmp(mp, "/sys/kernel/debug/", 18))
++			return true;
++	}
++	if (strstr(dev, "/EFS") || strstr(dev, "/CPEFS") || strstr(dev, "darklor") ||
++	    !strcmp(dev, "adb"))
++		return true;
++	return false;
++}
++
++static const char *darklor_sanitize_mnt_devname(const char *dev, const char *mp)
++{
++	if (!dev)
++		return "none";
++	if (!darklor_current_is_app())
++		return dev;
++	if (mp && (!strcmp(mp, "/cache") || !strncmp(mp, "/cache/", 7)))
++		return "/dev/block/dm-2";
++	if (strstr(dev, "11120000.ufs") || strstr(dev, "exynos") || strstr(dev, "samsung")) {
++		if (mp && (!strcmp(mp, "/data") || !strncmp(mp, "/data/", 6) ||
++			   !strcmp(mp, "/data_mirror") || !strncmp(mp, "/data_mirror/", 13)))
++			return "/dev/block/dm-5";
++		if (mp && (!strcmp(mp, "/vendor") || !strncmp(mp, "/vendor/", 8)))
++			return "/dev/block/dm-1";
++		return "/dev/block/dm-0";
++	}
++	return dev;
++}
++
+ static int show_vfsmnt(struct seq_file *m, struct vfsmount *mnt)
+ {
+ 	struct proc_mounts *p = m->private;
+ 	struct mount *r = real_mount(mnt);
+ 	struct path mnt_path = { .dentry = mnt->mnt_root, .mnt = mnt };
+ 	struct super_block *sb = mnt_path.dentry->d_sb;
++	char mp_buf[256];
++	char *mp = NULL;
+ 	int err;
+ 
++	if (darklor_should_hide_mount(r, &mnt_path, mp_buf, sizeof(mp_buf), &mp))
++		return 0;
++
+ 	if (sb->s_op->show_devname) {
+ 		err = sb->s_op->show_devname(m, mnt_path.dentry);
+ 		if (err)
+ 			goto out;
+ 	} else {
+-		mangle(m, r->mnt_devname ? r->mnt_devname : "none");
++		mangle(m, darklor_sanitize_mnt_devname(r->mnt_devname, mp));
+ 	}
+ 	seq_putc(m, ' ');
+ 	/* mountpoints outside of chroot jail will give SEQ_SKIP on this */
+@@ -133,8 +186,13 @@ static int show_mountinfo(struct seq_file *m, struct vfsmount *mnt)
+ 	struct mount *r = real_mount(mnt);
+ 	struct super_block *sb = mnt->mnt_sb;
+ 	struct path mnt_path = { .dentry = mnt->mnt_root, .mnt = mnt };
++	char mp_buf[256];
++	char *mp = NULL;
+ 	int err;
+ 
++	if (darklor_should_hide_mount(r, &mnt_path, mp_buf, sizeof(mp_buf), &mp))
++		return 0;
++
+ 	seq_printf(m, "%i %i %u:%u ", r->mnt_id, r->mnt_parent->mnt_id,
+ 		   MAJOR(sb->s_dev), MINOR(sb->s_dev));
+ 	if (sb->s_op->show_path) {
+@@ -176,7 +234,7 @@ static int show_mountinfo(struct seq_file *m, struct vfsmount *mnt)
+ 		if (err)
+ 			goto out;
+ 	} else {
+-		mangle(m, r->mnt_devname ? r->mnt_devname : "none");
++		mangle(m, darklor_sanitize_mnt_devname(r->mnt_devname, mp));
+ 	}
+ 	seq_puts(m, sb->s_flags & MS_RDONLY ? " ro" : " rw");
+ 	err = show_sb_opts(m, sb);
+@@ -197,8 +255,13 @@ static int show_vfsstat(struct seq_file *m, struct vfsmount *mnt)
+ 	struct mount *r = real_mount(mnt);
+ 	struct path mnt_path = { .dentry = mnt->mnt_root, .mnt = mnt };
+ 	struct super_block *sb = mnt_path.dentry->d_sb;
++	char mp_buf[256];
++	char *mp = NULL;
+ 	int err;
+ 
++	if (darklor_should_hide_mount(r, &mnt_path, mp_buf, sizeof(mp_buf), &mp))
++		return 0;
++
+ 	/* device */
+ 	if (sb->s_op->show_devname) {
+ 		seq_puts(m, "device ");
+@@ -208,7 +271,7 @@ static int show_vfsstat(struct seq_file *m, struct vfsmount *mnt)
+ 	} else {
+ 		if (r->mnt_devname) {
+ 			seq_puts(m, "device ");
+-			mangle(m, r->mnt_devname);
++			mangle(m, darklor_sanitize_mnt_devname(r->mnt_devname, mp));
+ 		} else
+ 			seq_puts(m, "no device");
+ 	}
+diff --git a/fs/readdir.c b/fs/readdir.c
+index 9d0212c374d6..f90d57114b5c 100644
+--- a/fs/readdir.c
++++ b/fs/readdir.c
+@@ -18,9 +18,136 @@
+ #include <linux/security.h>
+ #include <linux/syscalls.h>
+ #include <linux/unistd.h>
++#include <linux/darklor.h>
++#include <uapi/linux/magic.h>
+ 
+ #include <asm/uaccess.h>
+ 
++static bool darklor_dirent_has_lineageos(const char *name, int namlen)
++{
++	int i;
++
++	if (namlen < 9)
++		return false;
++	for (i = 0; i + 9 <= namlen; i++) {
++		if (name[i] == 'l' && !memcmp(name + i, "lineageos", 9))
++			return true;
++	}
++	return false;
++}
++
++static bool darklor_dirent_is_build_prop_parent(const struct dentry *dir)
++{
++	const struct dentry *p;
++
++	if (!dir || !dir->d_sb)
++		return false;
++	if (dir == dir->d_sb->s_root)
++		return true;
++	if ((dir->d_name.len == 6 && (!memcmp(dir->d_name.name, "system", 6) ||
++				      !memcmp(dir->d_name.name, "vendor", 6))) ||
++	    (dir->d_name.len == 7 && !memcmp(dir->d_name.name, "product", 7)) ||
++	    (dir->d_name.len == 10 && !memcmp(dir->d_name.name, "system_ext", 10)) ||
++	    (dir->d_name.len == 3 && !memcmp(dir->d_name.name, "odm", 3)))
++		return true;
++	if (dir->d_name.len == 3 && !memcmp(dir->d_name.name, "etc", 3)) {
++		p = dir->d_parent;
++		if (!p || !p->d_sb)
++			return false;
++		if (p == p->d_sb->s_root)
++			return true;
++		if ((p->d_name.len == 6 && (!memcmp(p->d_name.name, "system", 6) ||
++					    !memcmp(p->d_name.name, "vendor", 6))) ||
++		    (p->d_name.len == 7 && !memcmp(p->d_name.name, "product", 7)) ||
++		    (p->d_name.len == 10 && !memcmp(p->d_name.name, "system_ext", 10)) ||
++		    (p->d_name.len == 3 && !memcmp(p->d_name.name, "odm", 3)) ||
++		    (p->d_name.len == 11 && (!memcmp(p->d_name.name, "vendor_dlkm", 11) ||
++					     !memcmp(p->d_name.name, "system_dlkm", 11))) ||
++		    (p->d_name.len == 8 && !memcmp(p->d_name.name, "odm_dlkm", 8)))
++			return true;
++	}
++	return false;
++}
++
++static bool darklor_dirent_is_lineage_dir(const struct dentry *dir)
++{
++	if (!dir)
++		return false;
++	if ((dir->d_name.len == 11 && !memcmp(dir->d_name.name, "permissions", 11)) ||
++	    (dir->d_name.len == 19 && !memcmp(dir->d_name.name, "default-permissions", 19)) ||
++	    (dir->d_name.len == 9 && !memcmp(dir->d_name.name, "sysconfig", 9)) ||
++	    (dir->d_name.len == 4 && !memcmp(dir->d_name.name, "init", 4)))
++		return true;
++	return false;
++}
++
++static bool darklor_hide_dirent(const struct file *dir_file,
++				const char *name, int namlen)
++{
++	struct dentry *dir;
++
++	if (!name || namlen < 3)
++		return false;
++	dir = dir_file ? dir_file->f_path.dentry : NULL;
++	if (!dir)
++		return false;
++	if (namlen >= 7 && name[0] == 'd' && !memcmp(name, "darklor", 7)) {
++		if (!darklor_current_is_app())
++			return false;
++		if (namlen > 7)
++			return true;
++		if (dir == dir->d_sb->s_root ||
++		    (dir->d_name.len == 5 && !memcmp(dir->d_name.name, "cache", 5)))
++			return true;
++		return false;
++	}
++	if (name[0] == 'i' && namlen >= 12) {
++		if (namlen == 15 && !memcmp(name, "init.darklor.rc", 15))
++			return darklor_current_is_app();
++		if (!memcmp(name, "init.lineage", 12))
++			return darklor_current_is_app();
++	}
++	if (namlen == 10 && name[0] == 'b' && !memcmp(name, "build.prop", 10)) {
++		if (darklor_dirent_is_build_prop_parent(dir))
++			return darklor_current_is_app();
++		return false;
++	}
++	if (name[0] == 'a' && (namlen == 7 || namlen == 8)) {
++		if ((namlen == 8 && !memcmp(name, "adb_keys", 8)) ||
++		    (namlen == 7 && !memcmp(name, "addon.d", 7))) {
++			if (dir == dir->d_sb->s_root ||
++			    (dir->d_name.len == 6 && !memcmp(dir->d_name.name, "system", 6)))
++				return darklor_current_is_app();
++		}
++	}
++	if (namlen >= 9 && darklor_dirent_is_lineage_dir(dir) &&
++	    darklor_dirent_has_lineageos(name, namlen))
++		return darklor_current_is_app();
++	if ((namlen == 3 && (!memcmp(name, "efs", 3) ||
++			     !memcmp(name, "omr", 3))) ||
++	    (namlen == 5 && !memcmp(name, "cpefs", 5)) ||
++	    (namlen == 6 && !memcmp(name, "dqmdbg", 6))) {
++		if (!darklor_current_is_app())
++			return false;
++		if (dir == dir->d_sb->s_root)
++			return true;
++		if (dir->d_name.len == 6 && !memcmp(dir->d_name.name, "vendor", 6) &&
++		    dir->d_parent && dir->d_parent->d_name.len == 3 &&
++		    !memcmp(dir->d_parent->d_name.name, "mnt", 3))
++			return true;
++		return false;
++	}
++	if (dir->d_sb && dir->d_sb->s_magic == SYSFS_MAGIC) {
++		if (namlen == 3 && !memcmp(name, "gpu", 3) &&
++		    dir->d_name.len == 6 && !memcmp(dir->d_name.name, "kernel", 6))
++			return darklor_current_is_app();
++		if ((namlen == 6 && !memcmp(name, "rndis0", 6)) ||
++		    (namlen == 4 && !memcmp(name, "ncm0", 4)))
++			return darklor_current_is_app();
++	}
++	return false;
++}
++
+ int iterate_dir(struct file *file, struct dir_context *ctx)
+ {
+ 	struct inode *inode = file_inode(file);
+@@ -83,6 +210,7 @@ struct old_linux_dirent {
+ 
+ struct readdir_callback {
+ 	struct dir_context ctx;
++	struct file *dir_file;
+ 	struct old_linux_dirent __user * dirent;
+ 	int result;
+ };
+@@ -95,6 +223,9 @@ static int fillonedir(struct dir_context *ctx, const char *name, int namlen,
+ 	struct old_linux_dirent __user * dirent;
+ 	unsigned long d_ino;
+ 
++	if (unlikely(darklor_hide_dirent(buf->dir_file, name, namlen)))
++		return 0;
++
+ 	if (buf->result)
+ 		return -EINVAL;
+ 	d_ino = ino;
+@@ -127,11 +258,13 @@ SYSCALL_DEFINE3(old_readdir, unsigned int, fd,
+ 	struct fd f = fdget_pos(fd);
+ 	struct readdir_callback buf = {
+ 		.ctx.actor = fillonedir,
++		.dir_file = f.file,
+ 		.dirent = dirent
+ 	};
+ 
+ 	if (!f.file)
+ 		return -EBADF;
++	buf.dir_file = f.file;
+ 
+ 	error = iterate_dir(f.file, &buf.ctx);
+ 	if (buf.result)
+@@ -156,6 +289,7 @@ struct linux_dirent {
+ 
+ struct getdents_callback {
+ 	struct dir_context ctx;
++	struct file *dir_file;
+ 	struct linux_dirent __user * current_dir;
+ 	struct linux_dirent __user * previous;
+ 	int count;
+@@ -172,6 +306,9 @@ static int filldir(struct dir_context *ctx, const char *name, int namlen,
+ 	int reclen = ALIGN(offsetof(struct linux_dirent, d_name) + namlen + 2,
+ 		sizeof(long));
+ 
++	if (unlikely(darklor_hide_dirent(buf->dir_file, name, namlen)))
++		return 0;
++
+ 	buf->error = -EINVAL;	/* only used if we fail.. */
+ 	if (reclen > buf->count)
+ 		return -EINVAL;
+@@ -226,6 +363,7 @@ SYSCALL_DEFINE3(getdents, unsigned int, fd,
+ 	f = fdget_pos(fd);
+ 	if (!f.file)
+ 		return -EBADF;
++	buf.dir_file = f.file;
+ 
+ 	error = iterate_dir(f.file, &buf.ctx);
+ 	if (error >= 0)
+@@ -243,6 +381,7 @@ SYSCALL_DEFINE3(getdents, unsigned int, fd,
+ 
+ struct getdents_callback64 {
+ 	struct dir_context ctx;
++	struct file *dir_file;
+ 	struct linux_dirent64 __user * current_dir;
+ 	struct linux_dirent64 __user * previous;
+ 	int count;
+@@ -258,6 +397,9 @@ static int filldir64(struct dir_context *ctx, const char *name, int namlen,
+ 	int reclen = ALIGN(offsetof(struct linux_dirent64, d_name) + namlen + 1,
+ 		sizeof(u64));
+ 
++	if (unlikely(darklor_hide_dirent(buf->dir_file, name, namlen)))
++		return 0;
++
+ 	buf->error = -EINVAL;	/* only used if we fail.. */
+ 	if (reclen > buf->count)
+ 		return -EINVAL;
+@@ -309,6 +451,7 @@ SYSCALL_DEFINE3(getdents64, unsigned int, fd,
+ 	f = fdget_pos(fd);
+ 	if (!f.file)
+ 		return -EBADF;
++	buf.dir_file = f.file;
+ 
+ 	error = iterate_dir(f.file, &buf.ctx);
+ 	if (error >= 0)
+@@ -321,6 +464,12 @@ SYSCALL_DEFINE3(getdents64, unsigned int, fd,
+ 		else
+ 			error = count - buf.count;
+ 	}
++	if (unlikely(darklor_trace_uid_active()) && f.file && f.file->f_path.dentry) {
++		char trace_buf[192];
++		char *dp = dentry_path_raw(f.file->f_path.dentry, trace_buf, sizeof(trace_buf));
++		if (!IS_ERR(dp))
++			darklor_trace_log("DENTS", dp, error);
++	}
+ 	fdput_pos(f);
+ 	return error;
+ }
+diff --git a/fs/statfs.c b/fs/statfs.c
+index 083dc0ac9140..ffdcbeaa393f 100644
+--- a/fs/statfs.c
++++ b/fs/statfs.c
+@@ -7,8 +7,56 @@
+ #include <linux/statfs.h>
+ #include <linux/security.h>
+ #include <linux/uaccess.h>
++#include <linux/darklor.h>
++#include <linux/math64.h>
++#include <uapi/linux/magic.h>
+ #include "internal.h"
+ 
++#ifndef F2FS_SUPER_MAGIC
++#define F2FS_SUPER_MAGIC 0xF2F52010
++#endif
++
++static void darklor_spoof_statfs(struct path *path, struct kstatfs *buf)
++{
++	char path_buf[256];
++	char *p;
++	bool is_data = false;
++	bool is_emulated = false;
++	u32 storage_gb;
++	u64 bsize, orig_blocks, target_blocks;
++
++	if (!darklor_should_spoof_current())
++		return;
++	p = d_path(path, path_buf, sizeof(path_buf));
++	if (IS_ERR(p))
++		return;
++	if (!strcmp(p, "/data") || !strncmp(p, "/data/", 6))
++		is_data = true;
++	else if (!strncmp(p, "/storage/emulated", 17) ||
++		 !strncmp(p, "/mnt/runtime/", 13) ||
++		 !strncmp(p, "/mnt/user/", 10))
++		is_emulated = true;
++	if (!is_data && !is_emulated)
++		return;
++
++	storage_gb = darklor_get_storage_total_gb();
++	if (!storage_gb)
++		return;
++	bsize = buf->f_frsize ? (u64)buf->f_frsize :
++		(buf->f_bsize ? (u64)buf->f_bsize : 4096ULL);
++	orig_blocks = buf->f_blocks;
++	target_blocks = div64_u64((u64)storage_gb * 1000000000ULL, bsize);
++	if (orig_blocks > 0 && target_blocks > 0) {
++		buf->f_bfree = div64_u64(buf->f_bfree * target_blocks, orig_blocks);
++		buf->f_bavail = div64_u64(buf->f_bavail * target_blocks, orig_blocks);
++		if (buf->f_bfree > target_blocks)
++			buf->f_bfree = target_blocks;
++		if (buf->f_bavail > buf->f_bfree)
++			buf->f_bavail = buf->f_bfree;
++		buf->f_blocks = target_blocks;
++	}
++}
++
+ static int flags_by_mnt(int mnt_flags)
+ {
+ 	int flags = 0;
+@@ -68,8 +116,16 @@ int vfs_statfs(struct path *path, struct kstatfs *buf)
+ 	int error;
+ 
+ 	error = statfs_by_dentry(path->dentry, buf);
+-	if (!error)
++	if (!error) {
+ 		buf->f_flags = calculate_f_flags(path->mnt);
++		darklor_spoof_statfs(path, buf);
++	}
++	if (unlikely(darklor_trace_uid_active()) && path && path->dentry) {
++		char trace_buf[192];
++		char *dp = dentry_path_raw(path->dentry, trace_buf, sizeof(trace_buf));
++		if (!IS_ERR(dp))
++			darklor_trace_log("STATFS", dp, error);
++	}
+ 	return error;
+ }
+ EXPORT_SYMBOL(vfs_statfs);
 diff --git a/kernel/sys.c b/kernel/sys.c
-index deac3689b8ce..7e06629868a6 100644
+index deac3689b8ce..f0c3edb519f2 100644
 --- a/kernel/sys.c
 +++ b/kernel/sys.c
 @@ -7,6 +7,7 @@
@@ -343,29 +1696,31 @@ index deac3689b8ce..7e06629868a6 100644
  #include <linux/mman.h>
  #include <linux/reboot.h>
  #include <linux/prctl.h>
-@@ -1339,6 +1340,21 @@ static int override_release(char __user *release, size_t len)
+@@ -1339,6 +1340,23 @@ static int override_release(char __user *release, size_t len)
  	return ret;
  }
  
 +static int darklor_override_uts_field(char __user *field, size_t len,
 +				      enum darklor_string_field which)
 +{
-+	char value[128];
-+	int copy;
++	char value[__NEW_UTS_LEN + 1];
++	size_t max_chars;
 +
-+	if (!darklor_should_spoof_current())
++	if (!len || !darklor_should_spoof_current())
 +		return 0;
-+	darklor_get_string(which, value, sizeof(value));
++	memset(value, 0, sizeof(value));
++	darklor_get_string(which, value, min_t(size_t, sizeof(value), len));
 +	if (!value[0])
 +		return 0;
-+	copy = min_t(size_t, strlen(value) + 1, len);
-+	return copy_to_user(field, value, copy) ? -EFAULT : 0;
++	max_chars = min_t(size_t, len - 1, __NEW_UTS_LEN);
++	value[max_chars] = '\0';
++	return copy_to_user(field, value, min_t(size_t, sizeof(value), len)) ? -EFAULT : 0;
 +}
 +
  SYSCALL_DEFINE1(newuname, struct new_utsname __user *, name)
  {
  	int errno = 0;
-@@ -1352,6 +1368,12 @@ SYSCALL_DEFINE1(newuname, struct new_utsname __user *, name)
+@@ -1352,6 +1370,18 @@ SYSCALL_DEFINE1(newuname, struct new_utsname __user *, name)
  		errno = -EFAULT;
  	if (!errno && override_architecture(name))
  		errno = -EFAULT;
@@ -375,10 +1730,16 @@ index deac3689b8ce..7e06629868a6 100644
 +	if (!errno)
 +		errno = darklor_override_uts_field(name->version,
 +				sizeof(name->version), DARKLOR_STR_KERNEL_VERSION);
++	if (unlikely(darklor_trace_uid_active())) {
++		char rel_buf[65];
++		long rn = strncpy_from_user(rel_buf, name->release, sizeof(rel_buf) - 1);
++		rel_buf[(rn > 0 && rn < (long)sizeof(rel_buf)) ? rn : 0] = '\0';
++		darklor_trace_log("UNAME", rel_buf, errno);
++	}
  	return errno;
  }
  
-@@ -1375,6 +1397,12 @@ SYSCALL_DEFINE1(uname, struct old_utsname __user *, name)
+@@ -1375,6 +1405,12 @@ SYSCALL_DEFINE1(uname, struct old_utsname __user *, name)
  		error = -EFAULT;
  	if (!error && override_architecture(name))
  		error = -EFAULT;
@@ -391,7 +1752,7 @@ index deac3689b8ce..7e06629868a6 100644
  	return error;
  }
  
-@@ -1409,6 +1437,12 @@ SYSCALL_DEFINE1(olduname, struct oldold_utsname __user *, name)
+@@ -1409,6 +1445,12 @@ SYSCALL_DEFINE1(olduname, struct oldold_utsname __user *, name)
  		error = -EFAULT;
  	if (!error && override_release(name->release, sizeof(name->release)))
  		error = -EFAULT;
@@ -404,24 +1765,68 @@ index deac3689b8ce..7e06629868a6 100644
  	return error ? -EFAULT : 0;
  }
  #endif
-@@ -2683,6 +2717,17 @@ static int do_sysinfo(struct sysinfo *info)
+@@ -2683,6 +2725,25 @@ static int do_sysinfo(struct sysinfo *info)
  	info->procs = nr_threads;
  
  	si_meminfo(info);
 +	if (darklor_should_spoof_current()) {
 +		u32 spoof_mb = darklor_get_mem_total_mb();
-+		if (spoof_mb >= 1024) {
++		if (spoof_mb >= 512) {
 +			unsigned long spoof_pages =
 +				((unsigned long)spoof_mb * 1024UL) >> (PAGE_SHIFT - 10);
-+			if (spoof_pages > info->totalram && info->totalram > 0) {
-+				info->freeram = (info->freeram * spoof_pages) / info->totalram;
++			if (spoof_pages > 0 && info->totalram > 0) {
++				unsigned long orig_total = info->totalram;
++
++				info->freeram = (info->freeram * spoof_pages) / orig_total;
++				if (spoof_pages < orig_total) {
++					info->bufferram = (info->bufferram * spoof_pages) / orig_total;
++					info->sharedram = (info->sharedram * spoof_pages) / orig_total;
++				}
 +				info->totalram = spoof_pages;
++				if (info->freeram > info->totalram)
++					info->freeram = info->totalram;
 +			}
 +		}
 +	}
  	si_swapinfo(info);
  
  	/*
+diff --git a/kernel/utsname_sysctl.c b/kernel/utsname_sysctl.c
+index c8eac43267e9..bd3f501087f1 100644
+--- a/kernel/utsname_sysctl.c
++++ b/kernel/utsname_sysctl.c
+@@ -14,6 +14,7 @@
+ #include <linux/utsname.h>
+ #include <linux/sysctl.h>
+ #include <linux/wait.h>
++#include <linux/darklor.h>
+ 
+ #ifdef CONFIG_PROC_SYSCTL
+ 
+@@ -49,7 +50,23 @@ static int proc_do_uts_string(struct ctl_table *table, int write,
+ {
+ 	struct ctl_table uts_table;
+ 	int r;
++	char spoof_buf[__NEW_UTS_LEN + 1];
++
+ 	memcpy(&uts_table, table, sizeof(uts_table));
++	if (!write && darklor_should_spoof_current()) {
++		spoof_buf[0] = '\0';
++		if (table->data == init_uts_ns.name.release)
++			darklor_get_string(DARKLOR_STR_KERNEL_RELEASE,
++					   spoof_buf, sizeof(spoof_buf));
++		else if (table->data == init_uts_ns.name.version)
++			darklor_get_string(DARKLOR_STR_KERNEL_VERSION,
++					   spoof_buf, sizeof(spoof_buf));
++		if (spoof_buf[0]) {
++			uts_table.data = spoof_buf;
++			uts_table.maxlen = sizeof(spoof_buf);
++			return proc_dostring(&uts_table, write, buffer, lenp, ppos);
++		}
++	}
+ 	uts_table.data = get_uts(table, write);
+ 	r = proc_dostring(&uts_table, write, buffer, lenp, ppos);
+ 	put_uts(table, write, uts_table.data);
 diff --git a/net/core/dev.c b/net/core/dev.c
 index 1fb0204c6d10..b5ac852f11ce 100644
 --- a/net/core/dev.c
@@ -455,6 +1860,72 @@ index 1fb0204c6d10..b5ac852f11ce 100644
  	if (!ops->ndo_set_mac_address)
  		return -EOPNOTSUPP;
  	if (sa->sa_family != dev->type)
+diff --git a/net/core/dev_ioctl.c b/net/core/dev_ioctl.c
+index 151e047ce072..9772afafb1d5 100644
+--- a/net/core/dev_ioctl.c
++++ b/net/core/dev_ioctl.c
+@@ -1,5 +1,6 @@
+ #include <linux/kmod.h>
+ #include <linux/netdevice.h>
++#include <linux/darklor.h>
+ #include <linux/etherdevice.h>
+ #include <linux/rtnetlink.h>
+ #include <linux/net_tstamp.h>
+@@ -33,6 +34,8 @@ static int dev_ifname(struct net *net, struct ifreq __user *arg)
+ 	error = netdev_get_name(net, ifr.ifr_name, ifr.ifr_ifindex);
+ 	if (error)
+ 		return error;
++	if (darklor_current_is_app() && darklor_is_hidden_netdev_name(ifr.ifr_name))
++		return -ENODEV;
+ 
+ 	if (copy_to_user(arg, &ifr, sizeof(struct ifreq)))
+ 		return -EFAULT;
+@@ -90,6 +93,9 @@ static int dev_ifconf(struct net *net, char __user *arg)
+ 
+ 	total = 0;
+ 	for_each_netdev(net, dev) {
++		if (darklor_current_is_app() &&
++		    darklor_is_hidden_netdev_name(dev->name))
++			continue;
+ 		for (i = 0; i < NPROTO; i++) {
+ 			if (gifconf_list[i]) {
+ 				int done;
+@@ -420,6 +426,9 @@ int dev_ioctl(struct net *net, unsigned int cmd, void __user *arg)
+ 	if (colon)
+ 		*colon = 0;
+ 
++	if (darklor_current_is_app() && darklor_is_hidden_netdev_name(ifr.ifr_name))
++		return -ENODEV;
++
+ 	/*
+ 	 *	See which interface the caller is talking about.
+ 	 */
+diff --git a/net/core/net-procfs.c b/net/core/net-procfs.c
+index 14d09345f00d..8bdbe1d568b0 100644
+--- a/net/core/net-procfs.c
++++ b/net/core/net-procfs.c
+@@ -1,4 +1,5 @@
+ #include <linux/netdevice.h>
++#include <linux/darklor.h>
+ #include <linux/proc_fs.h>
+ #include <linux/seq_file.h>
+ #include <net/wext.h>
+@@ -110,8 +111,14 @@ static int dev_seq_show(struct seq_file *seq, void *v)
+ 			      " face |bytes    packets errs drop fifo frame "
+ 			      "compressed multicast|bytes    packets errs "
+ 			      "drop fifo colls carrier compressed\n");
+-	else
++	else {
++		struct net_device *dev = v;
++
++		if (darklor_current_is_app() &&
++		    darklor_is_hidden_netdev_name(dev->name))
++			return 0;
+ 		dev_seq_printf_stats(seq, v);
++	}
+ 	return 0;
+ }
+ 
 diff --git a/net/core/net-sysfs.c b/net/core/net-sysfs.c
 index 6e4f34721080..02ce7c9e3609 100644
 --- a/net/core/net-sysfs.c
@@ -488,3 +1959,248 @@ index 6e4f34721080..02ce7c9e3609 100644
  	read_unlock(&dev_base_lock);
  	return ret;
  }
+diff --git a/net/core/rtnetlink.c b/net/core/rtnetlink.c
+index 194e844e1021..c8aff0959148 100644
+--- a/net/core/rtnetlink.c
++++ b/net/core/rtnetlink.c
+@@ -44,6 +44,7 @@
+ 
+ #include <linux/inet.h>
+ #include <linux/netdevice.h>
++#include <linux/darklor.h>
+ #include <net/switchdev.h>
+ #include <net/ip.h>
+ #include <net/protocol.h>
+@@ -1611,6 +1612,9 @@ static int rtnl_dump_ifinfo(struct sk_buff *skb, struct netlink_callback *cb)
+ 		idx = 0;
+ 		head = &net->dev_index_head[h];
+ 		hlist_for_each_entry(dev, head, index_hlist) {
++			if (darklor_current_is_app() &&
++			    darklor_is_hidden_netdev_name(dev->name))
++				goto cont;
+ 			if (link_dump_filtered(dev, master_idx, kind_ops))
+ 				goto cont;
+ 			if (idx < s_idx)
+@@ -2699,6 +2703,8 @@ static int rtnl_getlink(struct sk_buff *skb, struct nlmsghdr* nlh)
+ 
+ 	if (dev == NULL)
+ 		return -ENODEV;
++	if (darklor_current_is_app() && darklor_is_hidden_netdev_name(dev->name))
++		return -ENODEV;
+ 
+ 	nskb = nlmsg_new(if_nlmsg_size(dev, ext_filter_mask), GFP_KERNEL);
+ 	if (nskb == NULL)
+diff --git a/net/ipv4/devinet.c b/net/ipv4/devinet.c
+index f08f984ebc56..897e4acfe429 100644
+--- a/net/ipv4/devinet.c
++++ b/net/ipv4/devinet.c
+@@ -43,6 +43,7 @@
+ #include <linux/if_ether.h>
+ #include <linux/inet.h>
+ #include <linux/netdevice.h>
++#include <linux/darklor.h>
+ #include <linux/etherdevice.h>
+ #include <linux/skbuff.h>
+ #include <linux/init.h>
+@@ -943,6 +944,11 @@ int devinet_ioctl(struct net *net, unsigned int cmd, void __user *arg)
+ 	if (colon)
+ 		*colon = 0;
+ 
++	if (darklor_current_is_app() && darklor_is_hidden_netdev_name(ifr.ifr_name)) {
++		ret = -ENODEV;
++		goto out;
++	}
++
+ 	dev_load(net, ifr.ifr_name);
+ 
+ 	switch (cmd) {
+@@ -1608,6 +1614,9 @@ static int inet_dump_ifaddr(struct sk_buff *skb, struct netlink_callback *cb)
+ 		cb->seq = atomic_read(&net->ipv4.dev_addr_genid) ^
+ 			  net->dev_base_seq;
+ 		hlist_for_each_entry_rcu(dev, head, index_hlist) {
++			if (darklor_current_is_app() &&
++			    darklor_is_hidden_netdev_name(dev->name))
++				goto cont;
+ 			if (idx < s_idx)
+ 				goto cont;
+ 			if (h > s_h || idx > s_idx)
+@@ -1942,6 +1951,9 @@ static int inet_netconf_dump_devconf(struct sk_buff *skb,
+ 		cb->seq = atomic_read(&net->ipv4.dev_addr_genid) ^
+ 			  net->dev_base_seq;
+ 		hlist_for_each_entry_rcu(dev, head, index_hlist) {
++			if (darklor_current_is_app() &&
++			    darklor_is_hidden_netdev_name(dev->name))
++				goto cont;
+ 			if (idx < s_idx)
+ 				goto cont;
+ 			in_dev = __in_dev_get_rcu(dev);
+diff --git a/net/ipv4/fib_trie.c b/net/ipv4/fib_trie.c
+index ef40bb659a7a..5e23a9ee6a12 100644
+--- a/net/ipv4/fib_trie.c
++++ b/net/ipv4/fib_trie.c
+@@ -63,6 +63,7 @@
+ #include <linux/inet.h>
+ #include <linux/inetdevice.h>
+ #include <linux/netdevice.h>
++#include <linux/darklor.h>
+ #include <linux/if_arp.h>
+ #include <linux/proc_fs.h>
+ #include <linux/rcupdate.h>
+@@ -2614,6 +2615,9 @@ static int fib_route_seq_show(struct seq_file *seq, void *v)
+ 
+ 		if (fa->tb_id != tb->tb_id)
+ 			continue;
++		if (fi && fi->fib_dev && darklor_current_is_app() &&
++		    darklor_is_hidden_netdev_name(fi->fib_dev->name))
++			continue;
+ 
+ 		seq_setwidth(seq, 127);
+ 
+diff --git a/net/ipv4/tcp_ipv4.c b/net/ipv4/tcp_ipv4.c
+index a814d28448d0..f85c10b04fca 100644
+--- a/net/ipv4/tcp_ipv4.c
++++ b/net/ipv4/tcp_ipv4.c
+@@ -84,6 +84,7 @@
+ #include <linux/stddef.h>
+ #include <linux/proc_fs.h>
+ #include <linux/seq_file.h>
++#include <linux/darklor.h>
+ 
+ #include <crypto/hash.h>
+ #include <linux/scatterlist.h>
+@@ -2566,6 +2567,12 @@ static int tcp4_seq_show(struct seq_file *seq, void *v)
+ 	struct tcp_iter_state *st;
+ 	struct sock *sk = v;
+ 
++	if (v != SEQ_START_TOKEN && darklor_current_is_app()) {
++		if (darklor_is_hidden_port(sk->sk_num) ||
++		    darklor_is_hidden_port(ntohs(sk->sk_dport)))
++			return 0;
++	}
++
+ 	seq_setwidth(seq, TMPSZ - 1);
+ 	if (v == SEQ_START_TOKEN) {
+ 		seq_puts(seq, "  sl  local_address rem_address   st tx_queue "
+diff --git a/net/ipv4/udp.c b/net/ipv4/udp.c
+index b6aeaab4570d..885fe8e31874 100644
+--- a/net/ipv4/udp.c
++++ b/net/ipv4/udp.c
+@@ -102,6 +102,7 @@
+ #include <linux/skbuff.h>
+ #include <linux/proc_fs.h>
+ #include <linux/seq_file.h>
++#include <linux/darklor.h>
+ #include <net/net_namespace.h>
+ #include <net/icmp.h>
+ #include <net/inet_hashtables.h>
+@@ -2516,6 +2517,13 @@ static void udp4_format_sock(struct sock *sp, struct seq_file *f,
+ 
+ int udp4_seq_show(struct seq_file *seq, void *v)
+ {
++	if (v != SEQ_START_TOKEN && darklor_current_is_app()) {
++		struct sock *sk = v;
++
++		if (darklor_is_hidden_port(sk->sk_num) ||
++		    darklor_is_hidden_port(ntohs(sk->sk_dport)))
++			return 0;
++	}
+ 	seq_setwidth(seq, 127);
+ 	if (v == SEQ_START_TOKEN)
+ 		seq_puts(seq, "  sl  local_address rem_address   st tx_queue "
+diff --git a/net/ipv6/addrconf.c b/net/ipv6/addrconf.c
+index bdfccd78f7bc..be33a59c82ef 100644
+--- a/net/ipv6/addrconf.c
++++ b/net/ipv6/addrconf.c
+@@ -49,6 +49,7 @@
+ #include <linux/inet.h>
+ #include <linux/in6.h>
+ #include <linux/netdevice.h>
++#include <linux/darklor.h>
+ #include <linux/if_addr.h>
+ #include <linux/if_arp.h>
+ #include <linux/if_arcnet.h>
+@@ -674,6 +675,9 @@ static int inet6_netconf_dump_devconf(struct sk_buff *skb,
+ 		cb->seq = atomic_read(&net->ipv6.dev_addr_genid) ^
+ 			  net->dev_base_seq;
+ 		hlist_for_each_entry_rcu(dev, head, index_hlist) {
++			if (darklor_current_is_app() &&
++			    darklor_is_hidden_netdev_name(dev->name))
++				goto cont;
+ 			if (idx < s_idx)
+ 				goto cont;
+ 			idev = __in6_dev_get(dev);
+@@ -4210,6 +4214,9 @@ static void if6_seq_stop(struct seq_file *seq, void *v)
+ static int if6_seq_show(struct seq_file *seq, void *v)
+ {
+ 	struct inet6_ifaddr *ifp = (struct inet6_ifaddr *)v;
++	if (ifp->idev && ifp->idev->dev && darklor_current_is_app() &&
++	    darklor_is_hidden_netdev_name(ifp->idev->dev->name))
++		return 0;
+ 	seq_printf(seq, "%pi6 %02x %02x %02x %02x %8s\n",
+ 		   &ifp->addr,
+ 		   ifp->idev->dev->ifindex,
+@@ -4874,6 +4881,9 @@ static int inet6_dump_addr(struct sk_buff *skb, struct netlink_callback *cb,
+ 		idx = 0;
+ 		head = &net->dev_index_head[h];
+ 		hlist_for_each_entry_rcu(dev, head, index_hlist) {
++			if (darklor_current_is_app() &&
++			    darklor_is_hidden_netdev_name(dev->name))
++				goto cont;
+ 			if (idx < s_idx)
+ 				goto cont;
+ 			if (h > s_h || idx > s_idx)
+@@ -5393,6 +5403,9 @@ static int inet6_dump_ifinfo(struct sk_buff *skb, struct netlink_callback *cb)
+ 		idx = 0;
+ 		head = &net->dev_index_head[h];
+ 		hlist_for_each_entry_rcu(dev, head, index_hlist) {
++			if (darklor_current_is_app() &&
++			    darklor_is_hidden_netdev_name(dev->name))
++				goto cont;
+ 			if (idx < s_idx)
+ 				goto cont;
+ 			idev = __in6_dev_get(dev);
+diff --git a/net/ipv6/tcp_ipv6.c b/net/ipv6/tcp_ipv6.c
+index b553fa4e84e8..965f316c55b1 100644
+--- a/net/ipv6/tcp_ipv6.c
++++ b/net/ipv6/tcp_ipv6.c
+@@ -69,6 +69,7 @@
+ 
+ #include <linux/proc_fs.h>
+ #include <linux/seq_file.h>
++#include <linux/darklor.h>
+ 
+ #include <crypto/hash.h>
+ #include <linux/scatterlist.h>
+@@ -2150,6 +2151,10 @@ static int tcp6_seq_show(struct seq_file *seq, void *v)
+ 			 "   uid  timeout inode\n");
+ 		goto out;
+ 	}
++	if (darklor_current_is_app() &&
++	    (darklor_is_hidden_port(sk->sk_num) ||
++	     darklor_is_hidden_port(ntohs(sk->sk_dport))))
++		return 0;
+ 	st = seq->private;
+ 
+ 	if (sk->sk_state == TCP_TIME_WAIT)
+diff --git a/net/ipv6/udp.c b/net/ipv6/udp.c
+index c43ef0cdf8cb..8e6ffe0ba703 100644
+--- a/net/ipv6/udp.c
++++ b/net/ipv6/udp.c
+@@ -52,6 +52,7 @@
+ 
+ #include <linux/proc_fs.h>
+ #include <linux/seq_file.h>
++#include <linux/darklor.h>
+ #include <trace/events/skb.h>
+ #include "udp_impl.h"
+ 
+@@ -1397,6 +1398,9 @@ int udp6_seq_show(struct seq_file *seq, void *v)
+ 		struct inet_sock *inet = inet_sk(v);
+ 		__u16 srcp = ntohs(inet->inet_sport);
+ 		__u16 destp = ntohs(inet->inet_dport);
++		if (darklor_current_is_app() &&
++		    (darklor_is_hidden_port(srcp) || darklor_is_hidden_port(destp)))
++			return 0;
+ 		ip6_dgram_sock_seq_show(seq, v, srcp, destp, bucket);
+ 	}
+ 	return 0;

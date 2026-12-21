@@ -3,3 +3,4 @@ type darklor_auth_file, file_type;
 type darklord_socket, file_type, coredomain_socket;
 type darklor_ctl_device, dev_type;
 type darklord_exec, file_type, exec_type, system_file_type;
+type darklor_sys_file, file_type, system_file_type;

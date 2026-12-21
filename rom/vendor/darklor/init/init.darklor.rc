@@ -10,6 +10,8 @@ on post-fs
     mkdir /cache/darklor/ks 0770 root keystore
     chown root keystore /cache/darklor/ks
     chmod 0770 /cache/darklor/ks
+    chown root keystore /cache/darklor/keybox.xml
+    chmod 0640 /cache/darklor/keybox.xml
     restorecon_recursive /cache/darklor
     setprop sys.darklor.hw_serial ${ro.boot.serialno}
 
@@ -45,7 +47,15 @@ on property:sys.darklor.usb_mode=adb
 
 # Always-on screen & no lockscreen on boot (covers dirty flashes preserving /data)
 on property:sys.boot_completed=1
+    darklor_postboot_props
     start darklor_boot_screen
+
+on property:sys.oem_unlock_allowed=1
+    setprop sys.oem_unlock_allowed 0
+
+on property:sys.darklor.resync_props=1
+    darklor_postboot_props
+    setprop sys.darklor.resync_props 0
 
 # Zero-ADB Scrcpy server lifecycle triggers (runs as u:r:shell:s0 without adbd)
 on property:sys.darklor.scrcpy=start

@@ -89,10 +89,15 @@ def test_darklord_te_grants_tproxy_audit_and_storage_symlink_rules():
         "allow system_server darklord:fifo_file { getattr read write };",
         "allow darklord { storage_file mnt_user_file }:lnk_file r_file_perms;",
         "proc_net:file { open read getattr }",
+        "selinux_check_context(darklord)",
+        "dontaudit darklord vendor_toolbox_exec:file getattr;",
         "dontaudit darklord kmsg_device:chr_file write;",
+        "allow darklord { app_data_file privapp_data_file }:{ sock_file fifo_file }",
     ):
         assert required in te, f"missing required operational darklord.te rule: {required}"
     assert "create_stream_socket_perms" not in te
+    gms_te = (BASE / "sepolicy/private/gmscore_app.te").read_text(encoding="utf-8")
+    assert "dontaudit gmscore_app { system_adbd_prop adbd_prop }:file r_file_perms;" in gms_te
 
 
 def test_init_te_allows_unlinking_pending_wipe_marker():
@@ -208,3 +213,13 @@ def test_boot_screen_disables_auto_rotate_by_default():
     assert "put system user_rotation 0" in boot_sh
     assert "user-rotation lock 0" in boot_sh
     assert "\r\n" not in (BASE / "init/darklor_boot_screen.sh").read_bytes().decode("latin1")
+
+
+def test_init_rc_runs_darklor_postboot_props_and_locks_oem_unlock():
+    rc = (BASE / "init/init.darklor.rc").read_text(encoding="utf-8")
+    assert "on property:sys.boot_completed=1" in rc
+    assert "darklor_postboot_props" in rc
+    assert "on property:sys.oem_unlock_allowed=1" in rc
+    assert "setprop sys.oem_unlock_allowed 0" in rc
+    assert "on property:sys.darklor.resync_props=1" in rc
+

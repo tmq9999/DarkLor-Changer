@@ -2,9 +2,108 @@ diff --git a/private/domain.te b/private/domain.te
 index 0000000..1111111 100644
 --- a/private/domain.te
 +++ b/private/domain.te
-@@ -379,6 +379,7 @@ define(`dac_override_allowed', `{
+@@ -172,55 +172,61 @@
+ neverallow {
+   domain
+   -appdomain
++  -darklord
+   -installd # creation of sandbox
+ } { privapp_data_file app_data_file }:dir_file_class_set { create unlink };
+ 
+ # Only the following processes should be directly accessing private app
+ # directories.
+ neverallow {
+   domain
+   -adbd
+   -appdomain
+   -app_zygote
++  -darklord
+   -dexoptanalyzer
+   -installd
+   -iorap_inode2filename
+   -iorap_prefetcherd
+   -profman
+   -rs # spawned by appdomain, so carryover the exception above
+   -runas
+   -system_server
+   -viewcompiler
+   -zygote
+ } { privapp_data_file app_data_file }:dir *;
+ 
+ # Only apps should be modifying app data. installd is exempted for
+ # restorecon and package install/uninstall.
+ neverallow {
+   domain
+   -appdomain
++  -darklord
+   -installd
+   -rs # spawned by appdomain, so carryover the exception above
+ } { privapp_data_file app_data_file }:dir ~r_dir_perms;
+ 
+ neverallow {
+   domain
+   -appdomain
+   -app_zygote
++  -darklord
+   -installd
+   -iorap_prefetcherd
+   -rs # spawned by appdomain, so carryover the exception above
+ } { privapp_data_file app_data_file }:file_class_set open;
+ 
+ neverallow {
+   domain
+   -appdomain
++  -darklord
+   -installd # creation of sandbox
+ } { privapp_data_file app_data_file }:dir_file_class_set { create unlink };
+ 
+ neverallow {
+   domain
++  -darklord
+   -installd
+ } { privapp_data_file app_data_file }:dir_file_class_set { relabelfrom relabelto };
+ 
+ # The staging directory contains APEX and APK files. It is important to ensure
+@@ -378,6 +384,7 @@ define(`dac_override_allowed', `{
+   lmkd
+   migrate_legacy_obb_data
    netd
 +  darklord
    postinstall_dexopt
    recovery
    rss_hwm_reset
+diff --git a/private/mlstrustedsubject.te b/private/mlstrustedsubject.te
+index 0000000..1111111 100644
+--- a/private/mlstrustedsubject.te
++++ b/private/mlstrustedsubject.te
+@@ -7,27 +7,30 @@
+ neverallow {
+   mlstrustedsubject
++  -darklord
+   -installd
+   -iorap_prefetcherd
+   -iorap_inode2filename
+   -mediaprovider_app
+ } { app_data_file privapp_data_file }:file ~{ read write map getattr ioctl lock append };
+ 
+ neverallow {
+   mlstrustedsubject
++  -darklord
+   -installd
+   -iorap_prefetcherd
+   -iorap_inode2filename
+   -mediaprovider_app
+ } { app_data_file privapp_data_file }:dir ~{ read getattr search };
+ 
+ neverallow {
+   mlstrustedsubject
++  -darklord
+   -installd
+   -iorap_prefetcherd
+   -iorap_inode2filename
+   -mediaprovider_app
+   -system_server
+   -adbd
+   -runas
+   -zygote
+ } { app_data_file privapp_data_file }:dir { read getattr search };

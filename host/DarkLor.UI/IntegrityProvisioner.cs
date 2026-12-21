@@ -1,6 +1,7 @@
 using System.Drawing;
 using System.Globalization;
 using System.Net.Http;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
@@ -49,12 +50,93 @@ public static class IntegrityProvisioner
             ["INCREMENTAL"] = profile.Build.Incremental,
             ["SECURITY_PATCH"] = profile.Build.SecurityPatch,
             ["DEVICE_INITIAL_SDK_INT"] = initialSdk.ToString(CultureInfo.InvariantCulture),
+            ["osVersion"] = 130000,
             ["spoofVendingSdk"] = false,
             ["spoofVendingFinger"] = false,
             ["forcePifWithKeybox"] = false,
             ["provenance"] = "profile_unified",
         };
+        if (DateOnly.TryParse(profile.Build.SecurityPatch?.Trim(), CultureInfo.InvariantCulture, DateTimeStyles.None, out var unifiedPatchDate))
+        {
+            payload["osPatchLevel"] = unifiedPatchDate.Year * 100 + unifiedPatchDate.Month;
+            var fullPatch = unifiedPatchDate.Year * 10000 + unifiedPatchDate.Month * 100 + unifiedPatchDate.Day;
+            payload["vendorPatchLevel"] = fullPatch;
+            payload["bootPatchLevel"] = fullPatch;
+        }
         return JsonSerializer.Serialize(payload, PifJsonOptions);
+    }
+
+    // Selects the best matching official Pixel Beta PIF entry from pixel_beta_pool.json:
+    // - Keyboxless (<A13): prefers the pool's authentic keyboxless_device (bluejay / Pixel 6a, DEVICE_INITIAL_SDK_INT=32).
+    // - Keybox-active + Pixel target profile: exact codename match (e.g. kodiak -> kodiak_beta, blazer -> blazer_beta).
+    // - Keybox-active + non-Pixel or unlisted codename: falls back to pool's default_device (grizzly / Pixel 11 Pro).
+    public static string? ResolvePifFromPoolJson(string poolJson, ProfileV1? targetProfile, bool hasActiveKeybox)
+    {
+        if (string.IsNullOrWhiteSpace(poolJson))
+            return null;
+
+        try
+        {
+            using var doc = JsonDocument.Parse(poolJson);
+            var root = doc.RootElement;
+            if (!root.TryGetProperty("devices", out var devicesEl) || devicesEl.ValueKind != JsonValueKind.Array)
+                return null;
+
+            var byDevice = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            string? firstRaw = null;
+            foreach (var item in devicesEl.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.Object) continue;
+                var raw = item.GetRawText();
+                firstRaw ??= raw;
+                if (item.TryGetProperty("DEVICE", out var devEl) && devEl.ValueKind == JsonValueKind.String)
+                {
+                    var dev = devEl.GetString()?.Trim();
+                    if (!string.IsNullOrEmpty(dev))
+                        byDevice[dev] = raw;
+                }
+            }
+            if (byDevice.Count == 0)
+                return firstRaw;
+
+            var defaultDev = root.TryGetProperty("default_device", out var defEl) && defEl.ValueKind == JsonValueKind.String
+                ? defEl.GetString()?.Trim()
+                : null;
+            var keyboxlessDev = root.TryGetProperty("keyboxless_device", out var kblEl) && kblEl.ValueKind == JsonValueKind.String
+                ? kblEl.GetString()?.Trim()
+                : "bluejay";
+
+            if (!hasActiveKeybox)
+            {
+                if (!string.IsNullOrEmpty(keyboxlessDev) && byDevice.TryGetValue(keyboxlessDev, out var kblMatch))
+                    return kblMatch;
+                if (byDevice.TryGetValue("bluejay", out var bluejayMatch))
+                    return bluejayMatch;
+            }
+
+            if (targetProfile != null &&
+                string.Equals(targetProfile.Build.Brand, "google", StringComparison.OrdinalIgnoreCase) &&
+                !string.IsNullOrWhiteSpace(targetProfile.Build.Device) &&
+                byDevice.TryGetValue(targetProfile.Build.Device.Trim(), out var exactPixelMatch))
+            {
+                return exactPixelMatch;
+            }
+
+            if (!string.IsNullOrEmpty(defaultDev) && byDevice.TryGetValue(defaultDev, out var defMatch))
+                return defMatch;
+
+            if (byDevice.TryGetValue("kodiak", out var kodiakDefault))
+                return kodiakDefault;
+
+            if (byDevice.TryGetValue("bluejay", out var bluejayDefault))
+                return bluejayDefault;
+
+            return firstRaw;
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     // Deterministically normalizes a certified Pixel Beta/Canary pif.json for the Android 13 base ROM:
@@ -81,12 +163,39 @@ public static class IntegrityProvisioner
             parsed["forcePifWithKeybox"] = true;
             parsed["osVersion"] = 130000;
 
+            var fpRaw = ReadStringProperty(parsed, "FINGERPRINT", "fingerprint") ?? string.Empty;
             var relRaw = ReadStringProperty(parsed, "RELEASE", "release");
-            if (!int.TryParse(relRaw?.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var relNum) ||
-                relNum <= 0 || relNum > 13)
+            var isCanary = fpRaw.Contains(":CANARY/", StringComparison.OrdinalIgnoreCase) ||
+                           string.Equals(relRaw?.Trim(), "CANARY", StringComparison.OrdinalIgnoreCase);
+            if (isCanary)
             {
                 parsed.Remove("release");
-                parsed["RELEASE"] = "13";
+                parsed["RELEASE"] = "CANARY";
+            }
+            else if (!string.IsNullOrWhiteSpace(relRaw) &&
+                     int.TryParse(relRaw.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var relNum) &&
+                     relNum > 0)
+            {
+                parsed.Remove("release");
+                parsed["RELEASE"] = relNum.ToString(CultureInfo.InvariantCulture);
+            }
+            else
+            {
+                // Preserve numeric release segment from FINGERPRINT (e.g. ":17/DP11...") if RELEASE was missing or non-numeric.
+                string? fpRel = null;
+                var colonIdx = fpRaw.IndexOf(':');
+                if (colonIdx > 0 && colonIdx + 1 < fpRaw.Length)
+                {
+                    var slashIdx = fpRaw.IndexOf('/', colonIdx + 1);
+                    if (slashIdx > colonIdx + 1)
+                    {
+                        var seg = fpRaw.Substring(colonIdx + 1, slashIdx - colonIdx - 1).Trim();
+                        if (int.TryParse(seg, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedFpRel) && parsedFpRel > 0)
+                            fpRel = parsedFpRel.ToString(CultureInfo.InvariantCulture);
+                    }
+                }
+                parsed.Remove("release");
+                parsed["RELEASE"] = fpRel ?? "13";
             }
 
             var patchRaw = ReadStringProperty(parsed, "SECURITY_PATCH", "security_patch", "securityPatch");
@@ -126,7 +235,45 @@ public static class IntegrityProvisioner
             parsed["forcePifWithKeybox"] = false;
         }
 
+        // Match ro.board.first_api_level with DEVICE_INITIAL_SDK_INT (or "32" when <= 32 or missing)
+        // on Google Pixel PIF identities while never fabricating HARDWARE/BOARD/SOC_MODEL.
+        var effectiveFp = ReadStringProperty(parsed, "FINGERPRINT", "fingerprint") ?? string.Empty;
+        var effectiveBrand = ReadStringProperty(parsed, "BRAND", "brand");
+        if (string.IsNullOrWhiteSpace(effectiveBrand) && effectiveFp.Contains(':', StringComparison.Ordinal))
+        {
+            var left = effectiveFp.Split(':')[0].Split('/');
+            if (left.Length == 3) effectiveBrand = left[0];
+        }
+        var effectiveInitSdkRaw = ReadStringProperty(parsed, "DEVICE_INITIAL_SDK_INT", "device_initial_sdk_int");
+        var effectiveBoardFirstApi =
+            int.TryParse(effectiveInitSdkRaw?.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedInitSdk) &&
+            parsedInitSdk > 32
+                ? parsedInitSdk.ToString(CultureInfo.InvariantCulture)
+                : "32";
+        if (string.Equals(effectiveBrand?.Trim(), "google", StringComparison.OrdinalIgnoreCase) &&
+            string.IsNullOrWhiteSpace(ReadStringProperty(
+                parsed, "ro.board.first_api_level", "BOARD_FIRST_API_LEVEL", "board_first_api_level")))
+        {
+            parsed["ro.board.first_api_level"] = effectiveBoardFirstApi;
+        }
+
         return parsed.ToJsonString(PifJsonOptions);
+    }
+
+    private static int TryReadInitialSdk(string itemJson)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(itemJson);
+            if (doc.RootElement.TryGetProperty("DEVICE_INITIAL_SDK_INT", out var el))
+            {
+                var raw = el.ValueKind == JsonValueKind.String ? el.GetString() : el.GetRawText();
+                if (int.TryParse(raw?.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var val))
+                    return val;
+            }
+        }
+        catch { }
+        return 99;
     }
 
     private static string? ReadStringProperty(JsonObject obj, params string[] names)
@@ -148,7 +295,8 @@ public static class IntegrityProvisioner
         string Message,
         bool KeyboxActive,
         bool UsedUnifiedPif,
-        string? RejectedKeyboxReason = null);
+        string? RejectedKeyboxReason = null,
+        string? AppliedPifSecurityPatch = null);
 
     public static Task<(bool Applied, string Message)> ApplyConfiguredIntegrityAsync(
         HostServices services,
@@ -168,6 +316,28 @@ public static class IntegrityProvisioner
         return (detailed.Applied, detailed.Message);
     }
 
+    public static (string Url, string Token) ResolveProfileServer(HostServices? services, UiPreferences? prefs)
+    {
+        var prefUrl = prefs?.ProfileServerUrl?.Trim() ?? string.Empty;
+        if (!string.IsNullOrWhiteSpace(prefUrl))
+        {
+            var prefTok = !string.IsNullOrWhiteSpace(prefs?.ProfileServerToken)
+                ? prefs!.ProfileServerToken.Trim()
+                : (services?.Config.ProfileServer.Token?.Trim() ?? string.Empty);
+            return (prefUrl, prefTok);
+        }
+
+        var cfgUrl = services?.Config.ProfileServer.Url?.Trim() ?? string.Empty;
+        if (!string.IsNullOrWhiteSpace(cfgUrl))
+            return (cfgUrl, services?.Config.ProfileServer.Token?.Trim() ?? string.Empty);
+
+        var envUrl = Environment.GetEnvironmentVariable("DARKLOR_PROFILE_SERVER_URL")?.Trim() ?? string.Empty;
+        if (!string.IsNullOrWhiteSpace(envUrl))
+            return (envUrl, Environment.GetEnvironmentVariable("DARKLOR_PROFILE_SERVER_TOKEN")?.Trim() ?? string.Empty);
+
+        return (string.Empty, string.Empty);
+    }
+
     public static async Task<IntegrityProvisionResult> ApplyConfiguredIntegrityDetailedAsync(
         HostServices services,
         UiPreferences prefs,
@@ -178,39 +348,35 @@ public static class IntegrityProvisioner
         var messages = new List<string>();
         bool anyApplied = false;
         bool keyboxApplied = false;
+        bool kbRequiresLegacyFirstApiPif = false;
 
-        var bundledKeyboxPath = ResolveBundledKeyboxPath();
+        var (serverUrl, serverToken) = ResolveProfileServer(services, prefs);
         if (prefs.AutoApplyKeyboxOnChange &&
             (!string.IsNullOrWhiteSpace(prefs.KeyboxSource) ||
-             !string.IsNullOrWhiteSpace(prefs.ProfileServerUrl) ||
-             bundledKeyboxPath != null))
+             !string.IsNullOrWhiteSpace(serverUrl)))
         {
             string? xml = null;
             if (!string.IsNullOrWhiteSpace(prefs.KeyboxSource))
             {
                 var src = prefs.KeyboxSource.Trim();
-                if (src.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
-                    src.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                if (!src.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
+                    !src.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
                 {
-                    xml = await Http.GetStringAsync(src, ct);
+                    return new(
+                        false,
+                        "Keybox phải được kéo từ Host (Profile Server) — không hỗ trợ nạp file keybox.xml cục bộ ở phía tool người dùng.",
+                        false,
+                        false,
+                        "KEYBOX_LOCAL_FILE_FORBIDDEN");
                 }
-                else
-                {
-                    if (!File.Exists(src))
-                        return new(false, $"Keybox file không tồn tại: {Path.GetFileName(src)}", false, false, "KEYBOX_FILE_NOT_FOUND");
-                    xml = await File.ReadAllTextAsync(src, ct);
-                }
+                xml = await Http.GetStringAsync(src, ct);
             }
-            else if (!string.IsNullOrWhiteSpace(prefs.ProfileServerUrl))
+            else if (!string.IsNullOrWhiteSpace(serverUrl))
             {
-                using var client = new ProfileServerClient(prefs.ProfileServerUrl, prefs.ProfileServerToken);
+                using var client = new ProfileServerClient(serverUrl, serverToken);
                 var (kbDto, _) = await client.FetchActiveKeyboxAsync(ct);
                 if (kbDto != null && kbDto.Present && !string.IsNullOrWhiteSpace(kbDto.Xml))
                     xml = kbDto.Xml;
-            }
-            else if (bundledKeyboxPath != null)
-            {
-                xml = await File.ReadAllTextAsync(bundledKeyboxPath, ct);
             }
 
             if (!string.IsNullOrWhiteSpace(xml))
@@ -218,7 +384,7 @@ public static class IntegrityProvisioner
                 if (!xml.Contains("<AndroidAttestation", StringComparison.OrdinalIgnoreCase))
                     return new(false, "Keybox không hợp lệ (thiếu <AndroidAttestation>).", false, false, "MISSING_ANDROID_ATTESTATION");
 
-                // Inspect before pushing so an unlocked/orange/revoked/broken keybox can NEVER overwrite
+                // Inspect in-memory before pushing so an unlocked/revoked/broken keybox can NEVER overwrite
                 // a working /cache/darklor/keybox.xml already installed on the device.
                 using var inspector = new KeyboxInspector();
                 var kbReport = await inspector.InspectXmlAsync(xml, checkOnlineCrl: false, ct: ct);
@@ -236,22 +402,31 @@ public static class IntegrityProvisioner
                 }
 
                 var kbBytes = Encoding.UTF8.GetBytes(xml);
-                var kbRes = await services.Backend.ExecuteWriteAsync(
-                    serial,
-                    "set_keybox",
-                    async (client, ct2) =>
-                    {
-                        using var ms = new MemoryStream(kbBytes);
-                        await client.SetKeyboxAsync(ms, ct2);
-                    },
-                    ct);
+                OperationResult kbRes;
+                try
+                {
+                    kbRes = await services.Backend.ExecuteWriteAsync(
+                        serial,
+                        "set_keybox",
+                        async (client, ct2) =>
+                        {
+                            using var ms = new MemoryStream(kbBytes);
+                            await client.SetKeyboxAsync(ms, ct2);
+                        },
+                        ct);
+                }
+                finally
+                {
+                    CryptographicOperations.ZeroMemory(kbBytes);
+                }
                 if (kbRes.Outcome is OperationOutcome.Failed or OperationOutcome.Unverified)
                     return new(false, $"Nạp Keybox thất bại: {kbRes.ErrorCode ?? kbRes.Message}", false, false, kbRes.ErrorCode ?? kbRes.Message);
                 anyApplied = true;
                 keyboxApplied = true;
-                messages.Add(string.Equals(kbReport.RkpStatus, "NOT_APPROVED", StringComparison.OrdinalIgnoreCase)
-                    ? "Keybox OK (RKP=NOT_APPROVED)"
-                    : "Keybox OK");
+                kbRequiresLegacyFirstApiPif = kbReport.RequiresLegacyFirstApiPif;
+                messages.Add(kbReport.RequiresLegacyFirstApiPif
+                    ? $"Keybox Host OK (RKP={kbReport.RkpStatus ?? "OK"}{(kbReport.IsBootloaderUnlocked ? ",orange->Canary32" : "")})"
+                    : "Keybox Host OK");
             }
         }
 
@@ -275,6 +450,7 @@ public static class IntegrityProvisioner
         }
 
         bool usedUnifiedPif = false;
+        string? appliedPifSecurityPatch = null;
         if (prefs.AutoApplyPifOnChange)
         {
             string? pifJson = null;
@@ -282,6 +458,7 @@ public static class IntegrityProvisioner
             // and an eligible Keybox is active; SDK != 33 profiles MUST stay on sanitized certified Pixel Beta PIF.
             if (prefs.UseUnifiedIdentityWithKeybox &&
                 hasActiveKeybox &&
+                !kbRequiresLegacyFirstApiPif &&
                 targetProfile != null &&
                 targetProfile.Build.Sdk == 33)
             {
@@ -290,17 +467,34 @@ public static class IntegrityProvisioner
             }
             else
             {
-                if (!string.IsNullOrWhiteSpace(prefs.ProfileServerUrl))
+                string? preferredDevice = !hasActiveKeybox
+                    ? "bluejay"
+                    : (targetProfile != null &&
+                       string.Equals(targetProfile.Build.Brand, "google", StringComparison.OrdinalIgnoreCase) &&
+                       !string.IsNullOrWhiteSpace(targetProfile.Build.Device)
+                        ? targetProfile.Build.Device.Trim()
+                        : "kodiak");
+
+                if (!string.IsNullOrWhiteSpace(serverUrl))
                 {
                     try
                     {
-                        using var client = new ProfileServerClient(prefs.ProfileServerUrl, prefs.ProfileServerToken);
-                        var (fetched, _) = await client.FetchLatestPifAsync(ct);
+                        using var client = new ProfileServerClient(serverUrl, serverToken);
+                        var (fetched, _) = await client.FetchLatestPifAsync(preferredDevice, ct);
                         if (!string.IsNullOrWhiteSpace(fetched)) pifJson = fetched;
                     }
                     catch
                     {
-                        // Fall back to local PIF file below.
+                        // Fall back to local PIF pool / file below.
+                    }
+                }
+                if (string.IsNullOrWhiteSpace(pifJson))
+                {
+                    var poolPath = ResolveDefaultPifPoolPath();
+                    if (poolPath != null)
+                    {
+                        var poolRaw = await File.ReadAllTextAsync(poolPath, ct);
+                        pifJson = ResolvePifFromPoolJson(poolRaw, targetProfile, hasActiveKeybox);
                     }
                 }
                 if (string.IsNullOrWhiteSpace(pifJson))
@@ -325,6 +519,12 @@ public static class IntegrityProvisioner
                 if (pifRes.Outcome is OperationOutcome.Verified or OperationOutcome.Accepted)
                 {
                     anyApplied = true;
+                    try
+                    {
+                        if (JsonNode.Parse(pifJson) is JsonObject pifNode)
+                            appliedPifSecurityPatch = ReadStringProperty(pifNode, "SECURITY_PATCH", "security_patch", "securityPatch");
+                    }
+                    catch { }
                     messages.Add(usedUnifiedPif
                         ? "PIF OK (unified)"
                         : (hasActiveKeybox ? "PIF OK (keybox-split)" : "PIF OK (keyboxless)"));
@@ -332,10 +532,10 @@ public static class IntegrityProvisioner
             }
         }
 
-        if (!anyApplied && string.IsNullOrWhiteSpace(prefs.KeyboxSource) && string.IsNullOrWhiteSpace(prefs.ProfileServerUrl))
-            return new(false, "Chưa cấu hình Profile Server / Keybox trong tab Cài đặt & API.", hasActiveKeybox, usedUnifiedPif);
+        if (!anyApplied && string.IsNullOrWhiteSpace(prefs.KeyboxSource) && string.IsNullOrWhiteSpace(serverUrl))
+            return new(false, "Chưa cấu hình Host (Profile Server URL) trong tab Cài đặt & API hoặc appsettings.local.json.", hasActiveKeybox, usedUnifiedPif);
 
-        return new(anyApplied, string.Join(" · ", messages), hasActiveKeybox, usedUnifiedPif);
+        return new(anyApplied, string.Join(" · ", messages), hasActiveKeybox, usedUnifiedPif, null, appliedPifSecurityPatch);
     }
 
     public static async Task<ProfileServerSyncResult> SyncCatalogFromServerAsync(
@@ -369,6 +569,7 @@ public static class IntegrityProvisioner
         using var dlg = new Form
         {
             Text = $"Tự kiểm tra toàn vẹn (5 lớp) — {serial}",
+            Icon = DarkLorTheme.AppIcon,
             Size = new Size(780, 520),
             StartPosition = FormStartPosition.CenterParent,
             BackColor = DarkLorTheme.BgApp,
@@ -436,17 +637,29 @@ public static class IntegrityProvisioner
         }
     }
 
-    public static bool HasBundledPif() => ResolveDefaultPifPath(includeRepoShared: false) != null;
+    public static bool HasBundledPif()
+        => ResolveDefaultPifPoolPath(includeRepoShared: false) != null
+           || ResolveDefaultPifPath(includeRepoShared: false) != null;
 
-    public static bool HasBundledKeybox() => ResolveBundledKeyboxPath() != null;
+    // Keybox is NEVER bundled on the user tool side — always pulled in-memory from DarkLor.ProfileServer.
+    public static bool HasBundledKeybox() => false;
 
-    private static string? ResolveBundledKeyboxPath()
+    private static string? ResolveDefaultPifPoolPath(bool includeRepoShared = true)
     {
-        string[] candidates =
-        [
-            Path.Combine(AppContext.BaseDirectory, "Assets", "keybox.xml"),
-            Path.Combine(AppContext.BaseDirectory, "keybox.xml"),
-        ];
+        var candidates = new List<string>
+        {
+            Path.Combine(AppContext.BaseDirectory, "Assets", "pif-pool.json"),
+            Path.Combine(AppContext.BaseDirectory, "pif-pool.json"),
+        };
+        if (includeRepoShared)
+        {
+            var dir = new DirectoryInfo(AppContext.BaseDirectory);
+            while (dir != null)
+            {
+                candidates.Add(Path.Combine(dir.FullName, "shared", "pif", "pixel_beta_pool.json"));
+                dir = dir.Parent;
+            }
+        }
         return candidates.FirstOrDefault(File.Exists);
     }
 
