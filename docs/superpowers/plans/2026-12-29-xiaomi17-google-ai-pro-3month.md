@@ -65,9 +65,9 @@ If any file shows a real `--ignore-all-space` diff, stop — that file has uncom
 
 - [ ] **Step 3: Collect user inputs (blockers — do not guess)**
 
-Ask the user for, and write into this plan's Task 3 header:
-1. Fresh Google account email + password (country Vietnam, never Google One).
-2. VN residential proxy `host:port:user:pass` (SOCKS5 or HTTP). If none available, record fallback: US residential proxy.
+Recorded 2026-12-29:
+1. Fresh Google account: `choc24177@gmail.com` (password provided by user, never Google One).
+2. Proxy: **none — direct VN residential IP** (user decision). Fallback only if eligibility fails: US residential proxy.
 
 - [ ] **Step 4: Commit this plan**
 
