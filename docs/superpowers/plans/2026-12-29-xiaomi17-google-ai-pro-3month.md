@@ -15,7 +15,7 @@
 ## Global Constraints
 
 - Target identity (locked, do not randomize): `brand=Xiaomi`, `model=25113PN0EG`, `device=pudding`, `product=pudding_global`, fingerprint from `shared/catalogs/audited-profiles.json` (`Xiaomi/pudding_global/pudding:17/CP2A.260605.016/...`, SDK 37 entry) — present in `OfferModelList` (`host/DarkLor.Core/Offer/OfferLinkService.cs:195`).
-- Keybox: `../integrity/evokerrkey93.xml` — `APPROVED`, leaf `CN=7d87c760056dfd640bf0cc3df9c4170`, valid **2026-12-24 20:23 GMT → 2027-01-08 05:52 GMT**. Longest remaining validity of all 17 keyboxes on disk (next best: `evokerrkey88` expires 2027-01-01). **Must finish Task 3 before 2027-01-08 05:52 GMT.**
+- Keybox: `../integrity/evokerrkey93.xml` — `APPROVED`, leaf `CN=7d87c760056dfd6040bf0ccb3df9c417`, valid **2026-12-24 20:23 GMT → 2027-01-08 05:52 GMT**. Longest remaining validity of all 17 keyboxes on disk (next best: `evokerrkey88` expires 2027-01-01). **Must finish Task 3 before 2027-01-08 05:52 GMT.**
 - PIF: `shared/pif/pixel_beta_latest.json` = `kodiak_beta` (`DP11.261109.008.A1`, `DEVICE_INITIAL_SDK_INT=37`, `spoofVendingFinger=true`, `forcePifWithKeybox=true`) + `IntegrityProvisioner` `pif_split` auto-routing. This exact combo proved `3/3 MEETS_STRONG_INTEGRITY` + Google One verified-software gate cleared (STATE.md Phase 15/16).
 - Google account: **fresh, never Google One, never redeemed any offer**, country **Vietnam**, Google Payments with a qualifying payment method added **before** redeem (terms require it at sign-up). Account credentials are a user input (Task 1, Step 2) — do not proceed without them.
 - Proxy: **VN residential** via kernel TPROXY (`SET_PROXY`, SOCKS5/HTTP, domain-based SNI — no VPN flag). Probe must pass `ProbeHttps204Async` (multi-peer HTTPS 204 filter, `ProxyGeoService.cs`) and resolve GeoIP to `vn` before change. Fallback if no VN exit passes: US residential (proven 3/3, Phase 12/16).
@@ -85,7 +85,7 @@ git push origin main
 
 **Interfaces:**
 - Consumes: `ProfileServerClient.FetchKeyboxAsync()` → `GET /v1/keybox/active` (RAM-only, `ProfileServerClient.cs:175-195`)
-- Produces: server serving `evokerrkey93` (leaf `CN=7d87c760056dfd640bf0cc3df9c4170`, `APPROVED`)
+- Produces: server serving `evokerrkey93` (leaf `CN=7d87c760056dfd6040bf0ccb3df9c417`, `APPROVED`)
 
 - [ ] **Step 1: Re-verify keybox validity before swapping**
 
@@ -98,7 +98,7 @@ open('/tmp/k93.pem', 'w').write(cert)
 print(subprocess.run(['openssl','x509','-in','/tmp/k93.pem','-noout','-dates','-subject'], capture_output=True, text=True).stdout)
 PY
 ```
-Expected: `notBefore=Dec 24 20:23:22 2026 GMT`, `notAfter=Jan  8 05:52:43 2027 GMT`, `CN=7d87c760056dfd640bf0cc3df9c4170`. If expired, stop — pick the next APPROVED unexpired keybox instead.
+Expected: `notBefore=Dec 24 20:23:22 2026 GMT`, `notAfter=Jan  8 05:52:43 2027 GMT`, `CN=7d87c760056dfd6040bf0ccb3df9c417`. If expired, stop — pick the next APPROVED unexpired keybox instead.
 
 - [ ] **Step 2: Stop ProfileServer, replace keybox, restart**
 
