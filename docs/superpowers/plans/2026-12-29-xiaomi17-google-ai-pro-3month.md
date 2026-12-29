@@ -18,7 +18,7 @@
 - Keybox: `../integrity/evokerrkey93.xml` — `APPROVED`, leaf `CN=7d87c760056dfd6040bf0ccb3df9c417`, valid **2026-12-24 20:23 GMT → 2027-01-08 05:52 GMT**. Longest remaining validity of all 17 keyboxes on disk (next best: `evokerrkey88` expires 2027-01-01). **Must finish Task 3 before 2027-01-08 05:52 GMT.**
 - PIF: `shared/pif/pixel_beta_latest.json` = `kodiak_beta` (`DP11.261109.008.A1`, `DEVICE_INITIAL_SDK_INT=37`, `spoofVendingFinger=true`, `forcePifWithKeybox=true`) + `IntegrityProvisioner` `pif_split` auto-routing. This exact combo proved `3/3 MEETS_STRONG_INTEGRITY` + Google One verified-software gate cleared (STATE.md Phase 15/16).
 - Google account: **fresh, never Google One, never redeemed any offer**, country **Vietnam**, Google Payments with a qualifying payment method added **before** redeem (terms require it at sign-up). Account credentials are a user input (Task 1, Step 2) — do not proceed without them.
-- Proxy: **VN residential** via kernel TPROXY (`SET_PROXY`, SOCKS5/HTTP, domain-based SNI — no VPN flag). Probe must pass `ProbeHttps204Async` (multi-peer HTTPS 204 filter, `ProxyGeoService.cs`) and resolve GeoIP to `vn` before change. Fallback if no VN exit passes: US residential (proven 3/3, Phase 12/16).
+- Proxy: **NONE — direct VN residential IP** (user decision 2026-12-29: "địa chỉ IP trực tiếp là resident gốc ở VN"). No `SET_PROXY`; the device's native VN residential exit is used. Accepted risk: a direct VN IP once returned `NOT_ELIGIBLE_DEVICE_NOT_FOUND` (Phase 10/12); the `pif_split` + `kodiak_beta` + `evokerrkey93` stack is expected to clear the gate without a proxy exit. If Task 4 eligibility still fails, re-run with a US residential proxy (proven 3/3, Phase 12/16) before redeeming.
 - Wipe: `factory_reset` only — "GỠ SẠCH ứng dụng cài thêm, XÓA TOÀN BỘ /sdcard, tài khoản Google & GMS" (`DevicesChangeTab.cs:593-599`). This intentionally clears stale `client_id` in `content://com.google.settings/partner`, G1 eligibility caches, and phenotype state from prior Pixel/Xiaomi runs.
 - SDK mode: `upward_safe` (Android 17 target on Android 13 ROM; `ProfileCoherenceGenerator.cs:212` routes SDK ≠ 33 to `pif_split`).
 - Carrier/SIM: Viettel `45204` / `vn`, `TELEPHONY_CARRIER_ID=1989` (proven on Xiaomi 17 in Phase 16).
@@ -126,9 +126,9 @@ Restart `DarkLor.ProfileServer.exe`. Verify `GET http://127.0.0.1:8910/v1/keybox
 
 Plug in `SM-G965N` (USB) or join LAN; open `DarkLorChanger.exe`. Fleet grid must show the device online via `USB-Direct` (`10.99.x.x:41935`) or LAN, `adbd_running=false`. If offline, switch Zero-ADB ↔ ADB maintenance from the right-click menu, then back.
 
-- [ ] **Step 2: Set the VN residential proxy and verify the exit**
+- [ ] **Step 2: No proxy — verify direct VN residential exit**
 
-In the device row enter `host:port:user:pass` (from Task 1 Step 3) and press **Bật / Set**. Confirm `SET_PROXY ok=True` (`rules=36`, `fail_closed_armed=false`) and that `ProxyGeoService` probes HTTPS 204 on the exit and resolves GeoIP `vn`. If the exit fails the 204 probe, try the next VN exit; only then fall back to the US residential proxy.
+User decision 2026-12-29: direct VN residential IP, no proxy. Confirm the device Wi-Fi exit GeoIP is `vn` and `proxy_active=false` (no `SET_PROXY`). If the device is on a non-VN network at change time, set a US residential proxy instead (`SET_PROXY ok=True`, HTTPS 204 probe pass) — do not change on a datacenter/VPN exit.
 
 - [ ] **Step 3: Lock the change filter (exact values, no Random)**
 
@@ -148,7 +148,7 @@ Click **`Change + Factory`**. Confirm the prompt warns "Factory sẽ GỠ SẠCH
 2. `live_adversarial_gate.py` (or `RUN_SELF_AUDIT`) → **PASS, 0 leaks**, `first_api_level=36`, `ro.boot.vbmeta.digest == RootOfTrust.verifiedBootHash`, `init.svc.adbd="stopped"`.
 3. Play Integrity API Checker (via Zero-ADB Scrcpy) → `["MEETS_BASIC_INTEGRITY", "MEETS_DEVICE_INTEGRITY", "MEETS_STRONG_INTEGRITY"]` (`3/3`, `sdkVersion=33`).
 4. `OfferLinkService.ScanAsync` reports `ModelInOfferList=true` for `25113PN0EG`.
-5. `proxy_active=true`, exit GeoIP `vn`; `google_account_count=0` (factory wipe — expected, account is added in Task 4).
+5. `proxy_active=false`, exit GeoIP `vn` (direct residential); `google_account_count=0` (factory wipe — expected, account is added in Task 4).
 
 If any check fails, stop before Task 4 — a failed gate here means the offer gate will fail too.
 
